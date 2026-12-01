@@ -1354,6 +1354,7 @@ export const FIGMA_RAW_NODE_FIELD_KEYS = [
   'lockMode',
   'slideThemeMap',
   'objectAnimations',
+  'animationPresets',
   'slideSpeakerNotes',
   'codeObjectType',
   'customToolArtifactRef',
