@@ -24,6 +24,7 @@ import {
 } from '@open-pencil/scene-graph/paints'
 
 import type { SkiaRenderer } from '#core/canvas'
+import { graphVersion } from '#core/canvas/renderer/graph-version'
 import { absoluteRenderBounds } from '#core/geometry/render-bounds'
 import { extractExportGraph, findPageId } from '#core/io/subgraph'
 import { layoutContext, withMotionLayout } from '#core/layout/motion'
@@ -40,6 +41,8 @@ interface NodeRasterOptions {
   useAbsoluteBounds?: boolean
   /** Seconds into the layers' timelines: they are drawn as their keyframes have them then. */
   time?: number
+  /** Draw at this multiple of the image size and average down for smoother edges. */
+  supersample?: number
 }
 
 interface RenderOptions extends NodeRasterOptions {
@@ -150,6 +153,89 @@ function inPaintOrder(source: SceneGraph, pageId: string, nodeIds: readonly stri
   }
   visit(pageId)
   return ordered
+}
+
+export interface PreparedSelection {
+  graph: SceneGraph
+  pageId: string
+}
+
+interface PreparedSelectionCache {
+  version: number
+  images: string
+  entries: Map<string, PreparedSelection>
+}
+
+const MAX_PREPARED_SELECTIONS = 8
+const preparedSelections = new WeakMap<SceneGraph, PreparedSelectionCache>()
+
+const imageIdentities = new WeakMap<Uint8Array, number>()
+let nextImageIdentity = 1
+
+function imageIdentity(bytes: Uint8Array): number {
+  let id = imageIdentities.get(bytes)
+  if (id === undefined) {
+    id = nextImageIdentity++
+    imageIdentities.set(bytes, id)
+  }
+  return id
+}
+
+/**
+ * A value that changes when `graph.images` gains, loses, or replaces an image. The graph version
+ * counts layers, not the images table, so caches built from an extracted graph check this too.
+ */
+export function graphImagesVersion(graph: SceneGraph): string {
+  let version = `${graph.images.size}`
+  for (const [hash, bytes] of graph.images) {
+    version += `\0${hash}:${bytes.length}:${imageIdentity(bytes)}`
+  }
+  return version
+}
+
+/**
+ * A read-only copy of `nodeIds` alone, ready to draw as an export draws them; repeated exports
+ * of an unchanged document reuse it, and with it the renderer's cached pictures and text.
+ */
+export function preparedSelectionGraph(
+  source: SceneGraph,
+  pageId: string,
+  nodeIds: readonly string[]
+): PreparedSelection | null {
+  const version = graphVersion(source)
+  const images = graphImagesVersion(source)
+  let cache = preparedSelections.get(source)
+  if (!cache) {
+    cache = { version, images, entries: new Map() }
+    preparedSelections.set(source, cache)
+  } else if (cache.version !== version || cache.images !== images) {
+    cache.entries.clear()
+    cache.version = version
+    cache.images = images
+  }
+  const key = `${pageId}\0${source.documentColorSpace}\0${nodeIds.join('\0')}`
+  const cached = cache.entries.get(key)
+  if (cached) {
+    cache.entries.delete(key)
+    cache.entries.set(key, cached)
+    return cached
+  }
+  // Figma exports a layer by itself, without the page behind it, even when it blends. The graph
+  // is drawn and dropped, so it shares the layers it keeps as they are.
+  const extracted = extractExportGraph(
+    source,
+    { scope: 'selection', nodeIds: [...nodeIds] },
+    { shareNodes: true }
+  )
+  if (!extracted.pageId) return null
+  prepareSelectionRenderGraph(source, extracted.graph, extracted.pageId, [...nodeIds])
+  const prepared = { graph: extracted.graph, pageId: extracted.pageId }
+  cache.entries.set(key, prepared)
+  if (cache.entries.size > MAX_PREPARED_SELECTIONS) {
+    const oldest = cache.entries.keys().next().value
+    if (oldest !== undefined) cache.entries.delete(oldest)
+  }
+  return prepared
 }
 
 export function prepareSelectionRenderGraph(
@@ -326,9 +412,8 @@ function nodesRasterTarget(
 
   // Figma exports a layer by itself, without the page behind it, even when it blends. The graph
   // is drawn and dropped, so it shares the layers it keeps as they are.
-  const extracted = extractExportGraph(graph, { scope: 'selection', nodeIds }, { shareNodes: true })
-  if (!extracted.pageId) return null
-  prepareSelectionRenderGraph(graph, extracted.graph, extracted.pageId, nodeIds)
+  const extracted = preparedSelectionGraph(graph, pageId, nodeIds)
+  if (!extracted) return null
 
   return {
     graph: extracted.graph,
@@ -341,6 +426,7 @@ function nodesRasterTarget(
       canvas.translate(-bounds.minX, -bounds.minY)
     },
     colorSpace: options.colorSpace,
+    supersample: options.supersample,
     ...(options.time !== undefined && {
       overlays: {
         motion: inExportAxes(

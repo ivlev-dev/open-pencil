@@ -14,6 +14,7 @@ import {
 import { makeOffscreenSurface } from '#core/canvas/renderer/tiles/surface-pool'
 import { getPageColor } from '#core/figma-api/page-backgrounds'
 
+import { canEncodePNG, encodePNG } from './png'
 import { readSurfacePixels, type RasterPixels } from './surface'
 import { thumbnailFrame, type ThumbnailFit, type ThumbnailFrame } from './thumbnail'
 
@@ -101,7 +102,12 @@ export function renderCachedThumbnail(
     size,
     contentGeneration,
     'srgb',
-    (surface) => {
+    (surface, { width, height }) => {
+      if (canEncodePNG()) {
+        const pixels = readSurfacePixels(renderer.ck, surface, width, height, 'srgb')
+        const encoded = pixels ? encodePNG(pixels.data, width, height) : null
+        if (encoded) return encoded
+      }
       const image = surface.makeImageSnapshot()
       try {
         const encoded = image.encodeToBytes(renderer.ck.ImageFormat.PNG, 100)

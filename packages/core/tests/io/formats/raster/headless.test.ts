@@ -3,10 +3,12 @@ import { expect, test } from 'bun:test'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph, type VectorNetwork } from '@open-pencil/scene-graph'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
+import { expectDefined } from '@open-pencil/test-support/assert'
 
+import { getCanvasKit } from '#core/canvaskit'
 import { exportFigFile, parseFigFile } from '#core/io/formats/fig'
 import { exportPDFDocument } from '#core/io/formats/pdf'
-import { headlessRenderNodes } from '#core/io/formats/raster'
+import { createCanvasKitRasterCodec, headlessRenderNodes } from '#core/io/formats/raster'
 
 const SIZE = 40
 const straight = { tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }
@@ -77,4 +79,38 @@ test('PDF exports of different documents at once draw their own vectors', async 
   // Both documents are read first, so the two exports start in the same step and overlap.
   const [square, triangle] = await Promise.all([vector(SQUARE), vector(TRIANGLE)])
   expect(await Promise.all([pdf(square), pdf(triangle)])).toEqual([alone[0], alone[1]])
+})
+
+test('a headless export redraws an image whose bytes change', async () => {
+  const codec = createCanvasKitRasterCodec(await getCanvasKit())
+  const png = (red: number, blue: number) => {
+    const data = new Uint8Array(4 * 4 * 4)
+    for (let index = 0; index < data.length; index += 4) {
+      data[index] = red
+      data[index + 2] = blue
+      data[index + 3] = 255
+    }
+    return expectDefined(codec.encodePNG({ width: 4, height: 4, data }), 'image PNG')
+  }
+  const graph = new SceneGraph()
+  const pageId = graph.getPages()[0].id
+  graph.images.set('pixel', png(255, 0))
+  const rect = graph.createNode('RECTANGLE', pageId, {
+    width: 4,
+    height: 4,
+    fills: [
+      {
+        type: 'IMAGE',
+        color: { r: 0, g: 0, b: 0, a: 1 },
+        opacity: 1,
+        visible: true,
+        imageHash: 'pixel',
+        imageScaleMode: 'FILL'
+      }
+    ]
+  })
+  const before = await headlessRenderNodes(graph, pageId, [rect.id], { useAbsoluteBounds: true })
+  graph.images.set('pixel', png(0, 255))
+  const after = await headlessRenderNodes(graph, pageId, [rect.id], { useAbsoluteBounds: true })
+  expect(after).not.toEqual(before)
 })

@@ -36,6 +36,8 @@ interface ShapingResult {
   sizes: Map<number, Size>
   /** Where the text draws ink, by its box and vertical alignment; `null` for none. */
   inks: Map<string, VisualBounds | null>
+  /** The first line's baseline by the text's box and vertical alignment. */
+  baselines: Map<string, number>
 }
 
 /**
@@ -159,9 +161,46 @@ export class TextPreparationCache {
     const cached = sizes.get(layoutWidth)
     if (cached) return cached
     const size = compute()
+    this.storeSize(sizes, layoutWidth, size)
+    return size
+  }
+
+  /** Records a size already measured from shaping `node`, such as by a coverage check. */
+  noteMeasuredSize(node: SceneNode, layoutWidth: number, size: Size): void {
+    this.storeSize(this.shapingFor(node).result.sizes, layoutWidth, size)
+  }
+
+  private storeSize(sizes: Map<number, Size>, layoutWidth: number, size: Size): void {
     if (sizes.size >= MAX_MEASURED_WIDTHS) sizes.clear()
     sizes.set(layoutWidth, size)
-    return size
+  }
+
+  /** The first line's baseline of `node` as drawn in its box, measured once per shaping. */
+  baseline(
+    node: SceneNode,
+    key: string,
+    generation: number,
+    provider: TypefaceFontProvider,
+    compute: () => number | undefined
+  ): number | undefined {
+    this.useScope(generation, provider)
+    const baselines = this.shapingFor(node).result.baselines
+    const cached = baselines.get(key)
+    if (cached !== undefined) return cached
+    const value = compute()
+    if (value === undefined) return undefined
+    this.storeBaseline(baselines, key, value)
+    return value
+  }
+
+  /** Records a baseline already laid out from shaping `node`. */
+  noteBaseline(node: SceneNode, key: string, value: number): void {
+    this.storeBaseline(this.shapingFor(node).result.baselines, key, value)
+  }
+
+  private storeBaseline(baselines: Map<string, number>, key: string, value: number): void {
+    if (baselines.size >= MAX_MEASURED_WIDTHS) baselines.clear()
+    baselines.set(key, value)
   }
 
   /**
@@ -236,7 +275,7 @@ export class TextPreparationCache {
     const key = JSON.stringify(inputs)
     let result = this.results.get(key)
     if (!result) {
-      result = { covered: false, sizes: new Map(), inks: new Map() }
+      result = { covered: false, sizes: new Map(), inks: new Map(), baselines: new Map() }
       this.results.set(key, result)
     }
     const created: Shaping = { inputs, key, result }

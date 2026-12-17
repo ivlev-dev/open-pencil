@@ -8,7 +8,7 @@ import {
   stageSpecPreview,
   type StagedJSXPreview
 } from '@open-pencil/core/design-jsx'
-import { computeContentBounds } from '@open-pencil/core/io/formats/raster'
+import { computeContentBounds, type PreparedSelection } from '@open-pencil/core/io/formats/raster'
 import type { JSXPreviewNode } from '@open-pencil/design-jsx'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import type { Rect, Vector } from '@open-pencil/scene-graph/primitives'
@@ -22,11 +22,6 @@ import { MAX_OUTLINE } from '@/app/presence/schema'
 
 import { createPreviewController, type PreviewArtifact } from './controller'
 import type { PreviewRequest } from './input'
-
-interface PreviewTarget {
-  graph: SceneGraph
-  pageId: string
-}
 
 const MAX_RENDERED_PREVIEW_NODES = 500
 
@@ -106,7 +101,7 @@ export function createCanvasJSXPreview(
 
   const isShown = () => !activeTabOnly || getActiveEditorStoreOrNull() === store
 
-  function isCurrent(target: PreviewTarget): boolean {
+  function isCurrent(target: PreparedSelection): boolean {
     return (
       isShown() &&
       store.graph === target.graph &&
@@ -119,7 +114,7 @@ export function createCanvasJSXPreview(
     subscriptions = []
   }
 
-  function capture(): PreviewTarget | null {
+  function capture(): PreparedSelection | null {
     if (!isShown() || !store.renderer) return null
     if (subscriptions.length === 0) {
       subscriptions = [
@@ -147,7 +142,7 @@ export function createCanvasJSXPreview(
   }
 
   async function build(
-    target: PreviewTarget,
+    target: PreparedSelection,
     request: PreviewRequest,
     signal: AbortSignal
   ): Promise<PreviewArtifact | null> {

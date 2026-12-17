@@ -6,9 +6,8 @@ import type { VisualBounds } from '@open-pencil/scene-graph/geometry'
 import type { SkiaRenderer } from '#core/canvas'
 import { computeContentBounds } from '#core/canvas/renderer/visual-bounds'
 import { getPageColor } from '#core/figma-api/page-backgrounds'
-import { extractExportGraph } from '#core/io/subgraph'
 
-import { prepareSelectionRenderGraph } from './render'
+import { preparedSelectionGraph } from './render'
 import { renderToBytes } from './surface'
 
 export interface ThumbnailFrame {
@@ -167,7 +166,7 @@ function drawFrame(
   const background = toExtendedSRGB(getPageColor(graph.getNode(pageId)), graph.documentColorSpace)
   // Given layers are drawn alone, as Figma draws a frame set as thumbnail, without the layers
   // around or over it that its bounds also cover.
-  const drawn = nodeIds ? selectionRenderGraph(graph, nodeIds) : { graph, pageId }
+  const drawn = nodeIds ? preparedSelectionGraph(graph, pageId, nodeIds) : { graph, pageId }
   if (!drawn) return null
 
   const target = {
@@ -182,15 +181,4 @@ function drawFrame(
     }
   }
   return renderToBytes(ck, renderer, target, { format: 'PNG', quality: 100 })
-}
-
-/** A copy of `graph` whose page holds only `nodeIds`, placed where they are, to draw them alone. */
-function selectionRenderGraph(
-  graph: SceneGraph,
-  nodeIds: readonly string[]
-): { graph: SceneGraph; pageId: string } | null {
-  const extracted = extractExportGraph(graph, { scope: 'selection', nodeIds: [...nodeIds] })
-  if (!extracted.pageId) return null
-  prepareSelectionRenderGraph(graph, extracted.graph, extracted.pageId, [...nodeIds])
-  return { graph: extracted.graph, pageId: extracted.pageId }
 }

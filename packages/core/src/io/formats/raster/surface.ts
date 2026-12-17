@@ -11,6 +11,7 @@ import { documentImageInfo, skColorSpace } from '#core/canvas/renderer/colors'
 import type { RenderOverlays } from '#core/canvas/renderer/types'
 
 import { ckImageFormat, type RGBAImage } from './pixels'
+import { canEncodePNG, encodePNG } from './png'
 import type { ExportFormat } from './render'
 
 /**
@@ -19,8 +20,12 @@ import type { ExportFormat } from './render'
  */
 export const MAX_RASTER_PIXELS = 8192 * 8192
 
-/** Images up to this size are drawn at twice their size and scaled down, for smoother edges. */
-const SUPERSAMPLE = 2
+/**
+ * Images up to about 640 × 625 pixels are drawn at twice their size and scaled down, which gives
+ * the edges Figma's exports have and the small raster snapshots compare against; larger exports
+ * and thumbnails draw at their own resolution for speed.
+ */
+export const SUPERSAMPLED_EXPORT_PIXELS = 400_000
 
 /** Why an image of `width` by `height` pixels is too big to export, or null when it is not. */
 export function oversizedRaster(width: number, height: number): string | null {
@@ -39,6 +44,8 @@ export interface RasterTarget {
   colorSpace?: ColorProfile
   /** What the canvas draws over the document, such as the layers a timeline animates. */
   overlays?: RenderOverlays
+  /** Draw at this multiple of the image size and average down; 2 for small images, 1 for large. */
+  supersample?: number
 }
 
 export interface RasterEncoding {
@@ -59,8 +66,9 @@ export function renderToBytes(
   target: RasterTarget,
   encoding: RasterEncoding
 ): Uint8Array<ArrayBuffer> | null {
+  const colorSpace = target.colorSpace ?? target.graph.documentColorSpace
   return drawRaster(ck, renderer, target, (surface) =>
-    encodeSurface(ck, surface, target.width, target.height, encoding)
+    encodeSurface(ck, surface, target.width, target.height, encoding, colorSpace)
   )
 }
 
@@ -105,7 +113,7 @@ function supersampledOutput(canvas: Canvas, renderScale: number): SupersampledOu
 }
 
 /**
- * Draws `target` onto a fresh raster surface, supersampled when it is small enough, and hands
+ * Draws `target` onto a fresh raster surface, supersampled when it asks for it and fits, and hands
  * `read` the surface scaled down to the target's size; null when a surface cannot be made.
  */
 function drawRaster<T>(
@@ -117,13 +125,17 @@ function drawRaster<T>(
   const { graph, pageId, width, height, setup, overlays } = target
   const oversized = oversizedRaster(width, height)
   if (oversized) throw new RangeError(oversized)
+  const requested = Math.floor(
+    target.supersample ?? (width * height <= SUPERSAMPLED_EXPORT_PIXELS ? 2 : 1)
+  )
   const renderScale =
-    width * height * SUPERSAMPLE * SUPERSAMPLE <= MAX_RASTER_PIXELS ? SUPERSAMPLE : 1
+    requested > 1 && width * height * requested * requested <= MAX_RASTER_PIXELS ? requested : 1
   const renderWidth = width * renderScale
   const renderHeight = height * renderScale
   // The document's color space, as Figma exports a document: its colors blend in it, and the
   // image is tagged with it.
   const profile = graph.documentColorSpace
+  const outputSpace = target.colorSpace ?? profile
   const pixels = ck.Malloc(Uint8Array, renderWidth * renderHeight * 4)
   const surface = ck.MakeRasterDirectSurface(
     documentImageInfo(ck, profile, renderWidth, renderHeight),
@@ -144,7 +156,8 @@ function drawRaster<T>(
     canvas.scale(renderScale, renderScale)
     setup(canvas)
     const output = supersampledOutput(canvas, renderScale)
-    renderer.images.supersampledOutput = renderScale > 1 ? output : null
+    // The output mapping also tells image sampling where output pixels land, supersampled or not.
+    renderer.images.supersampledOutput = output
     drawAtDetail(renderer, smallestSingularValue(output.outputFromWorld), () =>
       withExportPatternTiles(renderer, graph, () =>
         drawingExport(renderer.images, { canvas, rasterPixelsPerDeviceUnit: 1 }, () =>
@@ -154,11 +167,14 @@ function drawRaster<T>(
     )
     surface.flush()
 
+    // Nothing to scale down or convert: read the drawn surface as it is.
+    if (renderScale === 1 && outputSpace === profile) return read(surface)
+
     const highResImage = surface.makeImageSnapshot()
     const downsamplePixels = ck.Malloc(Uint8Array, width * height * 4)
     // Colors blend in the document's profile; the image is converted into the one asked for.
     const downsampleSurface = ck.MakeRasterDirectSurface(
-      documentImageInfo(ck, target.colorSpace ?? profile, width, height),
+      documentImageInfo(ck, outputSpace, width, height),
       downsamplePixels,
       width * 4
     )
@@ -174,7 +190,7 @@ function drawRaster<T>(
         highResImage,
         ck.LTRBRect(0, 0, renderWidth, renderHeight),
         ck.LTRBRect(0, 0, width, height),
-        ck.FilterMode.Linear,
+        renderScale === 1 ? ck.FilterMode.Nearest : ck.FilterMode.Linear,
         ck.MipmapMode.None,
         null
       )
@@ -198,8 +214,13 @@ function encodeSurface(
   surface: Surface,
   width: number,
   height: number,
-  { format, quality, trimTransparent = false }: RasterEncoding
+  { format, quality, trimTransparent = false }: RasterEncoding,
+  colorSpace: ColorProfile
 ): Uint8Array<ArrayBuffer> | null {
+  if (format === 'PNG' && colorSpace === 'srgb' && canEncodePNG()) {
+    const fast = encodeSRGBPNG(ck, surface, width, height, trimTransparent)
+    if (fast) return fast
+  }
   const foundAlphaBounds = trimTransparent
     ? findAlphaBounds(ck, surface.getCanvas(), width, height)
     : null
@@ -223,6 +244,26 @@ function encodeSurface(
   }
 }
 
+function encodeSRGBPNG(
+  ck: CanvasKit,
+  surface: Surface,
+  width: number,
+  height: number,
+  trimTransparent: boolean
+): Uint8Array<ArrayBuffer> | null {
+  const pixels = surface.getCanvas().readPixels(0, 0, {
+    alphaType: ck.AlphaType.Unpremul,
+    colorType: ck.ColorType.RGBA_8888,
+    colorSpace: ck.ColorSpace.SRGB,
+    width,
+    height
+  })
+  if (!(pixels instanceof Uint8Array)) return null
+  const found = trimTransparent ? alphaBoundsOf(pixels, width, height) : null
+  const alphaBounds = found && shouldTrimAlphaBounds(found, width, height) ? found : undefined
+  return encodePNG(pixels, width, height, alphaBounds)
+}
+
 function findAlphaBounds(ck: CanvasKit, canvas: Canvas, width: number, height: number) {
   const pixels = canvas.readPixels(0, 0, {
     alphaType: ck.AlphaType.Unpremul,
@@ -231,8 +272,11 @@ function findAlphaBounds(ck: CanvasKit, canvas: Canvas, width: number, height: n
     width,
     height
   })
-  if (!pixels) return null
+  if (!(pixels instanceof Uint8Array)) return null
+  return alphaBoundsOf(pixels, width, height)
+}
 
+function alphaBoundsOf(pixels: Uint8Array, width: number, height: number) {
   let minX = width
   let minY = height
   let maxX = -1

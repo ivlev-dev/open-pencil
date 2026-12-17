@@ -6,6 +6,7 @@ export {
   rasterSize,
   renderNodesToImage,
   renderNodesToPixels,
+  type PreparedSelection,
   type RasterExportFormat,
   type ScaledLayerRender,
   type ExportFormat

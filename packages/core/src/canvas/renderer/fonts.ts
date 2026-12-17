@@ -7,6 +7,7 @@ import { FIGJAM_TYPEFACES } from '@open-pencil/scene-graph/figjam'
 import { faceLoadKey } from '@open-pencil/scene-graph/font-style'
 import { STICKY_FONT_FAMILY, STICKY_FONT_WEIGHT } from '@open-pencil/scene-graph/generated'
 
+import { graphLayoutVersion, graphVersion } from '#core/canvas/renderer/graph-version'
 import type { SkiaRenderer } from '#core/canvas/renderer/skia'
 import type { NodeFontReadiness } from '#core/canvas/text'
 import {
@@ -245,15 +246,56 @@ export async function loadFonts(
   r.invalidateAllPictures()
 }
 
+interface PreparedExport {
+  graph: SceneGraph
+  pageId: string
+  nodeIdsKey: string
+  version: number
+  layoutVersion: number
+  fontGeneration: number
+}
+
+const preparedExports = new WeakMap<SkiaRenderer, PreparedExport>()
+
 export async function prepareForExport(
   r: SkiaRenderer,
   graph: SceneGraph,
   pageId: string,
   nodeIds: string[]
 ): Promise<void> {
+  const nodeIdsKey = nodeIds.join('\0')
+  const version = graphVersion(graph)
+  const generation = fontManager.generation()
+  const last = preparedExports.get(r)
+  if (
+    last?.graph === graph &&
+    last.pageId === pageId &&
+    last.nodeIdsKey === nodeIdsKey &&
+    last.version === version &&
+    last.fontGeneration === generation
+  ) {
+    return
+  }
   const { computeAllLayouts } = await import('#core/layout')
   await prepareGraphFonts(graph, nodeIds)
   syncFontGeneration(r)
+  const layoutVersion = graphLayoutVersion(graph)
+  const fontGeneration = fontManager.generation()
+  if (
+    last?.graph === graph &&
+    last.layoutVersion === layoutVersion &&
+    last.fontGeneration === fontGeneration
+  ) {
+    preparedExports.set(r, {
+      graph,
+      pageId,
+      nodeIdsKey,
+      version: graphVersion(graph),
+      layoutVersion,
+      fontGeneration
+    })
+    return
+  }
   withTextMeasurer(
     (node, maxWidth) => r.measureTextNode(node, maxWidth),
     () =>
@@ -262,4 +304,12 @@ export async function prepareForExport(
         () => graph.applyDerivedLayoutDuring(() => computeAllLayouts(graph, pageId))
       )
   )
+  preparedExports.set(r, {
+    graph,
+    pageId,
+    nodeIdsKey,
+    version: graphVersion(graph),
+    layoutVersion: graphLayoutVersion(graph),
+    fontGeneration: fontManager.generation()
+  })
 }

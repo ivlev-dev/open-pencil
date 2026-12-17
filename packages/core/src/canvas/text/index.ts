@@ -115,7 +115,21 @@ function observedGlyphReadiness(r: TextRenderer, node: SceneNode): NodeFontReadi
     () => buildParagraph(r, node),
     (prepared) => {
       if (!prepared.missingGlyphs) {
-        prepared.paragraph.layout(resolveParagraphLayoutWidth(node))
+        const layoutWidth = resolveParagraphLayoutWidth(node)
+        prepared.paragraph.layout(layoutWidth)
+        const height = prepared.paragraph.getHeight()
+        r.textPreparationCache?.noteMeasuredSize(node, layoutWidth, {
+          width: Math.ceil(prepared.paragraph.getLongestLine()),
+          height: Math.ceil(height)
+        })
+        const first = prepared.paragraph.getLineMetrics().at(0)
+        if (first) {
+          r.textPreparationCache?.noteBaseline(
+            node,
+            textBoxKey(node),
+            first.baseline + textVerticalOffset(node, height)
+          )
+        }
         prepared.missingGlyphs = missingGlyphOccurrences(
           shownText(node),
           prepared.paragraph.getShapedLines(),
@@ -228,6 +242,10 @@ export function measureTextAsDrawn(
     : measure()
 }
 
+function textBoxKey(node: SceneNode): string {
+  return `${node.width}:${node.height}:${node.textAlignVertical}`
+}
+
 /**
  * How far down `node`'s box its first line's baseline is drawn, which aligns it by baseline in an
  * auto layout row; `undefined` while its fonts are not ready, or for empty text.
@@ -235,13 +253,24 @@ export function measureTextAsDrawn(
 export function measureTextBaseline(r: TextRenderer, node: SceneNode): number | undefined {
   if (!r.fontsLoaded || !r.fontProvider || !isNodeFontLoaded(r, node)) return undefined
   if (node.type !== 'TEXT' || !node.text) return undefined
-  const layout = buildParagraph(r, node)
-  try {
-    const first = layout.getLineMetrics().at(0)
-    return first ? first.baseline + textVerticalOffset(node, layout.getHeight()) : undefined
-  } finally {
-    layout.delete()
+  const compute = () => {
+    const layout = buildParagraph(r, node)
+    try {
+      const first = layout.getLineMetrics().at(0)
+      return first ? first.baseline + textVerticalOffset(node, layout.getHeight()) : undefined
+    } finally {
+      layout.delete()
+    }
   }
+  return r.textPreparationCache
+    ? r.textPreparationCache.baseline(
+        node,
+        textBoxKey(node),
+        fontManager.generation(),
+        r.fontProvider,
+        compute
+      )
+    : compute()
 }
 
 export function buildTextPicture(r: TextRenderer, node: SceneNode): Uint8Array | null {
@@ -299,7 +328,7 @@ export function measureTextInkAsDrawn(
       layout.delete()
     }
   }
-  const key = `${node.width}:${node.height}:${node.textAlignVertical}`
+  const key = textBoxKey(node)
   return r.textPreparationCache
     ? r.textPreparationCache.ink(node, key, fontManager.generation(), r.fontProvider, compute)
     : compute()

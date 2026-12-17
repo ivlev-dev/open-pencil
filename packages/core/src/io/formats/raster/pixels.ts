@@ -1,5 +1,6 @@
 import type { CanvasKit, EncodedImageFormat } from '@open-pencil/canvaskit'
 
+import { encodePNG } from './png'
 import type { ExportFormat, RasterExportFormat } from './render'
 
 /** Unpremultiplied sRGB RGBA pixels, row-major with no padding. */
@@ -56,7 +57,8 @@ export function createCanvasKitRasterCodec(ck: CanvasKit): RasterCodec {
         image.delete()
       }
     },
-    encodePNG: (image) => encode(image, ck.ImageFormat.PNG, 100),
+    encodePNG: (image) =>
+      encodePNG(image.data, image.width, image.height) ?? encode(image, ck.ImageFormat.PNG, 100),
     encodeJPG(image) {
       // JPEG ignores alpha; premultiplied colour is the colour laid over black.
       const source = ck.MakeImage(info(image.width, image.height), image.data, image.width * 4)
