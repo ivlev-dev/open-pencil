@@ -6,6 +6,8 @@
  * - fzstd: Browser-compatible Zstd decompression
  */
 
+import { deflateSync } from 'fflate'
+
 import { compileSchema, encodeBinarySchema } from '../schema-runtime'
 import { decompressFigKiwiData, loadFigDataDecompressor } from './container'
 import { isZstdCompressed, getKiwiMessageType } from './protocol'
@@ -21,6 +23,8 @@ interface CompiledSchema {
 }
 
 let compiledSchema: CompiledSchema | null = null
+let schemaBytes: Uint8Array | null = null
+let schemaDeflated: Uint8Array | null = null
 
 /**
  * Initialize the codec (compiles Kiwi schema)
@@ -37,7 +41,12 @@ export function getCompiledSchema() {
 }
 
 export function getSchemaBytes(): Uint8Array {
-  return encodeBinarySchema(figmaSchema)
+  return (schemaBytes ??= encodeBinarySchema(figmaSchema))
+}
+
+/** The standard schema as a `.fig` embeds it, deflated once and reused. */
+export function getDeflatedSchemaBytes(): Uint8Array {
+  return (schemaDeflated ??= deflateSync(getSchemaBytes()))
 }
 
 /**

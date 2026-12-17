@@ -468,15 +468,30 @@ export function overrideVariableBindingEntry(
   return variableBindingEntry(field, target, graph, ids, multiplier)
 }
 
+const EMPTY_CONSUMPTION_ENTRIES: VariableConsumptionEntry[] = []
+
 export function exportedVariableConsumptionEntries(
   node: SceneNode,
   graph: SceneGraph,
   ids?: Map<string, GUID>
 ): VariableConsumptionEntry[] {
   const textStyle = node.sharedStyleType === 'TEXT'
-  const fields = new Set(Object.keys(node.boundVariables))
+  const boundFields = Object.keys(node.boundVariables)
+  const raw = effectiveFigmaRawNodeFields(node)
+  const rawEntries =
+    raw.variableConsumptionMap === undefined && raw.parameterConsumptionMap === undefined
+      ? EMPTY_CONSUMPTION_ENTRIES
+      : variableConsumptionEntries(raw)
+  let hasSavedBinding = false
+  for (const entry of rawEntries)
+    if (referencesVariable(entry.variableData?.dataType)) {
+      hasSavedBinding = true
+      break
+    }
+  if (boundFields.length === 0 && !hasSavedBinding) return EMPTY_CONSUMPTION_ENTRIES
+  const fields = new Set(boundFields)
   // A field the saved record binds and the layer no longer does gets an entry that clears it.
-  for (const entry of variableConsumptionEntries(effectiveFigmaRawNodeFields(node))) {
+  for (const entry of rawEntries) {
     if (!referencesVariable(entry.variableData?.dataType)) continue
     for (const field of consumptionEntryFields(entry, textStyle)) fields.add(field)
   }
@@ -530,11 +545,16 @@ export function resolveVariableConsumptionEntry(
     : undefined
 }
 
+const EMPTY_SCALES: Record<string, number> = {}
+
 export function sourceVariableBindingScales(
   source: VariableConsumptionSource & { effects?: readonly KiwiEffect[] }
 ): Record<string, number> {
+  const entries = variableConsumptionEntries(source)
+  if (entries.length === 0 && (source.effects === undefined || source.effects.length === 0))
+    return EMPTY_SCALES
   const scales: Record<string, number> = {}
-  for (const entry of variableConsumptionEntries(source)) {
+  for (const entry of entries) {
     const binding = resolveVariableConsumptionEntry(entry)
     if (binding && isNumericVariableBindingField(binding.field)) {
       scales[binding.field] =
@@ -546,7 +566,7 @@ export function sourceVariableBindingScales(
 
 /** Omit identity conversions: most unscaled scopes need only percentage opacity units. */
 export function numericVariableAssignmentScales(layoutScale = 1): Record<string, number> {
-  if (layoutScale === 1) return {}
+  if (layoutScale === 1) return EMPTY_SCALES
   return Object.fromEntries(
     Object.entries(numericVariableBindingScales(VARIABLE_BINDING_FIELDS, layoutScale)).filter(
       ([, scale]) => scale !== 1

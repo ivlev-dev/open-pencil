@@ -10,7 +10,11 @@ export function openReaderSession(
   populate: 'all' | 'first-page' | 'none' = 'all'
 ) {
   const diagnostics: FigReaderDiagnostic[] = []
-  const session = createFigDocumentSession(bytes, readerSessionOptions(diagnostics))
+  const options = readerSessionOptions(diagnostics)
+  const session = createFigDocumentSession(
+    bytes,
+    populate === 'all' ? { ...options, eagerRecords: true } : options
+  )
   const pages: FigPageManifestEntry[] = session.pages.map((page) => ({
     sourceId: page.id,
     name: page.name,
@@ -33,6 +37,7 @@ export function openReaderSession(
     const page = pages.find((page) => !page.internalOnly)
     if (page) session.loadPage(page.sourceId)
   }
+  session.releaseEagerRecords()
   /** Runs a load, with what it changed in the graph and the checkpoint after it. */
   const journaled = (load: () => boolean) => {
     const journal = installFigMutationJournal(session.graph)

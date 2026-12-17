@@ -122,9 +122,21 @@ export function possibleValues(value: string | undefined, doc: PenDocument): str
   return [...found]
 }
 
+const MAX_CACHED_COLORS = 4096
+const resolvedColors = new Map<string, Color>()
+
 /** A colour, or the value of the colour variable it references. */
 export function resolveColor(value: string, ctx: VarContext): Color {
-  return isVarRef(value) ? ctx.resolveColor(value) : parseColor(value)
+  if (isVarRef(value)) return ctx.resolveColor(value)
+  const cached = resolvedColors.get(value)
+  if (cached) return cached
+  const color = parseColor(value)
+  if (resolvedColors.size >= MAX_CACHED_COLORS) {
+    const oldest = resolvedColors.keys().next().value
+    if (oldest !== undefined) resolvedColors.delete(oldest)
+  }
+  resolvedColors.set(value, color)
+  return color
 }
 
 function sceneType(type: string): VariableType {

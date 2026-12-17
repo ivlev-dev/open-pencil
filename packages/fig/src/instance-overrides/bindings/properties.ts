@@ -96,25 +96,29 @@ export interface BoundPropertyClaim {
   origin: PropertyBinding['origin']
 }
 
+// eslint-disable-next-line complexity -- binding fields across modes
 export function bindSourceProperties(
   source: NodeChange,
   bindings: readonly PropertyBinding[],
   record?: (claim: BoundPropertyClaim, binding: PropertyBinding) => void
 ): NodeChange {
-  // Bindings replace whole fields, never write into one, so the record's values are shared.
-  const result = { ...source }
   const refs = source.componentPropRefs as
     | (ComponentPropRef & { isDeleted?: boolean })[]
     | undefined
-  for (const ref of refs ?? []) {
+  if (!refs?.length || bindings.length === 0) return source
+  // Bindings replace whole fields, never write into one, so the record's values are shared and
+  // a record no binding changes stays the same object.
+  let result: NodeChange | undefined
+  for (const ref of refs) {
     if (!ref.defID || ref.isDeleted) continue
     const binding = bindings.find((entry) => sameGuid(entry.id, ref.defID as GUID))
     if (!binding) continue
     const { value, origin } = binding
     const claim = (field: BoundPropertyClaim['field']): void => {
-      record?.({ definitionId: structuredClone(binding.id), field, origin }, binding)
+      record?.({ definitionId: { ...binding.id }, field, origin }, binding)
     }
     if (ref.componentPropNodeField === 'VISIBLE' && value.boolValue !== undefined) {
+      result ??= { ...source }
       result.visible = value.boolValue
       claim('visible')
     } else if (ref.componentPropNodeField === 'TEXT_DATA') {
@@ -123,11 +127,13 @@ export function bindSourceProperties(
           ? value.textValue
           : (value.textValue?.characters ?? value.textDataValue?.characters)
       if (text !== undefined) {
+        result ??= { ...source }
         if (text !== result.textData?.characters) result.derivedTextData = undefined
         result.textData = { ...result.textData, characters: text }
         claim('textData')
       }
     } else if (ref.componentPropNodeField === 'OVERRIDDEN_SYMBOL_ID' && value.guidValue) {
+      result ??= { ...source }
       result.symbolData = { ...result.symbolData, symbolID: value.guidValue }
       claim('symbolData')
     } else if (ref.componentPropNodeField === 'SLOT_CONTENT_ID' && value.slotContentIdValue) {
@@ -135,5 +141,5 @@ export function bindSourceProperties(
       claim('slotContent')
     }
   }
-  return result
+  return result ?? source
 }

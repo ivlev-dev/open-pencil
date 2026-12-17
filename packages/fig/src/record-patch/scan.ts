@@ -1,11 +1,8 @@
-import { inflateSync } from 'fflate'
-
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
+import { compileFigSchemaBytes } from '@open-pencil/kiwi/fig/parse'
 import {
   ByteBuffer,
-  compileSchema,
-  decodeBinarySchema,
   type CompiledDefinition,
   type RuntimeCodec
 } from '@open-pencil/kiwi/schema-runtime'
@@ -116,15 +113,10 @@ export function scanMessage(
   return scanned
 }
 
-/** The runtime codec of an archive's own schema. */
-function archiveCodec(schemaDeflated: Uint8Array): RuntimeCodec {
-  return compileSchema(decodeBinarySchema(new ByteBuffer(inflateSync(schemaDeflated))))
-}
-
 /** An encoded archive's records with only the fields the page lookups read. */
 export function scannedRecords(bytes: ArrayBuffer): NodeChange[] {
   const parts = readFigArchiveParts(bytes)
-  const codec = archiveCodec(parts.schemaDeflated)
+  const codec = compileFigSchemaBytes(parts.schemaDeflated)
   const scanned = scanMessage(codec, parts.dataRaw, true)
   return scanned.records.map(
     (entry) =>

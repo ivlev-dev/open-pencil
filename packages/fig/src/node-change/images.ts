@@ -31,12 +31,14 @@ function isPluginData(value: unknown): value is PluginData {
  * paints sit in fills, strokes, backgrounds, text and vector style overrides, and instance
  * overrides, and plugin data on records and overrides alike.
  */
+const IMAGE_FIELD_SET: ReadonlySet<string> = new Set(IMAGE_FIELDS)
+
 function walk(
   value: unknown,
   visit: { image: (image: ImageReference) => void; pluginData: (entry: PluginData) => void }
 ): void {
   if (Array.isArray(value)) {
-    for (const item of value) walk(item, visit)
+    for (const item of value) if (item !== null && typeof item === 'object') walk(item, visit)
     return
   }
   if (!isRecord(value)) return
@@ -44,11 +46,12 @@ function walk(
     visit.pluginData(value)
     return
   }
-  for (const field of IMAGE_FIELDS) {
-    const image = value[field]
-    if (isImageReference(image)) visit.image(image)
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue
+    const child = value[key]
+    if (IMAGE_FIELD_SET.has(key) && isImageReference(child)) visit.image(child)
+    if (child !== null && typeof child === 'object') walk(child, visit)
   }
-  for (const child of Object.values(value)) walk(child, visit)
 }
 
 /** Every image reference the records' paints hold. */
@@ -77,6 +80,7 @@ export function nameImagesForFigma(
   images: ReadonlyMap<string, Uint8Array>
 ): Map<string, string> {
   const names = new Map<string, string>()
+  if (images.size === 0) return names
   const figmaName = (name: string): string | null => {
     const known = names.get(name)
     if (known) return known

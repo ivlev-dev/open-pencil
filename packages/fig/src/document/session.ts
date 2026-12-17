@@ -2,6 +2,7 @@ import { uniq } from 'es-toolkit'
 
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
+import { duplicateResourceIds } from '../document/resource-reference'
 import type { MaterializedComponentOccurrence } from '../instance-overrides/source-children'
 import { parentIdOf } from '../instance-overrides/source-index'
 import { figArchiveRecordInfo, type FigArchiveRecordInfo } from '../record-patch'
@@ -125,7 +126,9 @@ export function createFigDocumentSession(
   options: DocumentAssemblyOptions = {},
   resume?: FigSessionResume
 ) {
-  const archive = createArchiveDocumentReader(bytes, new Set())
+  const archive = createArchiveDocumentReader(bytes, new Set(), {
+    eagerRecords: options.eagerRecords === true
+  })
   const sessionOptions = withArchiveImages(options, archive.images)
   const state: AssemblyState = resume
     ? restoreAssemblyState(resume, archive.reader, sessionOptions)
@@ -137,6 +140,8 @@ export function createFigDocumentSession(
   const loaded = new Set<string>(resume?.checkpoint.loadedPageIds)
   const edits = watchGraphEdits(state.graph, resume !== undefined)
   let recordInfo: FigArchiveRecordInfo | undefined
+  /** The last checkpoint built; cleared whenever loading pages or components changes it. */
+  let checkpointCache: FigSessionCheckpoint | undefined
   const savedVariants = createSavedVariants({
     sets: () => archive.reader.componentSetVariants,
     layerOf: () => state.sources,
@@ -183,25 +188,30 @@ export function createFigDocumentSession(
     if (pending.length === 0) {
       return true
     }
+    checkpointCache = undefined
     const reader = archive.reader.selectComponents(pending)
     if (needsDeletedLayer(reader.dependencyClosure)) {
       return false
     }
-    loadPageTransaction(state, reader.dependencyClosure, () => {
-      keepContainerOrder(state, reader, reader.dependencyClosure.ancestorIds, () =>
-        materializeReader(reader, archive.blobs, sessionOptions, state, {
-          edited: edits.edited,
-          onProgress,
-          loadedPageIds: loaded
-        })
-      )
-      accept()
-    })
+    try {
+      loadPageTransaction(state, reader.dependencyClosure, () => {
+        keepContainerOrder(state, reader, reader.dependencyClosure.ancestorIds, () =>
+          materializeReader(reader, archive.blobs, sessionOptions, state, {
+            edited: edits.edited,
+            onProgress,
+            loadedPageIds: loaded
+          })
+        )
+        accept()
+      })
+    } finally {
+      checkpointCache = undefined
+    }
     return true
   }
   return {
     checkpoint(): FigSessionCheckpoint {
-      return structuredClone({
+      return (checkpointCache ??= structuredClone({
         nextImportedId: state.nextImportedId,
         sources: [...state.sources],
         componentIds: [...state.componentIds],
@@ -216,7 +226,7 @@ export function createFigDocumentSession(
           ...(resume?.checkpoint.droppedRecordIds ?? []),
           ...archive.reader.droppedRecords()
         ])
-      } satisfies FigSessionCheckpoint)
+      } satisfies FigSessionCheckpoint))
     },
     /** The saved variants of the set a layer is, when a load has left some of them unbuilt. */
     savedVariants(setLayerId: string): readonly SavedVariant[] {
@@ -239,6 +249,14 @@ export function createFigDocumentSession(
         : undefined
     },
     pages: archive.reader.pages,
+    /** Extra copies of one library resource the archive holds, which opening makes local. */
+    archiveDuplicateResources(): string[] {
+      return duplicateResourceIds(archive.records)
+    },
+    /** Drops records decoded at opening that no read has consumed yet. */
+    releaseEagerRecords(): void {
+      archive.reader.releaseEagerRecords()
+    },
     /** Where a patch of this archive starts its new GUIDs and blob indices. */
     archiveRecordInfo(): FigArchiveRecordInfo {
       recordInfo ??= figArchiveRecordInfo({
@@ -253,6 +271,7 @@ export function createFigDocumentSession(
     /** `onProgress` is called as the load advances, so a caller can tell a slow load from a stuck one. */
     loadPage(id: string, onProgress?: () => void): void {
       if (loaded.has(id)) return
+      checkpointCache = undefined
       const reader = archive.reader.selectPages(new Set([id]))
       const { contentIds, ancestorIds } = reader.dependencyClosure
       // On the internal canvas a switch may have built variants of a set before its page loads.
@@ -261,16 +280,20 @@ export function createFigDocumentSession(
         throw new Error(`Page ${id} nests a component that was deleted after the file opened`)
       }
       const keptContainers = internalOnly ? [...contentIds, ...ancestorIds] : []
-      loadPageTransaction(state, reader.dependencyClosure, () =>
-        keepContainerOrder(state, reader, keptContainers, () => {
-          materializeReader(reader, archive.blobs, sessionOptions, state, {
-            edited: edits.edited,
-            onProgress,
-            loadedPageIds: loaded
+      try {
+        loadPageTransaction(state, reader.dependencyClosure, () =>
+          keepContainerOrder(state, reader, keptContainers, () => {
+            materializeReader(reader, archive.blobs, sessionOptions, state, {
+              edited: edits.edited,
+              onProgress,
+              loadedPageIds: loaded
+            })
+            loaded.add(id)
           })
-          loaded.add(id)
-        })
-      )
+        )
+      } finally {
+        checkpointCache = undefined
+      }
     },
     get loadedPageIds(): ReadonlySet<string> {
       return new Set(loaded)

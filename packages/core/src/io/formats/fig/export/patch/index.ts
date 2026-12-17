@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the archive patch writer plans, writes and narrows in one domain */
 import { isEqual } from 'es-toolkit/predicate'
 
 import {
@@ -11,6 +12,7 @@ import {
   type FigNodeChangeExportRuntime,
   sceneNodeToKiwi
 } from '@open-pencil/fig/node-change'
+import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { computeImageHash } from '@open-pencil/scene-graph/images'
@@ -428,7 +430,7 @@ function documentRecord(setup: FigExportSetup, info: FigArchiveRecordInfo): Kiwi
  * position the archive saved, the document record, and every variable.
  */
 function baselineWriter(info: FigArchiveRecordInfo): RecordWriter {
-  return (graph, setup, records) => {
+  return (graph, setup, records, requestedGuids) => {
     const orderKeys = new Map<string, string>()
     for (const id of records) {
       const orderKey = graph.getNode(id)?.source.orderKey
@@ -437,12 +439,39 @@ function baselineWriter(info: FigArchiveRecordInfo): RecordWriter {
     const plan = { records: new Set(records), orderKeys, removed: [], replaceVariables: false }
     const written = writeRecords(setup, plan, new Set(info.recordIds))
     if (!written) return null
-    const internalPage = graph.getPages(true).find((page) => page.internalOnly)
-    return [
-      documentRecord(setup, info),
-      ...written,
-      ...variableRecords(setup, !!internalPage, info.unreadVariables)
-    ]
+    const requested = requestedGuids
+    if (!requested) {
+      const internalPage = graph.getPages(true).find((page) => page.internalOnly)
+      return [
+        documentRecord(setup, info),
+        ...written,
+        ...variableRecords(setup, !!internalPage, info.unreadVariables)
+      ]
+    }
+    const guidOf = (record: NodeChange) => (record.guid ? guidToString(record.guid) : undefined)
+    const result: KiwiNodeChange[] = []
+    // Only records the narrow step compares are needed; most edits touch a few layers, while
+    // the document and variables would otherwise be encoded for every baseline save.
+    const docRecord = documentRecord(setup, info)
+    if (docRecord.guid && requested.has(guidToString(docRecord.guid))) result.push(docRecord)
+    for (const record of written) {
+      const guid = guidOf(record)
+      if (guid && requested.has(guid)) result.push(record)
+    }
+    const internal = setup.canvasEntries.find((entry) => entry.page.internalOnly)
+    const internalGuid = internal ? guidToString(internal.canvasGuid) : undefined
+    const needsVariables =
+      (internalGuid !== undefined && requested.has(internalGuid)) ||
+      [...setup.varIdToGuid.values()].some((guid) => requested.has(guidToString(guid))) ||
+      [...setup.modeIdToGuid.values()].some((guid) => requested.has(guidToString(guid)))
+    if (needsVariables) {
+      const internalPage = graph.getPages(true).find((page) => page.internalOnly)
+      for (const record of variableRecords(setup, !!internalPage, info.unreadVariables)) {
+        const guid = guidOf(record)
+        if (guid && requested.has(guid)) result.push(record)
+      }
+    }
+    return result
   }
 }
 

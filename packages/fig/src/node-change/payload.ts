@@ -20,26 +20,57 @@ function blobBytes(blob: Uint8Array | Record<string, number>): Uint8Array {
   return blob instanceof Uint8Array ? blob : new Uint8Array(Object.values(blob))
 }
 
-/** `value` with each blob index it holds replaced by the bytes the index names in `blobs`. */
+function isPayloadRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(value instanceof Uint8Array) &&
+    !ArrayBuffer.isView(value)
+  )
+}
+
+/**
+ * `value` with each blob index it holds replaced by the bytes the index names in `blobs`. A value
+ * without blob indices is returned as it is, and so is each nested object and array around one:
+ * most node payloads hold none.
+ */
 export function preserveFigmaPayloadBlobs(value: unknown, blobs: Uint8Array[]): unknown {
   if (value instanceof Uint8Array) return value
-  if (Array.isArray(value)) return value.map((item) => preserveFigmaPayloadBlobs(item, blobs))
-  if (!value || typeof value !== 'object') return value
-  const result: Record<string, unknown> = {}
-  for (const [key, child] of Object.entries(value)) {
+  if (Array.isArray(value)) {
+    let changed = false
+    const result: unknown[] = []
+    for (const child of value) {
+      const next = preserveFigmaPayloadBlobs(child, blobs)
+      if (next !== child) changed = true
+      result.push(next)
+    }
+    return changed ? result : value
+  }
+  if (!isPayloadRecord(value)) return value
+  let result: Record<string, unknown> | null = null
+  const record = value
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue
+    const child = record[key]
+    let next: unknown
     if (isBlobIndexField(key) && typeof child === 'number') {
       const blob: unknown = blobs[child]
-      result[key] =
+      next =
         blob == null
           ? child
           : ({
               __openPencilFigmaBlob: blobBytes(blob as Uint8Array | Record<string, number>)
             } satisfies PreservedFigmaBlob)
     } else {
-      result[key] = preserveFigmaPayloadBlobs(child, blobs)
+      next = preserveFigmaPayloadBlobs(child, blobs)
+    }
+    if (next !== child) {
+      if (result === null) result = { ...record }
+      result[key] = next
     }
   }
-  return result
+  return result ?? value
 }
 
 const VARIABLE_MAP_FIELDS = new Set(['variableConsumptionMap', 'parameterConsumptionMap'])

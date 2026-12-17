@@ -3,7 +3,7 @@ import { partition } from 'es-toolkit'
 import { figArchiveMetaJSON, type FigUnreadVariable } from '@open-pencil/fig'
 import {
   applyVariableModes,
-  buildComponentPropIndex,
+  type buildComponentPropIndex,
   claimNewGuid,
   exportCanvasGuides,
   FigBlobTable,
@@ -17,17 +17,15 @@ import {
 } from '@open-pencil/fig/node-change'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
-import type { PluginDataEntry, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import type { PluginDataEntry, SceneGraph } from '@open-pencil/scene-graph'
 import {
   mapTransitionVariables,
   readBehaviour,
   renameBehaviourProperties,
   withBehaviour
 } from '@open-pencil/scene-graph/behaviours'
-import { hasMotion } from '@open-pencil/scene-graph/motion'
 import { orderKeyBetween, siblingOrderKeys } from '@open-pencil/scene-graph/order-keys'
 import type { GUID } from '@open-pencil/scene-graph/primitives'
-import { ownsSlotContent } from '@open-pencil/scene-graph/slots'
 import { appendAll } from '@open-pencil/std/arrays'
 
 import { CANVAS_BG_COLOR } from '#core/constants'
@@ -36,6 +34,7 @@ import { applyDocumentPluginData } from '#core/io/formats/fig/document-metadata'
 import { documentThumbnailSubject, figThumbnailPageId } from '#core/io/formats/fig/thumbnail-page'
 import { settleFontDigestMap } from '#core/kiwi/fig/node-change/font/digests'
 
+import { scanExportGraph, type BehaviourCandidate } from './scan'
 import { renderFigThumbnail, type FigThumbnailOptions } from './thumbnail'
 import { assignVariableGuid, assignVariableGuids } from './variables'
 
@@ -72,30 +71,6 @@ function ownGuid(
 }
 
 /**
- * Whether a layer was opened from a file. A style keeps an ID of its own in `source.id`, which
- * only names a saved record when it spells a GUID; one made by token import or paste does not.
- */
-function savedFromFile(node: SceneNode): boolean {
-  if (!node.source.id) return false
-  return node.sharedStyleType === null || parseGuidOrNull(node.source.id) !== null
-}
-
-function assignOwnLayerGuids(
-  graph: SceneGraph,
-  sourceOwners: ReadonlyMap<string, string>,
-  nodeIdToGuid: Map<string, GUID>,
-  assignedGuidValues: Set<string>
-): void {
-  for (const node of graph.nodes.values()) {
-    if (savedFromFile(node) || node.id === graph.rootId || nodeIdToGuid.has(node.id)) continue
-    const guid = ownGuid(node.id, sourceOwners, assignedGuidValues)
-    if (!guid) continue
-    nodeIdToGuid.set(node.id, guid)
-    assignedGuidValues.add(`${guid.sessionID}:${guid.localID}`)
-  }
-}
-
-/**
  * The first local ID the counter can mint in sessions 0 and 1: past every reserved ID and every
  * ID that layers, collections, modes, variables (deleted ones too), component properties, and
  * variants' copies of their sets' properties are saved under. Only IDs within 31 bits count: the
@@ -113,13 +88,6 @@ export function firstUnclaimedLocalId(graph: SceneGraph, reservedIds: Iterable<s
     if (guid && guid.sessionID <= 1) last = Math.max(last, guid.localID)
   }
   return last + 1
-}
-
-/** The layer that keeps each GUID as its `source.id`, by GUID. */
-function layerSourceOwners(graph: SceneGraph): Map<string, string> {
-  const owners = new Map<string, string>()
-  for (const node of graph.nodes.values()) if (node.source.id) owners.set(node.source.id, node.id)
-  return owners
 }
 
 /** The GUIDs layers keep from the file they were read from, which variables must not take. */
@@ -196,21 +164,12 @@ export function renamedBehaviourPluginData(
   propertyIdToGuid: Map<string, GUID>,
   varIdToGuid: Map<string, GUID>
 ): Map<string, PluginDataEntry[]> {
-  const renameBy = (guids: Map<string, GUID>) => (id: string) => {
-    const guid = guids.get(id)
-    return guid ? guidToString(guid) : id
-  }
-  const renamed = new Map<string, PluginDataEntry[]>()
+  const candidates: BehaviourCandidate[] = []
   for (const node of graph.getAllNodes()) {
     const behaviour = readBehaviour(node)
-    if (!behaviour) continue
-    const properties = renameBehaviourProperties(behaviour, renameBy(propertyIdToGuid))
-    renamed.set(
-      node.id,
-      withBehaviour(node, mapTransitionVariables(properties, renameBy(varIdToGuid)))
-    )
+    if (behaviour) candidates.push({ node, behaviour })
   }
-  return renamed
+  return renameBehaviours(candidates, propertyIdToGuid, varIdToGuid)
 }
 
 function applyImportedCanvasFields(page: FigExportPage, canvasNc: KiwiNodeChange): void {
@@ -246,7 +205,10 @@ function buildCanvasEntries(
   nodeIdToGuid: Map<string, GUID>,
   assignedGuidValues: Set<string>,
   sourceOwners: ReadonlyMap<string, string>,
-  keepsUnreadRecords: boolean
+  keepsUnreadRecords: boolean,
+  hasSharedStyles: boolean,
+  hasSlotContent: boolean,
+  writesMotion: boolean
 ): { canvasEntries: CanvasExportEntry[]; internalCanvasGuid: GUID | null } {
   const canvasEntries: CanvasExportEntry[] = []
   let internalCanvasGuid: GUID | null = null
@@ -289,10 +251,6 @@ function buildCanvasEntries(
     canvasEntries.push({ page, canvasGuid, canvasNc })
   }
 
-  const hasSharedStyles = [...graph.nodes.values()].some((node) => node.sharedStyleType !== null)
-  const hasSlotContent = [...graph.nodes.values()].some((node) => ownsSlotContent(graph, node))
-  // A layer's tracks and presets are written on the internal canvas.
-  const writesMotion = [...graph.nodes.values()].some(hasMotion)
   const hasVariables = graph.variableCollections.size > 0 || keepsUnreadRecords
   if (
     (hasVariables || hasSharedStyles || hasSlotContent || writesMotion) &&
@@ -363,10 +321,31 @@ export interface FigExportSetupOptions {
   withoutComments?: boolean
 }
 
+function renameBehaviours(
+  candidates: readonly BehaviourCandidate[],
+  propertyIdToGuid: Map<string, GUID>,
+  varIdToGuid: Map<string, GUID>
+): Map<string, PluginDataEntry[]> {
+  const renameBy = (guids: Map<string, GUID>) => (id: string) => {
+    const guid = guids.get(id)
+    return guid ? guidToString(guid) : id
+  }
+  const renamed = new Map<string, PluginDataEntry[]>()
+  for (const { node, behaviour } of candidates) {
+    const properties = renameBehaviourProperties(behaviour, renameBy(propertyIdToGuid))
+    renamed.set(
+      node.id,
+      withBehaviour(node, mapTransitionVariables(properties, renameBy(varIdToGuid)))
+    )
+  }
+  return renamed
+}
+
 /**
  * The shared state of one write. The last await before the records: after it every record comes
  * from one synchronous pass over the document, and the font digests cover what that pass reads.
  */
+// eslint-disable-next-line complexity -- one pass assigns identities and every shared map from the scan
 export async function prepareFigExport(
   graph: SceneGraph,
   runtime: FigNodeChangeExportRuntime,
@@ -394,14 +373,30 @@ export async function prepareFigExport(
   const modeIdToGuid = new Map<string, GUID>()
   const propertyIdToGuid = new Map<string, GUID>()
 
-  const nodeSourceGuidValues = layerSourceGuids(graph)
-  const sourceOwners = layerSourceOwners(graph)
+  const scan = scanExportGraph(graph)
+  const nodeSourceGuidValues = scan.sourceGuids
+  const sourceOwners = scan.sourceOwners
   const archiveRecordIds = new Set(options.archiveRecordIds)
-  const propertyIds = collectComponentPropertyIds(graph)
+  const propertyIds = scan.propertyIds
   // Before any canvas, variable or layer takes a counter GUID, so none collides with a reserved one.
+  let lastReservedLocalId = 0
+  const considerReserved = (id: string) => {
+    const guid = parseGuidOrNull(id)
+    if (guid && guid.sessionID <= 1 && guid.localID > lastReservedLocalId)
+      lastReservedLocalId = guid.localID
+  }
+  for (const id of propertyIds) considerReserved(id)
+  for (const id of assignedGuidValues) considerReserved(id)
+  for (const id of scan.savedCopyIds) considerReserved(id)
+  for (const id of graph.variables.keys()) considerReserved(id)
+  for (const node of graph.nodes.values()) considerReserved(node.source.id || node.id)
+  for (const [collectionId, collection] of graph.variableCollections) {
+    considerReserved(collectionId)
+    for (const mode of collection.modes) considerReserved(mode.modeId)
+  }
   localIdCounter.value = Math.max(
     localIdCounter.value,
-    firstUnclaimedLocalId(graph, [...propertyIds, ...assignedGuidValues]),
+    lastReservedLocalId + 1,
     options.nextLocalId ?? 0
   )
   const [wholePropertyIds, laterPropertyIds] = partitionWholePropertyIds(propertyIds)
@@ -421,7 +416,10 @@ export async function prepareFigExport(
     nodeIdToGuid,
     assignedGuidValues,
     sourceOwners,
-    !!options.unreadVariables?.length
+    !!options.unreadVariables?.length,
+    scan.hasSharedStyles,
+    scan.hasSlotContent,
+    scan.writesMotion
   )
   // Archive records keep their GUIDs: claim them before any copy that kept one can.
   for (const [guid, nodeId] of options.recordOwners ?? []) {
@@ -459,8 +457,14 @@ export async function prepareFigExport(
     const node = graph.getNode(page.id)
     if (node) applyVariableModes({ graph, varIdToGuid, modeIdToGuid }, node, canvasNc)
   }
-  const pluginDataOverrides = renamedBehaviourPluginData(graph, propertyIdToGuid, varIdToGuid)
-  assignOwnLayerGuids(graph, sourceOwners, nodeIdToGuid, assignedGuidValues)
+  const pluginDataOverrides = renameBehaviours(scan.behaviours, propertyIdToGuid, varIdToGuid)
+  for (const node of scan.unsavedNodes) {
+    if (nodeIdToGuid.has(node.id)) continue
+    const guid = ownGuid(node.id, sourceOwners, assignedGuidValues)
+    if (!guid) continue
+    nodeIdToGuid.set(node.id, guid)
+    assignedGuidValues.add(`${guid.sessionID}:${guid.localID}`)
+  }
 
   return {
     graph,
@@ -479,7 +483,7 @@ export async function prepareFigExport(
     propertyIdToGuid,
     propertyCopyGuids: new Map<string, GUID>(),
     fontDigestMap,
-    componentPropertyDefinitionsById: buildComponentPropIndex(graph),
+    componentPropertyDefinitionsById: scan.componentPropertyDefinitionsById,
     pluginDataOverrides,
     recordOwners: options.recordOwners
   }

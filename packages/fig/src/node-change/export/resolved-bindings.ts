@@ -14,17 +14,23 @@ import {
  * without the editor keeps stale numbers. A bound paint is written as it stores its color and
  * opacity, which are Figma's cache of its variable, edits included.
  */
+function hasBoundVariables(node: SceneNode): boolean {
+  for (const _ in node.boundVariables) if (Object.hasOwn(node.boundVariables, _)) return true
+  return false
+}
+
 export function nodeWithResolvedBindings(
   graph: SceneGraph,
   node: SceneNode,
   styles: TextStyleLookup
 ): SceneNode {
-  const changes = {
-    ...resolvedNumericBindings(graph, node, styles),
-    ...resolvedValueBindings(graph, node),
-    ...resolvedRunBindings(graph, node, styles),
-    ...resolvedEffectBindings(graph, node)
-  }
+  // Only text styles can bind fields a layer does not list itself; most layers bind nothing.
+  if (node.type !== 'TEXT' && !hasBoundVariables(node)) return node
+  const numeric = resolvedNumericBindings(graph, node, styles)
+  const value = resolvedValueBindings(graph, node)
+  const runs = node.styleRuns.length > 0 ? resolvedRunBindings(graph, node, styles) : {}
+  const effects = resolvedEffectBindings(graph, node)
+  const changes = { ...numeric, ...value, ...runs, ...effects }
   return Object.keys(changes).length > 0 ? { ...node, ...changes } : node
 }
 

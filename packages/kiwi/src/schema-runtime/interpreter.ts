@@ -77,6 +77,7 @@ const KIND_TYPES: Readonly<Record<DefinitionKind, TypeCode>> = {
 export interface CompiledField {
   readonly name: string
   readonly id: number
+  readonly position: number
   readonly isArray: boolean
   readonly isDeprecated: boolean
   readonly type: TypeCode
@@ -94,6 +95,8 @@ export interface CompiledDefinition {
   readonly byId: ReadonlyArray<CompiledField | undefined>
   /** Each field's position in `fields`, by name. */
   readonly positions: ReadonlyMap<string, number>
+  /** Each field by name, for encoding plain objects without a map lookup per key. */
+  readonly fieldLookup: Readonly<Record<string, CompiledField>>
   /** An enum's member names by value. */
   readonly names: ReadonlyArray<string | undefined>
   /** An enum's values by member name. */
@@ -154,6 +157,10 @@ function invalidMessage(): never {
   throw new Error('Attempted to parse invalid message')
 }
 
+function byPosition(left: CompiledField, right: CompiledField): number {
+  return left.position - right.position
+}
+
 function compileDefinitions(schema: Schema, headers?: HeaderFields): CompiledDefinition[] {
   const byName = new Map<string, Definition>()
   for (const definition of schema.definitions) byName.set(definition.name, definition)
@@ -164,6 +171,7 @@ function compileDefinitions(schema: Schema, headers?: HeaderFields): CompiledDef
     const names: (string | undefined)[] = []
     const values = new Map<string, number>()
     const positions = new Map<string, number>()
+    const fieldLookup = Object.create(null) as Record<string, CompiledField>
     if (definition.kind === 'ENUM')
       for (const field of definition.fields) {
         names[field.value] = field.name
@@ -176,6 +184,7 @@ function compileDefinitions(schema: Schema, headers?: HeaderFields): CompiledDef
       fields,
       byId,
       positions,
+      fieldLookup,
       names,
       values,
       header: definition.kind === 'MESSAGE' && kept !== undefined
@@ -189,11 +198,13 @@ function compileDefinitions(schema: Schema, headers?: HeaderFields): CompiledDef
     const fields = target.fields as CompiledField[]
     const byId = target.byId as (CompiledField | undefined)[]
     const positions = target.positions as Map<string, number>
+    const fieldLookup = target.fieldLookup as Record<string, CompiledField>
     const kept = headers?.[definition.name]
     for (const field of definition.fields) {
-      const compiledField = compileField(field, kept, byName, compiled)
+      const compiledField = compileField(field, kept, byName, compiled, fields.length)
       positions.set(field.name, fields.length)
       fields.push(compiledField)
+      fieldLookup[field.name] = compiledField
       byId[field.value] = compiledField
     }
   })
@@ -204,7 +215,8 @@ function compileField(
   field: Field,
   kept: readonly string[] | undefined,
   byName: ReadonlyMap<string, Definition>,
-  compiled: ReadonlyMap<string, CompiledDefinition>
+  compiled: ReadonlyMap<string, CompiledDefinition>,
+  position: number
 ): CompiledField {
   const type = field.type
   if (type === null)
@@ -220,6 +232,7 @@ function compileField(
   return {
     name: field.name,
     id: field.value,
+    position,
     isArray: field.isArray,
     isDeprecated: field.isDeprecated,
     type: native ?? KIND_TYPES[(definition as Definition).kind],
@@ -300,7 +313,10 @@ export function compileSchemaTables(
     if (!field.isArray) return readValue(field, bb)
     if (field.type === TYPE.BYTE) return bb.readByteArray()
     const length = readArrayLength(field, bb)
-    return Array.from({ length }, () => readValue(field, bb))
+    // eslint-disable-next-line unicorn/no-new-array -- preallocate the dense decoded array
+    const values = new Array<RuntimeValue>(length)
+    for (let i = 0; i < length; i++) values[i] = readValue(field, bb)
+    return values
   }
 
   const skipValue = (field: CompiledField, bb: ByteBuffer): void => {
@@ -324,13 +340,18 @@ export function compileSchemaTables(
       case TYPE.UINT64:
         bb.readVarUint64()
         return
-      case TYPE.STRUCT:
-        for (const inner of (field.definition as CompiledDefinition).fields) skip(inner, bb)
+      case TYPE.STRUCT: {
+        const fields = (field.definition as CompiledDefinition).fields
+        for (let i = 0; i < fields.length; i++) skip(fields[i], bb)
         return
+      }
       default: {
         const byId = (field.definition as CompiledDefinition).byId
-        for (let id = bb.readVarUint(); id !== 0; id = bb.readVarUint())
+        let id = bb.readVarUint()
+        while (id !== 0) {
           skip(byId[id] ?? invalidMessage(), bb)
+          id = bb.readVarUint()
+        }
       }
     }
   }
@@ -354,8 +375,9 @@ export function compileSchemaTables(
 
   const decode = (target: CompiledDefinition, bb: ByteBuffer): RuntimeMessage => {
     const result: RuntimeMessage = {}
+    const fields = target.fields
     if (target.kind === 'STRUCT') {
-      for (const field of target.fields) readInto(field, bb, result)
+      for (let i = 0; i < fields.length; i++) readInto(fields[i], bb, result)
       return result
     }
     const asHeader = target.header && wholeDepth === 0
@@ -365,10 +387,12 @@ export function compileSchemaTables(
       hide(result, HEADER_WHOLE, wholeDecoder(target))
     }
     const byId = target.byId
-    for (let id = bb.readVarUint(); id !== 0; id = bb.readVarUint()) {
+    let id = bb.readVarUint()
+    while (id !== 0) {
       const field = byId[id] ?? invalidMessage()
       if (asHeader && !field.kept) skip(field, bb)
       else readInto(field, bb, result)
+      id = bb.readVarUint()
     }
     return result
   }
@@ -443,7 +467,7 @@ export function compileSchemaTables(
     const values = value as RuntimeValue[]
     if (values.length > 0 && isZeroWidth(field)) invalidMessage()
     bb.writeVarUint(values.length)
-    for (const item of values) writeValue(field, item, bb)
+    for (let i = 0; i < values.length; i++) writeValue(field, values[i], bb)
   }
 
   /**
@@ -458,16 +482,21 @@ export function compileSchemaTables(
   ): readonly CompiledField[] => {
     const prototype: unknown = Object.getPrototypeOf(message)
     if (prototype !== Object.prototype && prototype !== null) return target.fields
-    const present: number[] = []
-    for (const name of Object.getOwnPropertyNames(message)) {
-      const position = target.positions.get(name)
-      if (position !== undefined) present.push(position)
+    const names = Object.getOwnPropertyNames(message)
+    const lookup = target.fieldLookup
+    const present: CompiledField[] = []
+    for (let i = 0; i < names.length; i++) {
+      const field = lookup[names[i]]
+      if (field !== undefined) present.push(field)
     }
-    return present.sort((a, b) => a - b).map((position) => target.fields[position])
+    if (present.length > 1) present.sort(byPosition)
+    return present
   }
 
   const encodeMessage = (target: CompiledDefinition, message: RuntimeMessage, bb: ByteBuffer) => {
-    for (const field of fieldsIn(target, message)) {
+    const fields = fieldsIn(target, message)
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i]
       if (field.isDeprecated) continue
       const value = message[field.name]
       if (value == null) continue
@@ -482,7 +511,9 @@ export function compileSchemaTables(
       encodeMessage(target, message, bb)
       return
     }
-    for (const field of target.fields) {
+    const fields = target.fields
+    for (let i = 0; i < fields.length; i++) {
+      const field = fields[i]
       if (field.isDeprecated) continue
       const value = message[field.name]
       if (value == null) throw new Error('Missing required field ' + quote(field.name))

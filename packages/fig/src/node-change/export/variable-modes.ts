@@ -43,11 +43,16 @@ export function applyVariableModes(
   if (!setsOwnModes(node)) {
     return
   }
-  const entries = Object.entries(node.variableModes).flatMap(([collectionId, modeId]) =>
-    modeEntry(context, collectionId, modeId)
-  )
-  if (entries.length > 0 || node.type === 'INSTANCE') {
-    record.variableModeBySetMap = { entries }
+  let entries: VariableModeEntry[] | undefined
+  for (const collectionId in node.variableModes) {
+    if (!Object.hasOwn(node.variableModes, collectionId)) continue
+    const found = modeEntry(context, collectionId, node.variableModes[collectionId])
+    if (found.length === 0) continue
+    if (!entries) entries = []
+    for (const entry of found) entries.push(entry)
+  }
+  if ((entries && entries.length > 0) || node.type === 'INSTANCE') {
+    record.variableModeBySetMap = { entries: entries ?? [] }
   }
 }
 

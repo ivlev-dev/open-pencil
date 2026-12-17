@@ -61,6 +61,11 @@ import { recordMapWrites } from './writes'
 export interface DocumentAssemblyOptions extends InterpretInstanceOptions {
   /** Restrict scene population to these source pages plus required component ownership. */
   pageIds?: ReadonlySet<string>
+  /**
+   * Decode each record whole once at opening and reuse it when the open reads it now, rather
+   * than decoding it again for preparation; meant for opens that load pages immediately.
+   */
+  eagerRecords?: boolean
   images?: ReadonlyMap<string, Uint8Array>
   /** A resource record the materializer does not convert; acknowledged rather than dropped. */
   onUnsupportedResource?: (resource: NodeChange) => void
@@ -399,10 +404,13 @@ function assembleReader(
       for (const child of occurrence.children) createShells(child, existingId)
       return
     }
-    const { nodeType, ...props } = nodeChangeToProps(occurrence.properties, blobs)
-    Object.assign(props, motion(occurrence.properties, props.vectorNetwork ?? null))
+    const converted = nodeChangeToProps(occurrence.properties, blobs)
+    const nodeType = converted.nodeType
+    Object.assign(converted, motion(occurrence.properties, converted.vectorNetwork ?? null))
     if (nodeType === 'DOCUMENT' || nodeType === 'VARIABLE')
       throw new Error(`Unsupported scene type ${nodeType}`)
+    Reflect.deleteProperty(converted, 'nodeType')
+    const props = converted as Partial<SceneNode>
     const id = recordId(occurrence)
     const node = id
       ? graph.createNodeWithId(id, nodeType, parentId, props)

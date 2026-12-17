@@ -145,6 +145,12 @@ export class SavedFields {
     return field in this.fields
   }
 
+  /** Whether the file saved any field for the layer. */
+  hasAny(): boolean {
+    for (const field in this.fields) if (Object.hasOwn(this.fields, field)) return true
+    return false
+  }
+
   value(field: string): unknown {
     return this.fields[field]
   }
@@ -220,11 +226,15 @@ export function savedFieldsOf(node: SceneNode): SavedFields {
  * Writes the `kept` fields the file saved and the layer left at their defaults. A layer's own
  * record and the instance claims that carry its fields both write them.
  */
+const KEPT_FIELD_RULES = Object.entries(SAVED_FIELD_RULES).flatMap(([field, rule]) =>
+  rule.rule === 'kept' ? [[field, rule.value] as const] : []
+)
+
 export function applyKeptFields(node: SceneNode, nc: KiwiNodeChange, saved: SavedFields): void {
-  for (const [field, rule] of Object.entries(SAVED_FIELD_RULES)) {
-    if (rule.rule !== 'kept' || field in nc || !saved.has(field)) continue
-    const value = rule.value(node)
-    if (value !== undefined) Object.assign(nc, { [field]: value })
+  for (const [field, valueOf] of KEPT_FIELD_RULES) {
+    if (field in nc || !saved.has(field)) continue
+    const value = valueOf(node)
+    if (value !== undefined) nc[field] = value
   }
 }
 
@@ -236,6 +246,7 @@ export function applySavedFields(
   saved: SavedFields,
   localIdCounter: { value: number }
 ): void {
+  if (!saved.hasAny()) return
   const fields = materializeFigmaPayload(
     saved.written(),
     context.blobs,
@@ -247,11 +258,11 @@ export function applySavedFields(
     if (rule?.rule === 'saved' && (!rule.imported || node.source.id)) {
       const value = rule.replay ? rule.replay(context, node, fields, localIdCounter) : fields[field]
       if (value !== undefined) {
-        Object.assign(nc, { [field]: value })
+        nc[field] = value
         continue
       }
     }
     if (field in nc) continue
-    Object.assign(nc, { [field]: fields[field] })
+    nc[field] = fields[field]
   }
 }

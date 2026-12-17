@@ -403,7 +403,7 @@ export function serializeMotionPresets(
   if (!sink) return
   const record = nc as Fields
   if (node.motionPresets.length === 0) {
-    delete record.animationPresets
+    if ('animationPresets' in record) delete record.animationPresets
     return
   }
   const applied: { animationPresetId: { guid: GUID }; sortPosition: string }[] = []

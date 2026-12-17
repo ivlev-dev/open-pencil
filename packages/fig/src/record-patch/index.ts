@@ -6,9 +6,9 @@ import {
   type FigFileKind
 } from '@open-pencil/kiwi/fig/container'
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
+import { compileFigSchema } from '@open-pencil/kiwi/fig/parse'
 import {
   ByteBuffer,
-  compileSchema,
   type RuntimeCodec,
   type RuntimeMessage,
   type Schema
@@ -206,7 +206,7 @@ export function patchFigMessage(
   dataRaw: Uint8Array,
   patch: FigRecordPatch
 ): Uint8Array {
-  const codec = compileSchema(messageSchema)
+  const codec = compileFigSchema(messageSchema)
   const { schema } = codec
   const scanned = scanMessage(codec, dataRaw)
   const recordsPart = scanned.parts.find((part) => part.kind === 'records')

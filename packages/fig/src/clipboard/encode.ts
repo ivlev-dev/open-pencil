@@ -1,7 +1,6 @@
-import { deflateSync } from 'fflate'
 import { encode, fromUint8Array } from 'js-base64'
 
-import { getCompiledSchema, getSchemaBytes } from '@open-pencil/kiwi/fig/codec'
+import { getCompiledSchema, getDeflatedSchemaBytes } from '@open-pencil/kiwi/fig/codec'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { buildFigKiwi } from '@open-pencil/kiwi/fig/container'
 
@@ -25,10 +24,7 @@ export function encodeFigmaClipboard(
     nodeChanges,
     blobs: blobs.map((bytes) => ({ bytes }))
   }
-  const binary = buildFigKiwi(
-    deflateSync(getSchemaBytes()),
-    getCompiledSchema().encodeMessage(message)
-  )
+  const binary = buildFigKiwi(getDeflatedSchemaBytes(), getCompiledSchema().encodeMessage(message))
   const meta = encode(JSON.stringify({ fileKey: 'openpencil', pasteID, dataType: 'scene' }))
   return `<meta charset='utf-8'><span data-metadata="<!--(figmeta)${meta}(/figmeta)-->"></span><span data-buffer="<!--(figma)${fromUint8Array(binary)}(/figma)-->"></span>`
 }

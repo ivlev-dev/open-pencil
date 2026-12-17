@@ -161,11 +161,14 @@ self.onmessage = async (event: MessageEvent<FigSessionOpenRequest>) => {
   try {
     await loadFigDataDecompressor()
     const opened = openReaderSession(request.buffer, request.options?.populate)
-    const archiveInfo = opened.session.archiveRecordInfo()
-    archive = createFigArchiveOperations(request.buffer, () => archiveInfo)
-    respond({ type: 'page-manifest', pages: opened.pages })
     const keepsSession =
       request.options?.populate === 'first-page' || request.options?.populate === 'none'
+    const archiveInfo = keepsSession ? opened.session.archiveRecordInfo() : undefined
+    archive = createFigArchiveOperations(
+      request.buffer,
+      () => archiveInfo ?? opened.session.archiveRecordInfo()
+    )
+    respond({ type: 'page-manifest', pages: opened.pages })
     session = keepsSession ? opened : undefined
     const shipped = keepsSession ? request.buffer.slice(0) : request.buffer
     const graph = serializeSceneGraph(opened.graph)
@@ -175,6 +178,7 @@ self.onmessage = async (event: MessageEvent<FigSessionOpenRequest>) => {
         graph: { ...graph, images: imagesOver(graph.images, request.buffer, shipped) },
         checkpoint: opened.checkpoint(),
         archiveInfo,
+        duplicateResources: keepsSession ? undefined : opened.session.archiveDuplicateResources(),
         archive: keepsSession ? shipped : undefined
       },
       [shipped]

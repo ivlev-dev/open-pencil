@@ -95,6 +95,7 @@ function modeledEffectBindings(effects: readonly KiwiEffect[]): ModeledEffectBin
 }
 
 export function effectBindingsFromKiwi(effects: readonly KiwiEffect[]): Record<string, string> {
+  if (effects.length === 0) return {}
   return Object.fromEntries(
     modeledEffectBindings(effects).map(({ field, guid }) => [field, guidToString(guid)])
   )
@@ -109,6 +110,7 @@ function isUnitMultiplier(multiplier: number): boolean {
 export function effectBindingScalesFromKiwi(
   effects: readonly KiwiEffect[] = []
 ): Record<string, number> {
+  if (effects.length === 0) return {}
   return Object.fromEntries(
     modeledEffectBindings(effects)
       .filter(({ multiplier }) => !isUnitMultiplier(multiplier))

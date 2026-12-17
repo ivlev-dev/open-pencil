@@ -438,6 +438,7 @@ function propertyDefinitionRecord(
   return record
 }
 
+// eslint-disable-next-line complexity -- component metadata fields
 function applyComponentMetadata(
   context: SceneNodeToKiwiContext,
   node: SceneNode,
@@ -462,33 +463,45 @@ function applyComponentMetadata(
   if (node.symbolLinks.length > 0) nc.symbolLinks = structuredClone(node.symbolLinks)
   applyPropertyDefinitions(context, node, nc, saved, localIdCounter)
 
-  const parameterRefs = node.componentPropertyReferences.map((ref) => ({
-    defID: boundPropertyGuid(context, node, ref.propertyId, localIdCounter),
-    componentPropNodeField: componentPropertyNodeField(ref.field)
-  }))
-  // Figma binds a slot frame only through its parameter map, never a legacy property ref.
-  const componentPropRefs = parameterRefs.filter(
-    (ref) => ref.componentPropNodeField !== 'SLOT_CONTENT_ID'
-  )
-  if (componentPropRefs.length > 0) nc.componentPropRefs = componentPropRefs
-
-  applyParameterReferences(nc, parameterRefs)
-  const shownAssignments = compact(
-    Object.entries(node.componentPropertyAssignments).map(([propertyId, value]) =>
-      componentPropAssignment(context, node, propertyId, value, localIdCounter)
+  if (node.componentPropertyReferences.length > 0) {
+    const parameterRefs = node.componentPropertyReferences.map((ref) => ({
+      defID: boundPropertyGuid(context, node, ref.propertyId, localIdCounter),
+      componentPropNodeField: componentPropertyNodeField(ref.field)
+    }))
+    // Figma binds a slot frame only through its parameter map, never a legacy property ref.
+    const componentPropRefs = parameterRefs.filter(
+      (ref) => ref.componentPropNodeField !== 'SLOT_CONTENT_ID'
     )
-  )
-  const componentPropAssignments = [
-    ...shownAssignments,
-    ...hiddenSlotAssignments(node, shownAssignments)
-  ]
-  if (componentPropAssignments.length > 0) nc.componentPropAssignments = componentPropAssignments
+    if (componentPropRefs.length > 0) nc.componentPropRefs = componentPropRefs
+    applyParameterReferences(nc, parameterRefs)
+  }
+  const assignmentKeys = Object.keys(node.componentPropertyAssignments)
+  const shownAssignments = assignmentKeys.length
+    ? compact(
+        assignmentKeys.map((propertyId) =>
+          componentPropAssignment(
+            context,
+            node,
+            propertyId,
+            node.componentPropertyAssignments[propertyId],
+            localIdCounter
+          )
+        )
+      )
+    : []
+  const hiddenAssignments =
+    node.source.fig.hiddenSlotAssignments.length > 0
+      ? hiddenSlotAssignments(node, shownAssignments)
+      : []
+  if (shownAssignments.length + hiddenAssignments.length > 0)
+    nc.componentPropAssignments = [...shownAssignments, ...hiddenAssignments]
 
-  const variantPropSpecs = variantSpecs(context, node).map((spec) => ({
-    propDefId: getOrCreatePropertyGuid(context, spec.propDefId, localIdCounter),
-    value: spec.value
-  }))
-  if (variantPropSpecs.length > 0) nc.variantPropSpecs = variantPropSpecs
+  const specs = variantSpecs(context, node)
+  if (specs.length > 0)
+    nc.variantPropSpecs = specs.map((spec) => ({
+      propDefId: getOrCreatePropertyGuid(context, spec.propDefId, localIdCounter),
+      value: spec.value
+    }))
 }
 
 /** Whether the node is still saved in the box Figma gave it, not in its own. */

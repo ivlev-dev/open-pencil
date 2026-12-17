@@ -1,13 +1,31 @@
+import type { SceneGraph } from '@open-pencil/scene-graph'
+
+import type { FigFileExtrasOptions } from './write'
+
 export { readFigFile, parseFigFile, type ParseFigFileOptions } from './read'
 export { madeDuplicateResourcesLocal } from './duplicate-resources'
+// The export path pulls the raster/canvas graph for previews and text shaping, which opening a
+// file never needs; the async writers load it on first use.
 export {
-  exportFigFile,
-  exportFigFileStream,
   setFigCanvasCompressor,
   type FigCanvasCompressor,
-  type FigCanvasParts,
-  type FigFileExtrasOptions
-} from './write'
+  type FigCanvasParts
+} from './export/compress'
+export type { FigFileExtrasOptions }
+export async function exportFigFile(
+  sourceGraph: SceneGraph,
+  options: FigFileExtrasOptions = {}
+): Promise<Uint8Array> {
+  const { exportFigFile: exportFile } = await import('./write')
+  return exportFile(sourceGraph, options)
+}
+export async function exportFigFileStream(
+  sourceGraph: SceneGraph,
+  options: FigFileExtrasOptions = {}
+): Promise<ReadableStream<Uint8Array>> {
+  const { exportFigFileStream: exportStream } = await import('./write')
+  return exportStream(sourceGraph, options)
+}
 export {
   documentThumbnailSubject,
   figThumbnailPageId,
@@ -20,5 +38,4 @@ export {
   populateAllFigPages,
   readerDiagnostics
 } from '#core/kiwi/fig/session/document-state'
-export { buildFontDigestMap } from '#core/kiwi/fig/node-change/font/digests'
 export { stopFigReaderWorker } from '#core/kiwi/fig/population/client'

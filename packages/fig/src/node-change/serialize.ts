@@ -9,7 +9,11 @@ import type {
 import { DEFAULT_STROKE_WEIGHT } from '@open-pencil/scene-graph/constants'
 import { normalizeFontFamily } from '@open-pencil/scene-graph/font-style'
 import { fractionalPosition } from '@open-pencil/scene-graph/order-keys'
-import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from '@open-pencil/scene-graph/plugin-data'
+import {
+  hasPluginData,
+  OPEN_PENCIL_PLUGIN_DATA,
+  withPluginData
+} from '@open-pencil/scene-graph/plugin-data'
 import type { GUID } from '@open-pencil/scene-graph/primitives'
 
 import { effectiveFigmaRawNodeFields } from '../source-metadata'
@@ -355,18 +359,15 @@ function serializeGeometry(
   }
 
   const network = node.type === 'VECTOR' ? node.vectorNetwork : null
-  const {
-    table: styleOverrides,
-    styleToId,
-    regionStyleIds
-  } = network
-    ? buildStyleOverrideTable(network, styleReference)
-    : { table: [] as StyleOverride[], styleToId: undefined, regionStyleIds: [] }
-
-  const vectorData: Record<string, unknown> = {}
-  if (network) {
+  let styleOverrides: StyleOverride[] = []
+  let regionStyleIds: number[] = []
+  const vectorData: Record<string, unknown> | null = network ? {} : null
+  if (network && vectorData) {
+    const table = buildStyleOverrideTable(network, styleReference)
+    styleOverrides = table.table
+    regionStyleIds = table.regionStyleIds
     vectorData.vectorNetworkBlob = blobs.add(
-      encodeVectorNetworkBlob(network, styleToId, regionStyleIds)
+      encodeVectorNetworkBlob(network, table.styleToId, regionStyleIds)
     )
     vectorData.normalizedSize = { x: node.width, y: node.height }
   }
@@ -385,8 +386,10 @@ function serializeGeometry(
     })
   }
 
-  if (styleOverrides.length > 0) vectorData.styleOverrideTable = styleOverrides
-  if (Object.keys(vectorData).length > 0) nc.vectorData = vectorData
+  if (vectorData) {
+    if (styleOverrides.length > 0) vectorData.styleOverrideTable = styleOverrides
+    if (Object.keys(vectorData).length > 0) nc.vectorData = vectorData
+  }
 
   if (node.strokeGeometry.length > 0) {
     nc.strokeGeometry = node.strokeGeometry.map((g) => {
@@ -406,19 +409,25 @@ function serializeVariableBindings(
 ): void {
   const entries = exportedVariableConsumptionEntries(node, graph, varIdToGuid)
   const roundtripBindings: Record<string, string> = {}
-  for (const [field, varId] of Object.entries(node.boundVariables)) {
-    const variable = graph.variables.get(varId)
-    if (!variable) continue
-    const varGuid = varIdToGuid?.get(varId) ?? stringToGuid(varId)
-    roundtripBindings[field] = guidToString(varGuid)
+  if (graph.variables.size > 0) {
+    for (const field in node.boundVariables) {
+      if (!Object.hasOwn(node.boundVariables, field)) continue
+      const varId = node.boundVariables[field]
+      const variable = graph.variables.get(varId)
+      if (!variable) continue
+      const varGuid = varIdToGuid?.get(varId) ?? stringToGuid(varId)
+      roundtripBindings[field] = guidToString(varGuid)
+    }
   }
   // An entry the node was imported with is dropped rather than emptied: nothing reads an
   // empty map, and writing one leaves the record in every file the node is exported to.
-  node.pluginData = withPluginData(
-    node.pluginData,
-    OPEN_PENCIL_PLUGIN_DATA.boundVariables,
-    Object.keys(roundtripBindings).length > 0 ? roundtripBindings : undefined
-  )
+  const hasRoundtrip = Object.keys(roundtripBindings).length > 0
+  if (hasRoundtrip || hasPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.boundVariables))
+    node.pluginData = withPluginData(
+      node.pluginData,
+      OPEN_PENCIL_PLUGIN_DATA.boundVariables,
+      hasRoundtrip ? roundtripBindings : undefined
+    )
   if (entries.length > 0) {
     nc.variableConsumptionMap = { entries }
     const bindings = mergeVariableConsumptionMaps(effectiveFigmaRawNodeFields(node), {

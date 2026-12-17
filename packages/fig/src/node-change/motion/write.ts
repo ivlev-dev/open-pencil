@@ -174,22 +174,38 @@ function unwrapKey(record: Fields, key: string): void {
  * held beneath: the layer's tracks are written afresh, and a track since removed leaves no
  * expression naming it.
  */
+const NO_FIELDS: Fields[] = []
+const PAINT_MOTION_KEYS = Object.values(PAINT_MOTION_VARIABLE_FIELDS)
+const EFFECT_MOTION_ENTRIES = Object.entries(EFFECT_MOTION_VARIABLE_FIELDS)
+
 function unwrapSavedTracks(nc: KiwiNodeChange): void {
   const map = nc.parameterConsumptionMap as { entries?: Fields[] } | undefined
   if (map?.entries) {
-    map.entries = map.entries.flatMap((entry) => {
-      if (!isKeyframeExpression(entry.variableData)) return [entry]
-      const inner = unwrapped(entry.variableData)
-      return inner ? [{ ...entry, variableData: inner }] : []
-    })
+    let changed = false
+    for (const entry of map.entries)
+      if (isKeyframeExpression(entry.variableData)) {
+        changed = true
+        break
+      }
+    if (changed) {
+      map.entries = map.entries.flatMap((entry) => {
+        if (!isKeyframeExpression(entry.variableData)) return [entry]
+        const inner = unwrapped(entry.variableData)
+        return inner ? [{ ...entry, variableData: inner }] : []
+      })
+    }
   }
-  for (const paint of [...listOf(nc.fillPaints), ...listOf(nc.strokePaints)])
-    for (const key of Object.values(PAINT_MOTION_VARIABLE_FIELDS)) unwrapKey(paint, key)
-  for (const effect of listOf(nc.effects))
-    for (const [field, key] of Object.entries(EFFECT_MOTION_VARIABLE_FIELDS)) {
+  const fills = nc.fillPaints?.length ? listOf(nc.fillPaints) : NO_FIELDS
+  for (const paint of fills) for (const key of PAINT_MOTION_KEYS) unwrapKey(paint, key)
+  const strokes = nc.strokePaints?.length ? listOf(nc.strokePaints) : NO_FIELDS
+  for (const paint of strokes) for (const key of PAINT_MOTION_KEYS) unwrapKey(paint, key)
+  const effects = nc.effects?.length ? listOf(nc.effects) : NO_FIELDS
+  for (const effect of effects) {
+    for (const [field, key] of EFFECT_MOTION_ENTRIES) {
       if (key === `${field}Var`) keepSavedLiteral(effect, key, field)
       unwrapKey(effect, key)
     }
+  }
 }
 
 /**
@@ -279,7 +295,9 @@ export function serializeKeyframeTracks(
   unwrapSavedTracks(nc)
   const sink = context.keyframeRecords
   if (!sink) return
-  for (const [address, track] of Object.entries(node.keyframeTracks)) {
+  for (const address in node.keyframeTracks) {
+    if (!Object.hasOwn(node.keyframeTracks, address)) continue
+    const track = node.keyframeTracks[address]
     const target = motionTarget(address)
     // A shape track has no field in the file; it is kept as plugin data beside the layer.
     if (!target || target.kind === 'shape' || track.keyframes.length === 0) continue

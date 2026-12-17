@@ -8,7 +8,11 @@ import type {
   SceneNode,
   TextBoundVariables
 } from '@open-pencil/scene-graph'
-import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from '@open-pencil/scene-graph/plugin-data'
+import {
+  hasPluginData,
+  OPEN_PENCIL_PLUGIN_DATA,
+  withPluginData
+} from '@open-pencil/scene-graph/plugin-data'
 
 import {
   exportedStyleReference,
@@ -109,9 +113,11 @@ export function applyTextRunReferences(
     if (!isEmptyObject(bound)) own[String(override.styleID)] = bound
   }
   // On the text's own record, where OpenPencil keeps what Figma has no field for.
-  node.pluginData = withPluginData(
-    node.pluginData,
-    OPEN_PENCIL_PLUGIN_DATA.textRunBindings,
-    isEmptyObject(own) ? undefined : own
-  )
+  const empty = isEmptyObject(own)
+  if (!empty || hasPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.textRunBindings))
+    node.pluginData = withPluginData(
+      node.pluginData,
+      OPEN_PENCIL_PLUGIN_DATA.textRunBindings,
+      empty ? undefined : own
+    )
 }

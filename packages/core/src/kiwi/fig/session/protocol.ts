@@ -113,6 +113,8 @@ export type FigSessionResponse =
       checkpoint?: FigSessionCheckpoint
       /** Taken while the records are decoded, for writing the archive back later. */
       archiveInfo?: FigArchiveRecordInfo
+      /** Library resources the archive duplicates, which the main thread makes local. */
+      duplicateResources?: string[]
       /** A copy of the archive, transferred, for the main thread to recover pages from. */
       archive?: ArrayBuffer
       error?: string

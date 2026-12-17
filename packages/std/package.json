@@ -60,6 +60,12 @@
       "import": "./dist/records.js",
       "default": "./dist/records.js"
     },
+    "./equal": {
+      "types": "./dist/equal.d.ts",
+      "bun": "./src/equal.ts",
+      "import": "./dist/equal.js",
+      "default": "./dist/equal.js"
+    },
     "./strings": {
       "types": "./dist/strings.d.ts",
       "bun": "./src/strings.ts",

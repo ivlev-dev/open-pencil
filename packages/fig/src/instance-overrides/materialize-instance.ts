@@ -13,6 +13,7 @@ import { SHAPE_ADDRESS } from '@open-pencil/scene-graph/motion'
 import { createDefaultSourceMetadata } from '@open-pencil/scene-graph/node-defaults'
 import { EFFECT_BINDING_PROPERTIES, effectBindingField } from '@open-pencil/scene-graph/variables'
 import { transformVectorNetwork } from '@open-pencil/scene-graph/vector-network'
+import { samePlainValue } from '@open-pencil/std/equal'
 
 import { nodeChangeToProps } from '../node-change'
 import { modeledEffectIndexes } from '../node-change/paint'
@@ -61,6 +62,11 @@ function holdsCollections(value: unknown): boolean {
  */
 const shareable = new WeakSet<object>()
 
+/** Deep equality for the plain JSON-like values layers hold, without a generic walker's bookkeeping. */
+function sameValue(left: unknown, right: unknown): boolean {
+  return samePlainValue(left, right, isEqual)
+}
+
 /** Whether a value equal to `original` may be replaced by it. */
 function isShareable(original: object): boolean {
   if (shareable.has(original)) return true
@@ -70,30 +76,57 @@ function isShareable(original: object): boolean {
 }
 
 /**
+ * The object-valued fields of a source layer that may be shared. Every copy compares with the
+ * same component layer, so its fields are listed once rather than for each copy.
+ */
+const shareableFields = new WeakMap<object, readonly string[]>()
+
+function shareableFieldsOf(source: SceneNode): readonly string[] {
+  let fields = shareableFields.get(source)
+  if (!fields) {
+    const names: string[] = []
+    for (const field in source) {
+      if (!Object.hasOwn(source, field) || OWN_FIELDS.has(field)) continue
+      const value: unknown = Reflect.get(source, field)
+      if (value === null || typeof value !== 'object') continue
+      if (!isShareable(value)) continue
+      names.push(field)
+    }
+    fields = names
+    shareableFields.set(source, fields)
+  }
+  return fields
+}
+
+/**
  * A layer inside an instance holds what its component's layer holds unless an override changed
  * it. Each equal value is the component layer's own object rather than a copy, so a design kit's
  * many instances do not each repeat their components' paints, glyphs, and defaults. Values are
  * replaced, never written into, once loaded; loading writes only into fields a layer keeps.
  */
 function shareUnchanged(node: SceneNode, source: SceneNode): void {
-  for (const field of Object.keys(node)) {
-    if (OWN_FIELDS.has(field)) continue
+  for (const field of shareableFieldsOf(source)) {
     const value: unknown = Reflect.get(node, field)
     if (value === null || typeof value !== 'object') continue
     const original: unknown = Reflect.get(source, field)
     if (value === original || original === null || typeof original !== 'object') continue
-    // Most of a layer's lists are empty, and two empty lists need no deep comparison.
-    const bothEmpty =
-      Array.isArray(value) && Array.isArray(original) && value.length + original.length === 0
+    // Lists of different lengths differ, and two empty lists need no deep comparison.
+    if (Array.isArray(value)) {
+      if (!Array.isArray(original) || value.length !== original.length) continue
+      if (value.length === 0) {
+        Reflect.set(node, field, original)
+        continue
+      }
+    } else if (Array.isArray(original)) continue
     // An equal value holds a map or set exactly where the component layer's does.
-    if (!bothEmpty && (!isEqual(value, original) || !isShareable(original))) continue
+    if (!sameValue(value, original) || !isShareable(original)) continue
     Reflect.set(node, field, original)
   }
   // The layer's source metadata is its own, but the layout Figma saved for it is replaced whole,
   // never written into, and nearly always the component layer's.
   const layout = node.source.fig.layout
   const originalLayout = source.source.fig.layout
-  if (layout && layout !== originalLayout && isEqual(layout, originalLayout))
+  if (layout && layout !== originalLayout && sameValue(layout, originalLayout))
     node.source.fig.layout = originalLayout
 }
 
@@ -270,10 +303,13 @@ export function materializeInstance(
   const create = (current: InstanceOccurrence, parent: string, owner?: SceneNode): SceneNode => {
     const converted = prepared.get(current)
     if (!converted) throw new Error('Missing prepared occurrence')
-    const { nodeType, ...props } = converted
+    const nodeType = converted.nodeType
     assertMaterializableType(nodeType)
     const metadata = occurrenceMetadata(current, converted)
-    // `props` is this call's own copy, so the occurrence's identity is written onto it.
+    // The prepared props belong to this occurrence alone, so remove the node kind and write the
+    // occurrence's identity onto the same object instead of copying every field with a rest.
+    Reflect.deleteProperty(converted, 'nodeType')
+    const props = converted as Partial<SceneNode>
     const propsWithIdentity = Object.assign(props, {
       variableAssignmentScales: occurrenceAssignmentScales(current),
       componentScale: occurrenceScale(current),
@@ -444,14 +480,9 @@ function recordPropertyClaims(
         const field = OVERRIDE_FIELDS[raw]
         if (!claimApplies(field, claim.properties[raw], target)) continue
         for (const scene of field.scene) {
-          const value = target[scene]
-          setInstanceOverride(
-            owner.instanceOverrides,
-            owner.id,
-            target.id,
-            scene,
-            structuredClone(value)
-          )
+          // Values are replaced rather than written into, so the override can share the layer's
+          // value without cloning every claimed list or object.
+          setInstanceOverride(owner.instanceOverrides, owner.id, target.id, scene, target[scene])
         }
         if (field.kind === 'paint')
           recordPaintBindingClaims(owner, target, field.scene[0], claim.properties[raw])

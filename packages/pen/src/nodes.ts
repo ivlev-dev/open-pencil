@@ -268,26 +268,24 @@ export function applyPenProperties(node: SceneNode, pen: PenNode, build: Build):
   const absolute = pen.layoutPosition === 'absolute' && parentLayout !== 'NONE'
   const flowLayout = absolute ? 'NONE' : parentLayout
 
-  Object.assign(node, {
-    name: pen.name ?? (pen.type === 'icon_font' ? (pen.iconFontName ?? 'Icon') : pen.type),
-    x: pen.x ?? 0,
-    y: pen.y ?? 0,
-    rotation: 0,
-    flipX: false,
-    flipY: false,
-    width: w.value,
-    height: h.value,
-    minWidth: !hasChildren && w.fitContentFallback !== undefined ? w.fitContentFallback : null,
-    minHeight: !hasChildren && h.fitContentFallback !== undefined ? h.fitContentFallback : null,
-    visible: resolveBoolean(pen.enabled, ctx),
-    opacity: resolveNumber(pen.opacity, ctx, 1),
-    clipsContent: resolveBoolean(pen.clip, ctx, false),
-    layoutPositioning: absolute ? 'ABSOLUTE' : 'AUTO',
-    layoutGrow: 0,
-    layoutAlignSelf: 'AUTO',
-    boundVariables: {},
-    variableModes: pen.theme ? ctx.variableModes(pen.theme) : {}
-  } satisfies Partial<SceneNode>)
+  node.name = pen.name ?? (pen.type === 'icon_font' ? (pen.iconFontName ?? 'Icon') : pen.type)
+  node.x = pen.x ?? 0
+  node.y = pen.y ?? 0
+  node.rotation = 0
+  node.flipX = false
+  node.flipY = false
+  node.width = w.value
+  node.height = h.value
+  node.minWidth = !hasChildren && w.fitContentFallback !== undefined ? w.fitContentFallback : null
+  node.minHeight = !hasChildren && h.fitContentFallback !== undefined ? h.fitContentFallback : null
+  node.visible = resolveBoolean(pen.enabled, ctx)
+  node.opacity = resolveNumber(pen.opacity, ctx, 1)
+  node.clipsContent = resolveBoolean(pen.clip, ctx, false)
+  node.layoutPositioning = absolute ? 'ABSOLUTE' : 'AUTO'
+  node.layoutGrow = 0
+  node.layoutAlignSelf = 'AUTO'
+  node.boundVariables = {}
+  node.variableModes = pen.theme ? ctx.variableModes(pen.theme) : {}
   bindIfVar(node, 'visible', pen.enabled, ctx)
   bindIfVar(node, 'opacity', pen.opacity, ctx)
   bindIfVar(node, 'width', pen.width, ctx)

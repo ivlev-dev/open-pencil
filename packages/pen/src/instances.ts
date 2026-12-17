@@ -1,6 +1,3 @@
-import { pick } from 'es-toolkit/object'
-import { isEqual } from 'es-toolkit/predicate'
-
 import { generateId, type SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import {
   detachInstance,
@@ -11,6 +8,7 @@ import {
   swapInstanceComponent
 } from '@open-pencil/scene-graph/instances'
 import { isNumericVariableBindingField } from '@open-pencil/scene-graph/variables'
+import { samePlainValue } from '@open-pencil/std/equal'
 
 import {
   applyPenProperties,
@@ -30,6 +28,27 @@ type Populate = (id: string) => void
  * The layer an override's key names: pen.dev IDs separated by `/`, each one inside the copy of the
  * instance the one before it names.
  */
+/** Instance ids inside `rootId`'s current subtree, skipping those already populated. */
+function unpopulatedInstancesUnder(
+  build: Build,
+  rootId: string,
+  done: ReadonlySet<string>
+): string[] {
+  const { graph, instances } = build
+  const found: string[] = []
+  const stack = [rootId]
+  const seen = new Set<string>()
+  while (stack.length > 0) {
+    const id = stack.pop() as string
+    if (seen.has(id)) continue
+    seen.add(id)
+    if (instances.has(id) && !done.has(id)) found.push(id)
+    const node = graph.getNode(id)
+    if (node) for (const childId of node.childIds) stack.push(childId)
+  }
+  return found
+}
+
 function resolvePath(graph: SceneGraph, instance: SceneNode, path: string): SceneNode | undefined {
   return resolveCopyPath(graph, instance, path.split('/'))
 }
@@ -119,15 +138,14 @@ function swapLayer(
   replacement: PenOverride,
   populate: Populate
 ): boolean {
-  const { graph, effective, instances } = build
+  const { graph, effective } = build
   const referenced = referencedComponent(replacement, build.components)
   const component = referenced && resolveComponent(referenced, build)
   if (target.type !== 'INSTANCE' || replacement.type !== 'ref' || component?.type !== 'frame')
     return false
   populate(component.id)
-  for (const nested of instances.keys()) {
-    if (graph.isDescendant(nested, component.id)) populate(nested)
-  }
+  const done = new Set<string>([component.id])
+  for (const nested of unpopulatedInstancesUnder(build, component.id, done)) populate(nested)
   swapInstanceComponent(graph, target.id, component.id)
   if (graph.getNode(target.id)?.componentId !== component.id) return false
   const {
@@ -151,11 +169,14 @@ function swapLayer(
 
 /** The override fields of `target` that differ from `before`, a snapshot taken by `snapshotFields`. */
 function changedFields(target: SceneNode, before: Partial<SceneNode>) {
-  return INSTANCE_OVERRIDE_FIELDS.filter((field) => !isEqual(before[field], target[field]))
+  return INSTANCE_OVERRIDE_FIELDS.filter((field) => !samePlainValue(before[field], target[field]))
 }
 
 function snapshotFields(node: SceneNode): Partial<SceneNode> {
-  return structuredClone(pick(node, INSTANCE_OVERRIDE_FIELDS))
+  const snapshot: Partial<SceneNode> = {}
+  for (const field of INSTANCE_OVERRIDE_FIELDS)
+    Reflect.set(snapshot, field, Reflect.get(node, field))
+  return snapshot
 }
 
 /**
@@ -182,12 +203,12 @@ function recordChangedFields(
 function recordOwnFields(graph: SceneGraph, instance: SceneNode, ref: PenNode): void {
   const component = instance.componentId ? graph.getNode(instance.componentId) : undefined
   if (!component) return
-  const changed = INSTANCE_OVERRIDE_FIELDS.filter(
-    (field) =>
-      (field !== 'width' || 'width' in ref) &&
-      (field !== 'height' || 'height' in ref) &&
-      !isEqual(instance[field], component[field])
-  )
+  const changed: string[] = []
+  for (const field of INSTANCE_OVERRIDE_FIELDS) {
+    if (field === 'width' && !('width' in ref)) continue
+    if (field === 'height' && !('height' in ref)) continue
+    if (!samePlainValue(instance[field], component[field])) changed.push(field)
+  }
   recordInstanceOverride(graph, instance.id, [...changed, ...fieldsSetBy(ref)])
 }
 
@@ -357,7 +378,11 @@ function inheritCopyFields(
     if (placement) placements.set(copy.id, placement)
     if (source && build.groupIds.has(source)) build.groupIds.add(copy.id)
     if (source && build.aroundIds.has(source)) build.aroundIds.add(copy.id)
-    if (pen && source && !isEqual(themesThrough(build, copy.id), themesThrough(build, source))) {
+    if (
+      pen &&
+      source &&
+      !samePlainValue(themesThrough(build, copy.id), themesThrough(build, source))
+    ) {
       const before = snapshotFields(copy)
       inLayerThemes(build, copy, pen.theme, () => applyPenProperties(copy, pen, build))
       recordThemeResolvedFields(graph, copy, before)
@@ -394,8 +419,12 @@ export function populateInstances(build: Build): void {
     if (!component) return
     // A component that is itself a `ref` is read as an instance and filled before its uses.
     populate(component.id)
-    for (const nested of instances.keys()) {
-      if (graph.isDescendant(nested, component.id)) populate(nested)
+    for (
+      let nested = unpopulatedInstancesUnder(build, component.id, done);
+      nested.length > 0;
+      nested = unpopulatedInstancesUnder(build, component.id, done)
+    ) {
+      for (const id of nested) populate(id)
     }
     populateInstanceChildren(graph, instance.id, component.id)
     recordOwnFields(graph, instance, ref)

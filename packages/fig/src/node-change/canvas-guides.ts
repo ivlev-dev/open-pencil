@@ -17,8 +17,10 @@ function guideId(guid: GUID | undefined, index: number): string {
   return guid ? `fig-guide:${guid.sessionID}:${guid.localID}` : `guide:${index}`
 }
 
+const EMPTY_GUIDES: CanvasGuide[] = []
+
 export function importCanvasGuides(value: unknown): CanvasGuide[] {
-  if (!Array.isArray(value)) return []
+  if (!Array.isArray(value) || value.length === 0) return EMPTY_GUIDES
   const guides: CanvasGuide[] = []
   for (const [index, raw] of value.entries()) {
     if (!raw || typeof raw !== 'object') continue
@@ -41,7 +43,7 @@ export function importCanvasGuides(value: unknown): CanvasGuide[] {
       })
     }
   }
-  return guides
+  return guides.length > 0 ? guides : EMPTY_GUIDES
 }
 
 export function exportCanvasGuides(guides: readonly CanvasGuide[]): FigmaCanvasGuide[] {

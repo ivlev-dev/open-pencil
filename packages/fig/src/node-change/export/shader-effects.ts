@@ -24,6 +24,8 @@ const AROUND_FRAME = new Set([...AROUND_SHADER_FRAME].map((type) => KIWI_EFFECT_
  * file back puts them back (`restoreBakedShaderEffects`).
  */
 export function withShaderEffectPlacement(node: SceneNode): SceneNode {
+  if (node.effects.length === 0 || !node.effects.some((effect) => effect.type === 'SHADER'))
+    return node
   const placed = node.effects.flatMap((effect, index) =>
     effect.type === 'SHADER' && effect.shader
       ? [{ image: effect.shader.image, index, visible: effect.visible }]

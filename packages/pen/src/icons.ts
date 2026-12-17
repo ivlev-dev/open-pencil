@@ -1,6 +1,3 @@
-import { pick } from 'es-toolkit/object'
-import { isEqual } from 'es-toolkit/predicate'
-
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { BLACK } from '@open-pencil/scene-graph/constants'
 import { readIconTint, retintIconPath } from '@open-pencil/scene-graph/icons'
@@ -14,6 +11,7 @@ import {
 } from '@open-pencil/scene-graph/instances'
 import { paintColor } from '@open-pencil/scene-graph/paints'
 import type { Color } from '@open-pencil/scene-graph/primitives'
+import { samePlainValue } from '@open-pencil/std/equal'
 
 import { iconName, iconOptions } from './assets'
 import type { Build } from './nodes'
@@ -99,8 +97,8 @@ function recolorGlyph(graph: SceneGraph, instanceId: string, color: Color): void
     if (readIconTint(glyph).length === 0) continue
     const retinted = retintIconPath(glyph, color)
     const changed = [
-      ...(isEqual(retinted.fills, glyph.fills) ? [] : ['fills']),
-      ...(isEqual(retinted.strokes, glyph.strokes) ? [] : ['strokes'])
+      ...(samePlainValue(retinted.fills, glyph.fills) ? [] : ['fills']),
+      ...(samePlainValue(retinted.strokes, glyph.strokes) ? [] : ['strokes'])
     ]
     if (changed.length === 0) continue
     graph.updateNode(glyph.id, retinted)
@@ -120,9 +118,13 @@ function keepOwnFields(
   componentId: string
 ): void {
   const component = graph.getNode(componentId)
-  const differing = INSTANCE_SYNC_PROPS.filter((field) => !isEqual(own[field], component?.[field]))
+  const differing: string[] = []
+  for (const field of INSTANCE_SYNC_PROPS)
+    if (!samePlainValue(own[field], component?.[field])) differing.push(field)
   if (differing.length === 0) return
-  graph.updateNode(instanceId, pick(own, differing))
+  const update: Partial<SceneNode> = {}
+  for (const field of differing) Reflect.set(update, field, Reflect.get(own, field))
+  graph.updateNode(instanceId, update)
   recordInstanceOverride(graph, instanceId, differing)
 }
 
@@ -154,7 +156,8 @@ export function useIconComponent(node: SceneNode, pen: PenNode, build: Build): v
   const { graph } = build
   const color = iconFillColor(node)
   node.fills = []
-  const own = structuredClone(pick(node, INSTANCE_SYNC_PROPS))
+  const own: Partial<SceneNode> = {}
+  for (const field of INSTANCE_SYNC_PROPS) Reflect.set(own, field, Reflect.get(node, field))
   const componentId = iconComponent(build, pen, node.width, node.height)
   if (!node.componentId) {
     graph.updateNode(node.id, { componentId })

@@ -201,6 +201,7 @@ const timelineRecordSchema = v.looseObject({
  * that keeps neither.
  */
 export function motionTimelineOf(record: NodeChange): MotionTimeline | null {
+  if (record.timelineDuration === undefined && record.videoPlayback === undefined) return null
   const parsed = v.safeParse(timelineRecordSchema, record)
   if (!parsed.success) return null
   const { timelineDuration, videoPlayback } = parsed.output

@@ -1,4 +1,3 @@
-import { omit } from 'es-toolkit/object'
 import * as v from 'valibot'
 
 import type { NodeChange, PluginData, PluginRelaunchData } from '@open-pencil/kiwi/fig/codec'
@@ -131,43 +130,114 @@ export function extractTextPathBox(nc: NodeChange): Rect | null {
   return readNodeChangePluginData(nc, textPathBox) ?? null
 }
 
-export function extractBoundVariables(nc: NodeChange): Record<string, string> {
-  let bindings = readNodeChangePluginData(nc, boundVariables) ?? {}
-  // Each paint and effect carries its own aliases. An instance's copy pairs its component's plugin
-  // data with paints or effects an override set, so the plugin data can name a binding they dropped.
-  const decidedByPaints = (field: string) => {
-    if (effectBindingTarget(field)) return nc.effects !== undefined
-    const list = paintBindingTarget(field)?.list
-    return list === 'fills'
-      ? nc.fillPaints !== undefined
-      : list === 'strokes' && nc.strokePaints !== undefined
+const EMPTY_BOUND_VARIABLES: Record<string, string> = {}
+
+/** The stored bindings, or undefined for none; an empty object decodes to none without valibot. */
+function readBoundVariablesPluginData(nc: NodeChange): Record<string, string> | undefined {
+  for (const entry of nc.pluginData ?? []) {
+    if (entry.pluginID !== OPEN_PENCIL_PLUGIN_ID || entry.key !== boundVariables.key) continue
+    const value: unknown = entry.value
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      let count = 0
+      for (const key in value) if (Object.hasOwn(value, key)) count++
+      if (count === 0) return undefined
+    }
+    return readNodeChangePluginData(nc, boundVariables)
   }
-  bindings = Object.fromEntries(
-    Object.entries(bindings).filter(([field]) => !decidedByPaints(field))
-  )
+  return undefined
+}
+
+function hasEntries(record: Record<string, string>): boolean {
+  for (const key in record) if (Object.hasOwn(record, key)) return true
+  return false
+}
+
+function hasPaintColorVariables(paints: NodeChange['fillPaints']): boolean {
+  if (!paints) return false
+  for (const paint of paints) if (paint.colorVar != null) return true
+  return false
+}
+
+function addStoredBindings(
+  nc: NodeChange,
+  bindings: Record<string, string>,
+  stored: Record<string, string>,
+  decidedByPaints: boolean
+): void {
+  for (const [field, variableId] of Object.entries(stored)) {
+    if (decidedByPaints && decidedByBindingSource(nc, field)) continue
+    bindings[field] = variableId
+  }
+}
+
+function addConsumptionBindings(nc: NodeChange, bindings: Record<string, string>): void {
   for (const entry of variableConsumptionEntries(nc)) {
     const binding =
       resolveVariableConsumptionEntry(entry) ??
       (nc.styleType === 'TEXT' ? resolveTextStyleConsumptionEntry(entry) : undefined)
     // A face binds by style or by weight, so the record's FONT_STYLE replaces the other one.
-    if (binding)
-      bindings = {
-        ...omit(bindings, consumptionEntryFields(entry, nc.styleType === 'TEXT')),
-        [binding.field]: binding.variableId
-      }
-    else if (entry.variableField && !referencesVariable(entry.variableData?.dataType))
-      bindings = omit(bindings, consumptionEntryFields(entry, nc.styleType === 'TEXT'))
+    if (binding) {
+      for (const field of consumptionEntryFields(entry, nc.styleType === 'TEXT'))
+        Reflect.deleteProperty(bindings, field)
+      bindings[binding.field] = binding.variableId
+    } else if (entry.variableField && !referencesVariable(entry.variableData?.dataType)) {
+      for (const field of consumptionEntryFields(entry, nc.styleType === 'TEXT'))
+        Reflect.deleteProperty(bindings, field)
+    }
   }
-  nc.fillPaints?.forEach((paint, i) => {
+}
+
+function addPaintBindings(
+  bindings: Record<string, string>,
+  field: 'fills' | 'strokes',
+  paints: NonNullable<NodeChange['fillPaints']>
+): void {
+  for (const [index, paint] of paints.entries()) {
+    if (paint.colorVar === undefined) continue
     const variableGuid = staticVariableData(paint.colorVar)?.value?.alias?.guid
-    if (variableGuid) bindings[`fills/${i}/color`] = guidToString(variableGuid)
-  })
-  nc.strokePaints?.forEach((paint, i) => {
-    const variableGuid = staticVariableData(paint.colorVar)?.value?.alias?.guid
-    if (variableGuid) bindings[`strokes/${i}/color`] = guidToString(variableGuid)
-  })
-  if (nc.effects) Object.assign(bindings, effectBindingsFromKiwi(nc.effects))
+    if (variableGuid) bindings[`${field}/${index}/color`] = guidToString(variableGuid)
+  }
+}
+
+export function extractBoundVariables(nc: NodeChange): Record<string, string> {
+  const stored = readBoundVariablesPluginData(nc)
+  const hasConsumption =
+    nc.variableConsumptionMap !== undefined || nc.parameterConsumptionMap !== undefined
+  const fillPaints = nc.fillPaints
+  const strokePaints = nc.strokePaints
+  const hasFillVars = hasPaintColorVariables(fillPaints)
+  const hasStrokeVars = hasPaintColorVariables(strokePaints)
+  const effects = nc.effects
+  const hasEffects = effects !== undefined && effects.length > 0
+  if (
+    (stored === undefined || !hasEntries(stored)) &&
+    !hasConsumption &&
+    !hasFillVars &&
+    !hasStrokeVars &&
+    !hasEffects
+  )
+    return EMPTY_BOUND_VARIABLES
+  // Each paint and effect carries its own aliases. An instance's copy pairs its component's plugin
+  // data with paints or effects an override set, so the plugin data can name a binding they dropped.
+  const bindings: Record<string, string> = {}
+  if (stored !== undefined) {
+    const decidedByPaints =
+      fillPaints !== undefined || strokePaints !== undefined || effects !== undefined
+    addStoredBindings(nc, bindings, stored, decidedByPaints)
+  }
+  if (hasConsumption) addConsumptionBindings(nc, bindings)
+  if (hasFillVars && fillPaints) addPaintBindings(bindings, 'fills', fillPaints)
+  if (hasStrokeVars && strokePaints) addPaintBindings(bindings, 'strokes', strokePaints)
+  if (hasEffects) Object.assign(bindings, effectBindingsFromKiwi(effects))
   return bindings
+}
+
+function decidedByBindingSource(nc: NodeChange, field: string): boolean {
+  if (effectBindingTarget(field)) return nc.effects !== undefined
+  const list = paintBindingTarget(field)?.list
+  return list === 'fills'
+    ? nc.fillPaints !== undefined
+    : list === 'strokes' && nc.strokePaints !== undefined
 }
 
 function mapNativeImageType(imageType: unknown): ExportFormatId | null {
@@ -184,12 +254,16 @@ function mapNativeImageType(imageType: unknown): ExportFormatId | null {
 export function extractExportSettings(nc: NodeChange): ExportSetting[] {
   const pluginSettings = readNodeChangePluginData(nc, exportSettings)
   if (pluginSettings) return pluginSettings
-  return (nc.exportSettings ?? []).flatMap((entry): ExportSetting[] => {
+  const settings = nc.exportSettings as Array<Record<string, unknown>> | undefined
+  if (!settings?.length) return []
+  const result: ExportSetting[] = []
+  for (const entry of settings) {
     const native = v.safeParse(nativeExportSettingSchema, entry)
-    if (!native.success) return []
+    if (!native.success) continue
     const format = mapNativeImageType(native.output.imageType)
-    return format ? [exportSettingFromNative(native.output, format)] : []
-  })
+    if (format) result.push(exportSettingFromNative(native.output, format))
+  }
+  return result
 }
 
 /** An enum Kiwi decodes by name, or by its index in `names` when it is a number. */
@@ -240,8 +314,12 @@ function exportSettingFromNative(
   })
 }
 
+const EMPTY_PLUGIN_DATA: PluginDataEntry[] = []
+
 export function extractPluginData(nc: NodeChange): PluginDataEntry[] {
-  return (nc.pluginData ?? []).map((entry) => ({
+  const entries = nc.pluginData
+  if (!entries?.length) return EMPTY_PLUGIN_DATA
+  return entries.map((entry) => ({
     pluginId: entry.pluginID,
     key: entry.key,
     value: entry.value
@@ -257,12 +335,26 @@ export function extractLibraryLayerId(nc: NodeChange): SceneNode['libraryLayerId
 }
 
 export function applyLibrarySourcePluginData(node: SceneNode): void {
-  node.pluginData = withPluginData(node.pluginData, librarySource, node.librarySource ?? undefined)
-  node.pluginData = withPluginData(node.pluginData, libraryLayer, node.libraryLayerId ?? undefined)
+  if (node.librarySource !== null || hasPluginData(node.pluginData, librarySource))
+    node.pluginData = withPluginData(
+      node.pluginData,
+      librarySource,
+      node.librarySource ?? undefined
+    )
+  if (node.libraryLayerId !== null || hasPluginData(node.pluginData, libraryLayer))
+    node.pluginData = withPluginData(
+      node.pluginData,
+      libraryLayer,
+      node.libraryLayerId ?? undefined
+    )
 }
 
+const EMPTY_RELAUNCH_DATA: PluginRelaunchDataEntry[] = []
+
 export function extractPluginRelaunchData(nc: NodeChange): PluginRelaunchDataEntry[] {
-  return (nc.pluginRelaunchData ?? []).map((entry) => ({
+  const entries = nc.pluginRelaunchData
+  if (!entries?.length) return EMPTY_RELAUNCH_DATA
+  return entries.map((entry) => ({
     pluginId: entry.pluginID,
     command: entry.command,
     message: entry.message,

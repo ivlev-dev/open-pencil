@@ -95,9 +95,13 @@ export const RECORD_HEADER_FIELDS = [
 ] as const
 
 /** Parse into exclusively owned records; callers never receive the mutable source index. */
-export function createArchiveDocumentReader(bytes: ArrayBuffer, pageIds?: ReadonlySet<string>) {
+export function createArchiveDocumentReader(
+  bytes: ArrayBuffer,
+  pageIds?: ReadonlySet<string>,
+  options: { eagerRecords?: boolean } = {}
+) {
   const parsed = parseFigBuffer(bytes, undefined, { NodeChange: RECORD_HEADER_FIELDS })
-  const records = archiveRecords(parsed.nodeChanges)
+  const records = archiveRecords(parsed.nodeChanges, options.eagerRecords === true)
   return {
     figKiwiVersion: parsed.figKiwiVersion,
     figSchemaDeflated: parsed.figSchemaDeflated,
@@ -147,6 +151,8 @@ interface ReaderRecords {
   interpreterIndex(whole?: WholeRecord): InterpreterIndex
   readonly variables: DocumentVariables
   readonly textStyle: TextStyleLookup
+  /** Drops records decoded whole at opening and not consumed yet. */
+  releaseEagerRecords(): void
 }
 
 /**
@@ -234,7 +240,8 @@ function wholeRecords(source: readonly NodeChange[]): ReaderRecords {
       textStyle
     }),
     variables,
-    textStyle
+    textStyle,
+    releaseEagerRecords: () => undefined
   }
 }
 
@@ -256,7 +263,7 @@ function decodeRecord(header: NodeChange): NodeChange {
  * record is then prepared as that read prepares it: bindings resolved, property definitions
  * inherited from its ancestors, and style references applied.
  */
-function archiveRecords(headers: readonly NodeChange[]): ReaderRecords {
+function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderRecords {
   const records = headers.filter(isActiveRecord)
   const index = createSourceIndex(records)
   const normalize = createBindingNormalizer(records)
@@ -267,10 +274,13 @@ function archiveRecords(headers: readonly NodeChange[]): ReaderRecords {
     const header = index.sources.get(id)
     return header && parentIdOf(header)
   })
+  /** Whole records decoded for validation, kept for the preparation that reads them now. */
+  const eagerRecords = eager ? new Map<NodeChange, NodeChange>() : null
   for (const header of records) {
     const record = decodeRecord(header)
     normalize(record, (diagnostic) => bindingDiagnostics.push(diagnostic))
     references.add(record)
+    eagerRecords?.set(header, record)
   }
   const found: LoopReferences = {
     reaching: references.reaching(),
@@ -288,8 +298,10 @@ function archiveRecords(headers: readonly NodeChange[]): ReaderRecords {
     if (preparing.has(header)) throw cyclicHierarchy(header)
     preparing.add(header)
     try {
-      const record = decodeRecord(header)
-      normalize(record)
+      const eager = eagerRecords?.get(header)
+      if (eager) eagerRecords?.delete(header)
+      const record = eager ?? decodeRecord(header)
+      if (!eager) normalize(record)
       const ancestors: NodeChange[] = []
       for (
         let parent = index.sources.get(parentIdOf(header) ?? '');
@@ -350,7 +362,8 @@ function archiveRecords(headers: readonly NodeChange[]): ReaderRecords {
     shared,
     interpreterIndex,
     variables,
-    textStyle
+    textStyle,
+    releaseEagerRecords: () => eagerRecords?.clear()
   }
 }
 
@@ -533,6 +546,7 @@ function createScopedReader(
       return structuredClone(savedSlotContent(changes, whole))
     },
     bindingDiagnostics,
+    releaseEagerRecords: () => shared.records.releaseEagerRecords(),
     /** A preset instance's record and the definition backing it, whole, by the instance's GUID. */
     motionPreset(id: string): MotionPresetRecords | undefined {
       const header = index.sources.get(id)

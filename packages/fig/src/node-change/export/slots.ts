@@ -95,14 +95,18 @@ export function hiddenSlotAssignments(
   instance: SceneNode,
   written: ReadonlyArray<{ defID?: GUID }>
 ): ComponentPropAssignment[] {
-  if (instance.source.editedFields.includes('componentId')) return []
-  const shown = new Set(written.flatMap(({ defID }) => (defID ? [guidToString(defID)] : [])))
-  return (instance.source.fig.hiddenSlotAssignments as ComponentPropAssignment[]).flatMap(
-    (assignment) =>
-      assignment.defID && !shown.has(guidToString(assignment.defID))
-        ? [structuredClone(assignment)]
-        : []
+  if (
+    instance.source.editedFields.includes('componentId') ||
+    instance.source.fig.hiddenSlotAssignments.length === 0
   )
+    return []
+  const shown = new Set(written.flatMap(({ defID }) => (defID ? [guidToString(defID)] : [])))
+  const hidden: ComponentPropAssignment[] = []
+  for (const assignment of instance.source.fig.hiddenSlotAssignments as ComponentPropAssignment[]) {
+    if (assignment.defID && !shown.has(guidToString(assignment.defID)))
+      hidden.push(structuredClone(assignment))
+  }
+  return hidden
 }
 
 /** A content frame holds the content; the binding that made its source a slot stays behind. */

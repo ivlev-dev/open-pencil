@@ -41,12 +41,11 @@ function parseFigFileSync(bytes: ArrayBuffer, options: ParseFigFileOptions = {})
   options.onPages?.(reader.pages)
   options.signal?.throwIfAborted()
   registerReaderSession(bytes, reader.session, reader.diagnostics)
-  // Taken now, while the records are decoded: the archive outlives the reader's session.
-  const archiveInfo = reader.session.archiveRecordInfo()
-  const archive = localFigArchive(bytes, () => archiveInfo)
+  // The archive loads its record info on the first save, not while opening.
+  const archive = localFigArchive(bytes, () => reader.session.archiveRecordInfo())
   registerFigArchive(reader.graph, archive)
   registerOriginalArchiveRequest(reader.graph, () => archive.original())
-  makeDuplicateResourcesLocal(reader.graph, archiveInfo.duplicateResources)
+  makeDuplicateResourcesLocal(reader.graph, reader.session.archiveDuplicateResources())
   return reader.graph
 }
 
@@ -106,7 +105,10 @@ export async function parseFigFileViaWorker(
           cleanupAbort()
           channel.port1.close()
           worker.terminate()
-          makeDuplicateResourcesLocal(graph, e.data.archiveInfo?.duplicateResources ?? [])
+          makeDuplicateResourcesLocal(
+            graph,
+            e.data.duplicateResources ?? e.data.archiveInfo?.duplicateResources ?? []
+          )
         }
         resolve(graph)
       } catch (error) {

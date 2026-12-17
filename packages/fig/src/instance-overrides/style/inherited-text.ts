@@ -39,7 +39,8 @@ function boundVariableFields(holder: ConsumptionHolder): Set<string> {
 }
 
 function bindsField(bound: ReadonlySet<string>, field: TextStyleField): boolean {
-  return BINDINGS_OF_FIELD[field].some((variableField) => bound.has(variableField))
+  for (const variableField of BINDINGS_OF_FIELD[field]) if (bound.has(variableField)) return true
+  return false
 }
 
 function withoutBindings(
@@ -97,9 +98,12 @@ export function yieldToInheritedTextStyle(
   if ('styleIdForText' in claim) {
     return
   }
-  const claimBound = boundVariableFields(claim)
+  const claimBound =
+    claim.variableConsumptionMap !== undefined || claim.parameterConsumptionMap !== undefined
+      ? boundVariableFields(claim)
+      : undefined
   const touched = TEXT_STYLE_FIELDS.filter(
-    (field) => field in claim || bindsField(claimBound, field)
+    (field) => field in claim || (claimBound !== undefined && bindsField(claimBound, field))
   )
   if (touched.length === 0) {
     return
@@ -108,10 +112,15 @@ export function yieldToInheritedTextStyle(
   if (!style) {
     return
   }
-  const styleBound = boundVariableFields(style)
+  const styleBound =
+    style.variableConsumptionMap !== undefined || style.parameterConsumptionMap !== undefined
+      ? boundVariableFields(style)
+      : undefined
   const styleValueOf = (field: TextStyleField) => style[field] ?? TEXT_STYLE_DEFAULTS[field]
   const yielded = touched.filter(
-    (field) => styleValueOf(field) !== undefined || bindsField(styleBound, field)
+    (field) =>
+      styleValueOf(field) !== undefined ||
+      (styleBound !== undefined && bindsField(styleBound, field))
   )
   for (const field of yielded) {
     const styleValue = styleValueOf(field)

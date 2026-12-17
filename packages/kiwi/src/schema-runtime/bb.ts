@@ -134,10 +134,23 @@ export class ByteBuffer {
   }
 
   readString(): string {
+    const data = this._data
     const start = this._index
-    const i = this.findStringTerminator(start)
-    this._index = i + 1
-    return textDecoder.decode(this._data.subarray(start, i))
+    let i = start
+    let ascii = true
+    while (i < data.length) {
+      const byte = data[i]
+      if (byte === 0) {
+        this._index = i + 1
+        if (!ascii) return textDecoder.decode(data.subarray(start, i))
+        let result = ''
+        for (let j = start; j < i; j++) result += String.fromCharCode(data[j])
+        return result
+      }
+      if (byte >= 0x80) ascii = false
+      i++
+    }
+    throw new Error('Unterminated string in Kiwi message')
   }
 
   skipString(): void {
@@ -145,26 +158,30 @@ export class ByteBuffer {
   }
 
   private findStringTerminator(start: number): number {
-    const data = this._data
-    let index = start
-    while (index < data.length && data[index] !== 0) index++
-    if (index >= data.length) throw new Error('Unterminated string in Kiwi message')
+    const index = this._data.indexOf(0, start)
+    if (index === -1) throw new Error('Unterminated string in Kiwi message')
     return index
   }
 
-  private _growBy(amount: number): void {
-    if (this.length + amount > this._data.length) {
-      let data = new Uint8Array((this.length + amount) << 1)
-      data.set(this._data)
-      this._data = data
-    }
-    this.length += amount
+  /** Ensures room for `amount` more bytes without advancing the length. */
+  private _capacity(needed: number): void {
+    if (needed <= this._data.length) return
+    let capacity = this._data.length * 2 || 256
+    while (capacity < needed) capacity *= 2
+    const data = new Uint8Array(capacity)
+    data.set(this._data)
+    this._data = data
+  }
+
+  private _growBy(amount: number): number {
+    const index = this.length
+    this._capacity(index + amount)
+    this.length = index + amount
+    return index
   }
 
   writeByte(value: number): void {
-    let index = this.length
-    this._growBy(1)
-    this._data[index] = value
+    this._data[this._growBy(1)] = value
   }
 
   writeByteArray(value: Uint8Array): void {
@@ -172,14 +189,11 @@ export class ByteBuffer {
       throw new TypeError('Expected byte array')
     }
     this.writeVarUint(value.length)
-    let index = this.length
-    this._growBy(value.length)
+    const index = this._growBy(value.length)
     this._data.set(value, index)
   }
 
   writeVarFloat(value: number): void {
-    let index = this.length
-
     // Reinterpret as an integer
     float32[0] = value
     let bits = int32[0]
@@ -189,13 +203,13 @@ export class ByteBuffer {
 
     // Optimization: use a single byte to store zero and denormals (check for an exponent of 0)
     if ((bits & 255) === 0) {
-      this.writeByte(0)
+      this._data[this._growBy(1)] = 0
       return
     }
 
     // Endian-independent 32-bit write
-    this._growBy(4)
-    let data = this._data
+    const index = this._growBy(4)
+    const data = this._data
     data[index] = bits
     data[index + 1] = bits >> 8
     data[index + 2] = bits >> 16
@@ -204,11 +218,16 @@ export class ByteBuffer {
 
   writeVarUint(value: number): void {
     if (value < 0 || value > 0xffff_ffff) throw new Error('Outside uint range: ' + value)
+    const index = this.length
+    this._capacity(index + 5)
+    const data = this._data
+    let i = index
     do {
-      let byte = value & 127
+      const byte = value & 127
       value >>>= 7
-      this.writeByte(value ? byte | 128 : byte)
+      data[i++] = value ? byte | 128 : byte
     } while (value)
+    this.length = i
   }
 
   writeVarInt(value: number): void {
@@ -243,6 +262,10 @@ export class ByteBuffer {
 
   writeString(value: string): void {
     let codePoint
+    let index = this.length
+    // A UTF-16 code unit encodes to at most three UTF-8 bytes (a surrogate pair to four for two).
+    this._capacity(index + value.length * 3 + 1)
+    const data = this._data
 
     for (let i = 0; i < value.length; i++) {
       // Decode UTF-16
@@ -261,24 +284,24 @@ export class ByteBuffer {
 
       // Encode UTF-8
       if (codePoint < 0x80) {
-        this.writeByte(codePoint)
+        data[index++] = codePoint
+      } else if (codePoint < 0x800) {
+        data[index++] = ((codePoint >> 6) & 0x1f) | 0xc0
+        data[index++] = (codePoint & 0x3f) | 0x80
       } else {
-        if (codePoint < 0x800) {
-          this.writeByte(((codePoint >> 6) & 0x1f) | 0xc0)
+        if (codePoint < 0x10000) {
+          data[index++] = ((codePoint >> 12) & 0x0f) | 0xe0
         } else {
-          if (codePoint < 0x10000) {
-            this.writeByte(((codePoint >> 12) & 0x0f) | 0xe0)
-          } else {
-            this.writeByte(((codePoint >> 18) & 0x07) | 0xf0)
-            this.writeByte(((codePoint >> 12) & 0x3f) | 0x80)
-          }
-          this.writeByte(((codePoint >> 6) & 0x3f) | 0x80)
+          data[index++] = ((codePoint >> 18) & 0x07) | 0xf0
+          data[index++] = ((codePoint >> 12) & 0x3f) | 0x80
         }
-        this.writeByte((codePoint & 0x3f) | 0x80)
+        data[index++] = ((codePoint >> 6) & 0x3f) | 0x80
+        data[index++] = (codePoint & 0x3f) | 0x80
       }
     }
 
     // Strings are null-terminated
-    this.writeByte(0)
+    data[index++] = 0
+    this.length = index
   }
 }

@@ -1,7 +1,11 @@
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import type { RelativeSize, SceneNode } from '@open-pencil/scene-graph'
 import type { SavedRelativeSizes } from '@open-pencil/scene-graph/layout'
-import { OPEN_PENCIL_PLUGIN_DATA, withPluginData } from '@open-pencil/scene-graph/plugin-data'
+import {
+  hasPluginData,
+  OPEN_PENCIL_PLUGIN_DATA,
+  withPluginData
+} from '@open-pencil/scene-graph/plugin-data'
 
 import { readNodeChangePluginData } from './plugin-data'
 
@@ -40,6 +44,12 @@ export function serializeRelativeSizes(node: SceneNode): void {
   const saved: SavedRelativeSizes = {}
   if (node.relativeWidth) saved.width = { ...node.relativeWidth, size: node.width }
   if (node.relativeHeight) saved.height = { ...node.relativeHeight, size: node.height }
+  if (
+    !saved.width &&
+    !saved.height &&
+    !hasPluginData(node.pluginData, OPEN_PENCIL_PLUGIN_DATA.relativeSize)
+  )
+    return
   node.pluginData = withPluginData(
     node.pluginData,
     OPEN_PENCIL_PLUGIN_DATA.relativeSize,

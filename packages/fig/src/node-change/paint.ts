@@ -269,12 +269,16 @@ function convertPaint(p: Paint): Fill {
   return fill
 }
 
+const EMPTY_FILLS: Fill[] = []
+
 export function convertFills(paints?: Paint[]): Fill[] {
-  if (!paints) return []
+  if (!paints?.length) return EMPTY_FILLS
   return paints.map(convertPaint)
 }
 
 /** A Kiwi stroke alignment; Figma leaves out the centered default. */
+const EMPTY_STROKES: Stroke[] = []
+
 export function convertStrokeAlign(align?: string): Stroke['align'] {
   return align === 'INSIDE' || align === 'OUTSIDE' ? align : 'CENTER'
 }
@@ -287,7 +291,7 @@ export function convertStrokes(
   join?: StrokeJoin,
   dashPattern?: number[]
 ): Stroke[] {
-  if (!paints) return []
+  if (!paints?.length) return EMPTY_STROKES
   const strokeAlign = convertStrokeAlign(align)
 
   return paints.map((p) => ({
@@ -333,8 +337,10 @@ export function modeledEffectIndexes(effects: readonly KiwiEffect[]): (number | 
  * A record's effects as the scene graph models them. Types it does not model stay out of
  * `effects`; the record's raw payload keeps them for `.fig` export.
  */
+const EMPTY_EFFECTS: Effect[] = []
+
 export function convertEffects(effects?: KiwiEffect[]): Effect[] {
-  if (!effects) return []
+  if (!effects?.length) return EMPTY_EFFECTS
   return effects.flatMap((e) => {
     const type = modeledEffectType(e.type)
     if (!type) return []

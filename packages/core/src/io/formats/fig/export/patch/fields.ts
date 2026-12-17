@@ -12,30 +12,101 @@ import type { FigBlobTable, FigNodeChangeExportRuntime } from '@open-pencil/fig/
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
-import type { SceneGraph } from '@open-pencil/scene-graph'
+import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 
 import { prepareFigExport, type FigExportSetup } from '#core/io/formats/fig/export/setup'
-import { cloneSceneGraphForFigExport } from '#core/kiwi/fig/parse/transfer'
 import { archiveBaseline, type ArchiveBaseline } from '#core/kiwi/fig/session/archive/changes'
 
 /** Writes the records of these layers, as the patch writes the document's. */
 export type RecordWriter = (
   graph: SceneGraph,
   setup: FigExportSetup,
-  records: ReadonlySet<string>
+  records: ReadonlySet<string>,
+  /** Archive GUIDs the caller compares; a writer may skip records none of them names. */
+  requestedGuids?: ReadonlySet<string>
 ) => NodeChange[] | null
 
 const VARIABLE_TYPES = new Set(['VARIABLE', 'VARIABLE_SET'])
 
 /**
- * The document as the archive holds it, for the pages that have loaded: a copy with the layers
- * edits changed as they were, without the layers added since, and with the variables it opened
- * with. It shares the rest with the document, which it does not write to.
+ * The document's layers as the archive holds them, without copying untouched layers: layers added
+ * since are hidden and edited ones read their state before the edit. The view is read-only; the
+ * baseline write only reads it.
+ */
+class ArchivedNodes extends Map<string, SceneNode> {
+  constructor(
+    private readonly source: ReadonlyMap<string, SceneNode>,
+    private readonly before: ReadonlyMap<string, SceneNode>,
+    private readonly created: ReadonlySet<string>
+  ) {
+    super()
+  }
+
+  override get size(): number {
+    let size = this.source.size
+    for (const id of this.created) if (this.source.has(id)) size--
+    for (const id of this.before.keys()) if (!this.source.has(id) && !this.created.has(id)) size++
+    return size
+  }
+
+  override get(id: string): SceneNode | undefined {
+    if (this.created.has(id)) return undefined
+    return this.before.get(id) ?? this.source.get(id)
+  }
+
+  override has(id: string): boolean {
+    if (this.created.has(id)) return false
+    return this.before.has(id) || this.source.has(id)
+  }
+
+  override *keys(): MapIterator<string> {
+    for (const id of this.source.keys()) if (!this.created.has(id)) yield id
+    for (const id of this.before.keys()) if (!this.source.has(id) && !this.created.has(id)) yield id
+  }
+
+  override *values(): MapIterator<SceneNode> {
+    for (const [id, node] of this.source) {
+      if (this.created.has(id)) continue
+      yield this.before.get(id) ?? node
+    }
+    for (const [id, node] of this.before) {
+      if (!this.source.has(id) && !this.created.has(id)) yield node
+    }
+  }
+
+  override *entries(): MapIterator<[string, SceneNode]> {
+    for (const [id, node] of this.source) {
+      if (this.created.has(id)) continue
+      yield [id, this.before.get(id) ?? node]
+    }
+    for (const [id, node] of this.before) {
+      if (!this.source.has(id) && !this.created.has(id)) yield [id, node]
+    }
+  }
+
+  override [Symbol.iterator](): MapIterator<[string, SceneNode]> {
+    return this.entries()
+  }
+
+  override forEach(
+    callback: (value: SceneNode, key: string, map: Map<string, SceneNode>) => void
+  ): void {
+    for (const [id, node] of this.entries()) callback(node, id, this)
+  }
+}
+
+/**
+ * The document as the archive holds it, for the pages that have loaded: the layers edited as
+ * they were and without the layers added since, sharing everything else with the document. It
+ * is a read-only view the baseline write only reads, so no layer is copied.
  */
 function archivedGraph(source: SceneGraph, baseline: ArchiveBaseline): SceneGraph {
-  const graph = cloneSceneGraphForFigExport(source)
-  for (const id of baseline.created) graph.nodes.delete(id)
-  for (const [id, node] of baseline.before) graph.nodes.set(id, structuredClone(node))
+  const graph = new SceneGraph()
+  graph.rootId = source.rootId
+  graph.nodes = new ArchivedNodes(source.nodes, baseline.before, baseline.created)
+  graph.images = new Map(source.images)
+  graph.variables = new Map(baseline.variables)
+  graph.variableCollections = new Map(baseline.collections)
   graph.instanceIndex = new Map()
   for (const node of graph.nodes.values()) {
     if (node.type !== 'INSTANCE' || !node.componentId) continue
@@ -43,13 +114,12 @@ function archivedGraph(source: SceneGraph, baseline: ArchiveBaseline): SceneGrap
     instances.add(node.id)
     graph.instanceIndex.set(node.componentId, instances)
   }
-  graph.variables = new Map(
-    [...baseline.variables].map(([id, variable]) => [id, structuredClone(variable)])
-  )
-  graph.variableCollections = new Map(structuredClone(baseline.collections))
-  // The document record compares with the settings the archive saved, as the layers do.
+  graph.connectorIds = new Set(source.connectorIds)
+  graph.figKiwiVersion = source.figKiwiVersion
+  graph.figSchemaDeflated = source.figSchemaDeflated
   graph.documentColorSpace = baseline.settings.colorSpace
-  graph.enabledLibraries = new Map(structuredClone(baseline.settings.libraries))
+  graph.documentKind = baseline.settings.kind
+  graph.enabledLibraries = new Map(baseline.settings.libraries)
   return graph
 }
 
@@ -79,7 +149,7 @@ async function baselineRecords(
       return id && graph.nodes.has(id) && !baseline.loadedAfterEdits.has(id) ? [id] : []
     })
   )
-  const records = write(graph, setup, ids)
+  const records = write(graph, setup, ids, guids)
   if (!records) return null
   return new Map(
     records.flatMap((record) => (record.guid ? [[guidToString(record.guid), record]] : []))

@@ -50,6 +50,7 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
       }
       reference.guid = stringToGuid(id)
     }
+    // eslint-disable-next-line complexity -- one record's binding references, its ranges and overrides
     const visit = (node: NodeChange, path: readonly GUID[]): void => {
       normalizeComponentPropertyRecords(node)
       for (const entry of variableConsumptionEntries(node)) {
@@ -57,15 +58,15 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
           normalize(reference, entry.variableField ?? 'unknown', path)
         )
       }
-      for (const [field, paints] of [
-        ['fillPaints', node.fillPaints],
-        ['strokePaints', node.strokePaints]
-      ] as const) {
-        for (const paint of paints ?? []) normalize(paint.colorVar?.value?.alias, field, path)
-      }
-      for (const effect of node.effects ?? []) {
-        for (const alias of effectVariableAliases(effect)) normalize(alias, 'effects', path)
-      }
+      if (node.fillPaints?.length)
+        for (const paint of node.fillPaints)
+          normalize(paint.colorVar?.value?.alias, 'fillPaints', path)
+      if (node.strokePaints?.length)
+        for (const paint of node.strokePaints)
+          normalize(paint.colorVar?.value?.alias, 'strokePaints', path)
+      if (node.effects?.length)
+        for (const effect of node.effects)
+          for (const alias of effectVariableAliases(effect)) normalize(alias, 'effects', path)
       for (const alias of motionVariableAliases(node))
         normalize(alias, 'prototypeInteractions', path)
       const modeMap = node.variableModeBySetMap as
@@ -73,15 +74,16 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
             entries?: Array<{ variableSetID?: NodeChange['variableSetID']; variableModeID?: GUID }>
           }
         | undefined
-      for (const entry of modeMap?.entries ?? []) {
-        normalize(entry.variableSetID, 'variableModeBySetMap', path)
-      }
+      if (modeMap?.entries?.length)
+        for (const entry of modeMap.entries)
+          normalize(entry.variableSetID, 'variableModeBySetMap', path)
       for (const field of STYLE_REFERENCE_FIELDS) {
         normalize(node[field], field, path)
       }
       // A text's ranges and a vector's regions bind variables and use styles in their own style
       // overrides.
-      for (const override of node.textData?.styleOverrideTable ?? []) visit(override, path)
+      if (node.textData?.styleOverrideTable?.length)
+        for (const override of node.textData.styleOverrideTable) visit(override, path)
       for (const override of vectorStyleTable(node)) visit(override, path)
       visitChildren(node, path, visit)
     }

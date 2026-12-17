@@ -1,10 +1,9 @@
-import { inflateSync } from 'fflate'
 import { decode as decodeText, toUint8Array, isValid } from 'js-base64'
 import * as v from 'valibot'
 
 import type { NodeChange as KiwiNodeChange } from '@open-pencil/kiwi/fig/codec'
 import { decompressFigKiwiDataAsync, parseFigKiwiChunks } from '@open-pencil/kiwi/fig/container'
-import { decodeBinarySchema, compileSchema, ByteBuffer } from '@open-pencil/kiwi/schema-runtime'
+import { compileFigSchemaBytes } from '@open-pencil/kiwi/fig/parse'
 
 import { isFigClipboardVisualType } from '../node-classification'
 
@@ -50,9 +49,7 @@ export async function parseFigmaClipboard(html: string): Promise<ParsedFigmaClip
     const chunks = parseFigKiwiChunks(binary)
     if (!chunks) return null
 
-    const schemaBytes = inflateSync(chunks[0])
-    const schema = decodeBinarySchema(new ByteBuffer(schemaBytes))
-    const compiled = compileSchema(schema)
+    const compiled = compileFigSchemaBytes(chunks[0])
     if (!compiled.decodeMessage) return null
     const dataRaw = await decompressFigKiwiDataAsync(chunks[1])
     const msg = compiled.decodeMessage(dataRaw) as {

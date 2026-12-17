@@ -1,5 +1,4 @@
 import { shareVariableConsumptionMaps } from '#fig/node-change/variable/bindings'
-import { omit } from 'es-toolkit/object'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { guidToString } from '@open-pencil/kiwi/fig/guid'
@@ -70,6 +69,19 @@ export function markEffectsWrittenByInstance(occurrence: InstanceOccurrence): vo
   occurrence.scaleSavedInOwnEffectBindings = symbolDataOf(occurrence.properties)?.uniformScaleFactor
 }
 
+const UNINHERITED = new Set<string>(UNINHERITED_COMPONENT_FIELDS)
+const EMPTY_PROPERTIES: Record<string, unknown> = {}
+
+/** A shallow copy of a record without the fields an instance inherits nothing of. */
+function copyWithoutFields(record: NodeChange): NodeChange {
+  const properties: Record<string, unknown> = {}
+  for (const key in record) {
+    if (!Object.hasOwn(record, key) || UNINHERITED.has(key)) continue
+    properties[key] = Reflect.get(record, key)
+  }
+  return properties
+}
+
 /** The occurrence a record places: its own fields over the subtree it expanded. */
 export function createOccurrence(
   sources: Sources,
@@ -82,6 +94,14 @@ export function createOccurrence(
 ): InstanceOccurrence {
   const original = raw.symbolData?.symbolID
   const [, sourceComponentOverrideKey] = componentKeys(sources, original)
+  const properties = base ? copyWithoutFields(base.properties) : {}
+  Object.assign(properties, source)
+  if (effective && source.symbolData)
+    properties.symbolData = { ...source.symbolData, symbolID: effective }
+  Object.assign(
+    properties,
+    shareVariableConsumptionMaps(base?.properties ?? EMPTY_PROPERTIES, source)
+  )
   const occurrence: InstanceOccurrence = {
     sourceId: id,
     sourceComponentId: original,
@@ -90,15 +110,7 @@ export function createOccurrence(
     bindingClaims,
     overrideKey: readOverrideKey(source.overrideKey),
     // The record is the top layer of its own root: its fields are placed state.
-    properties: {
-      // The component's look carries over; its identity and its place in its own parent do not.
-      ...(base && omit(base.properties, UNINHERITED_COMPONENT_FIELDS)),
-      ...source,
-      ...(effective && source.symbolData
-        ? { symbolData: { ...source.symbolData, symbolID: effective } }
-        : {}),
-      ...shareVariableConsumptionMaps(base?.properties ?? {}, source)
-    },
+    properties,
     children: expanded
   }
   if (source.effects) {

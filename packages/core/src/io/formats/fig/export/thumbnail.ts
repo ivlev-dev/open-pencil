@@ -7,7 +7,11 @@ import type { Rect, Size } from '@open-pencil/scene-graph/primitives'
 import type { SkiaRenderer } from '#core/canvas'
 import { IS_BROWSER, IS_TAURI } from '#core/constants'
 import type { ThumbnailSubject } from '#core/io/formats/fig/thumbnail-page'
-import { renderThumbnail, thumbnailFrame } from '#core/io/formats/raster'
+import type {
+  headlessRenderThumbnail as HeadlessRenderThumbnail,
+  renderThumbnail as RenderThumbnail,
+  thumbnailFrame as ThumbnailFrame
+} from '#core/io/formats/raster'
 
 const THUMBNAIL_1X1 = toUint8Array(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
@@ -39,14 +43,21 @@ function placeholderThumbnail(): FigThumbnail {
   }
 }
 
+interface RasterModule {
+  renderThumbnail: typeof RenderThumbnail
+  headlessRenderThumbnail: typeof HeadlessRenderThumbnail
+  thumbnailFrame: typeof ThumbnailFrame
+}
+
 async function renderFigThumbnailPNG(
+  raster: RasterModule,
   graph: SceneGraph,
   { pageId, nodeIds }: ThumbnailSubject,
   options: FigThumbnailOptions
 ): Promise<Uint8Array | null> {
   const { ck, renderer } = options
   if (ck && renderer) {
-    return renderThumbnail(
+    return raster.renderThumbnail(
       ck,
       renderer,
       graph,
@@ -58,8 +69,7 @@ async function renderFigThumbnailPNG(
     )
   }
   if (!options.renderHeadlessThumbnail || IS_BROWSER || IS_TAURI) return null
-  const { headlessRenderThumbnail } = await import('#core/io/formats/raster')
-  return headlessRenderThumbnail(graph, pageId, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, nodeIds)
+  return raster.headlessRenderThumbnail(graph, pageId, THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT, nodeIds)
 }
 
 /**
@@ -70,21 +80,29 @@ export async function renderFigThumbnail(
   subject: ThumbnailSubject | null,
   options: FigThumbnailOptions
 ): Promise<FigThumbnail> {
-  const frame = subject
-    ? thumbnailFrame(
-        graph,
-        subject.pageId,
-        THUMBNAIL_WIDTH,
-        THUMBNAIL_HEIGHT,
-        'contain',
-        subject.nodeIds
-      )
-    : null
-  if (!subject || !frame) return placeholderThumbnail()
-  const png = await renderFigThumbnailPNG(graph, subject, options).catch((error: unknown) => {
-    console.warn('[.fig] Could not draw the file preview:', error)
-    return null
-  })
+  if (!subject) return placeholderThumbnail()
+  // Nothing can draw the preview (no renderer and no headless flag), so skip loading raster.
+  const drawsWithRenderer = options.ck !== undefined && options.renderer !== undefined
+  const drawsHeadless = options.renderHeadlessThumbnail === true && !IS_BROWSER && !IS_TAURI
+  if (!drawsWithRenderer && !drawsHeadless) return placeholderThumbnail()
+  // The raster module pulls CanvasKit, text, and the canvas graph; a save without a preview
+  // (or an opening) does not load it.
+  const raster = await import('#core/io/formats/raster')
+  const frame = raster.thumbnailFrame(
+    graph,
+    subject.pageId,
+    THUMBNAIL_WIDTH,
+    THUMBNAIL_HEIGHT,
+    'contain',
+    subject.nodeIds
+  )
+  if (!frame) return placeholderThumbnail()
+  const png = await renderFigThumbnailPNG(raster, graph, subject, options).catch(
+    (error: unknown) => {
+      console.warn('[.fig] Could not draw the file preview:', error)
+      return null
+    }
+  )
   if (!png) return placeholderThumbnail()
   const { minX, minY, maxX, maxY } = frame.bounds
   return {
