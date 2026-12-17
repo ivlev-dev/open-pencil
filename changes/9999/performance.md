@@ -1,0 +1,5 @@
+- Exporting to PNG, including headless exports and layer thumbnails, is several times faster, and vector paths and SVG path data load several times faster.
+- Opening and saving large `.fig` and `.pen` documents is two to three times faster, including incremental saves and the first time a `.fig` file is opened.
+- Editing large documents is more responsive: hit testing, creating and cloning layers, undo and redo, and auto layout run noticeably faster.
+- Panning, zooming, and hovering in large documents stays smooth, and the layers tree, the minimap, and selecting many layers at once keep up without stutter.
+- Selecting layers and changing their properties in panels no longer triggers extra redraws or copies of document data, so the interface reacts immediately.
