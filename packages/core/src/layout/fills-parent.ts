@@ -37,15 +37,13 @@ export function derivedMainAxisFitsParent(
   child: SceneNode,
   axis: 'width' | 'height'
 ): boolean {
+  if (child.derivedLayout?.[axis] === undefined) return false
   if (!keepsSavedLayout(graph, parent)) return false
   const children = flowChildren(graph, parent)
   if (children.length === 0) return false
 
   const sizes = children.map((candidate) => candidate.derivedLayout?.[axis])
-  return (
-    sizesFitParent(parent, children.length, sizes, axis) &&
-    child.derivedLayout?.[axis] !== undefined
-  )
+  return sizesFitParent(parent, children.length, sizes, axis)
 }
 
 /**

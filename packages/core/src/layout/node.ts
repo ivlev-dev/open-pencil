@@ -137,25 +137,52 @@ export function obliqueSizeOf(item: LayoutNode, child: SceneNode): SceneNode {
  * against the parent as it is, and its own width sizes the box layout stacks as tall; one turned
  * at an angle comes sized already (`atObliqueShares`).
  */
+function applyRelativeAxisSize(
+  item: LayoutNode,
+  graph: SceneGraph,
+  child: SceneNode,
+  axis: 'HORIZONTAL' | 'VERTICAL',
+  key: 'width' | 'height',
+  relative: NonNullable<SceneNode['relativeWidth']>,
+  turned: boolean
+): void {
+  if (relative.basis === 'PARENT' && !turned) {
+    item.style[key] = `${relative.percent}%`
+    // A share past what a layout value carries stops there, or at the layer's own maximum.
+    const cap = key === 'width' ? 'maxWidth' : 'maxHeight'
+    item.style[cap] = Math.min(child[cap] ?? MAX_LAYOUT_LENGTH, MAX_LAYOUT_LENGTH)
+    return
+  }
+  const basis = relativeBasisSize(graph, child, axis, relative.basis)
+  if (basis !== undefined) item.style[key] = resolveRelativeSize(relative, basis)
+}
+
 export function applyRelativeSize(item: LayoutNode, graph: SceneGraph, child: SceneNode): void {
+  if (!child.relativeWidth && !child.relativeHeight) return
   const turn = turnOf(child)
   if (turn === 'oblique') return
   const turned = turn === 'quarter'
-  const axes = [
-    ['HORIZONTAL', turned ? 'height' : 'width', child.relativeWidth],
-    ['VERTICAL', turned ? 'width' : 'height', child.relativeHeight]
-  ] as const
-  for (const [axis, key, relative] of axes) {
-    if (!relative) continue
-    if (relative.basis === 'PARENT' && !turned) {
-      item.style[key] = `${relative.percent}%`
-      // A share past what a layout value carries stops there, or at the layer's own maximum.
-      const cap = key === 'width' ? 'maxWidth' : 'maxHeight'
-      item.style[cap] = Math.min(child[cap] ?? MAX_LAYOUT_LENGTH, MAX_LAYOUT_LENGTH)
-      continue
-    }
-    const basis = relativeBasisSize(graph, child, axis, relative.basis)
-    if (basis !== undefined) item.style[key] = resolveRelativeSize(relative, basis)
+  if (child.relativeWidth) {
+    applyRelativeAxisSize(
+      item,
+      graph,
+      child,
+      'HORIZONTAL',
+      turned ? 'height' : 'width',
+      child.relativeWidth,
+      turned
+    )
+  }
+  if (child.relativeHeight) {
+    applyRelativeAxisSize(
+      item,
+      graph,
+      child,
+      'VERTICAL',
+      turned ? 'width' : 'height',
+      child.relativeHeight,
+      turned
+    )
   }
   keepRatioToShare(item, graph, child, turned)
 }
@@ -226,6 +253,7 @@ export function applyLockedAspectRatio(
   node: SceneNode,
   parent: SceneNode
 ): void {
+  if (!node.targetAspectRatio) return
   const ratio = enforcedAspectRatio(node)
   if (ratio === null) return
   const width = layoutSizingInParent(parent, node, 'HORIZONTAL')

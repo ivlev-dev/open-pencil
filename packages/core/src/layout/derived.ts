@@ -1,6 +1,9 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { LAYOUT_AFFECTING_KEYS } from '@open-pencil/scene-graph/fields'
 
+import { invalidateLayoutCache } from './cache'
+import { keepsOwnAxes } from './turn/kind'
+
 /** Edits that make saved geometry stale: layout fields, visibility, and text laid out again. */
 const LAYOUT_EDIT_FIELDS: ReadonlySet<string> = new Set([
   ...LAYOUT_AFFECTING_KEYS,
@@ -29,7 +32,21 @@ function graphState<T>(states: WeakMap<SceneGraph, T>, graph: SceneGraph, create
 }
 
 function flowOf(graph: SceneGraph, node: SceneNode): SceneNode[] {
-  return graph.getChildren(node.id).filter((child) => child.layoutPositioning !== 'ABSOLUTE')
+  const flow: SceneNode[] = []
+  for (const childId of node.childIds) {
+    const child = graph.getNode(childId)
+    if (child && child.layoutPositioning !== 'ABSOLUTE') flow.push(child)
+  }
+  return flow
+}
+
+/** Whether any child in the flow saved a derived size, which makes saved layout worth checking. */
+function flowHasDerivedLayout(graph: SceneGraph, node: SceneNode): boolean {
+  for (const childId of node.childIds) {
+    const child = graph.getNode(childId)
+    if (child && child.layoutPositioning !== 'ABSOLUTE' && child.derivedLayout) return true
+  }
+  return false
 }
 
 /**
@@ -50,6 +67,7 @@ function flowChanged(graph: SceneGraph, node: SceneNode, flow = flowOf(graph, no
  * happen, so the frame stops keeping saved geometry even if layout never ran on it before.
  */
 export function markFlowChanged(graph: SceneGraph, parentId: string): void {
+  invalidateLayoutCache(graph)
   graphState(restructured, graph, () => new Set<string>()).add(parentId)
 }
 
@@ -61,9 +79,15 @@ export function markFlowChanged(graph: SceneGraph, parentId: string): void {
  */
 export function keepsSavedLayout(graph: SceneGraph, frame: SceneNode): boolean {
   const fromFig = frame.source.format === 'fig'
-  const flow = flowOf(graph, frame)
   // Nothing saved to keep: the usual case outside documents read from files.
-  if (!fromFig && !frame.derivedLayout && !flow.some((child) => child.derivedLayout)) return true
+  if (
+    !fromFig &&
+    !frame.derivedLayout &&
+    (frame.childIds.length === 0 || !flowHasDerivedLayout(graph, frame))
+  ) {
+    return true
+  }
+  const flow = flowOf(graph, frame)
   const stale = graphState(restructured, graph, () => new Set<string>())
   if (stale.has(frame.id)) return false
   // Layout runs inner frames first, so a changed flow deep inside is already marked.
@@ -81,6 +105,36 @@ export function keepsSavedLayout(graph: SceneGraph, frame: SceneNode): boolean {
   if (keeps) last.delete(frame.id)
   else last.add(frame.id)
   return keeps
+}
+
+/** An instance read from a .fig file keeps the layout the file saved for it. */
+export function preservesImportedInstanceLayout(node: SceneNode): boolean {
+  return node.type === 'INSTANCE' && node.source.format === 'fig'
+}
+
+/**
+ * Whether an auto layout frame's parent lays its whole subtree out in the parent's own pass, so
+ * computing it on its own first would repeat that work. Turned frames, grids, detached derived
+ * layouts, shapes with text, and anything the parent does not place in its flow lay out alone.
+ */
+export function laidOutInlineWithParent(graph: SceneGraph, node: SceneNode): boolean {
+  const parent = node.parentId ? graph.getNode(node.parentId) : undefined
+  if (
+    !parent ||
+    (parent.layoutMode !== 'HORIZONTAL' && parent.layoutMode !== 'VERTICAL') ||
+    preservesImportedInstanceLayout(parent)
+  ) {
+    return false
+  }
+  return (
+    node.visible &&
+    node.layoutPositioning !== 'ABSOLUTE' &&
+    (node.layoutMode === 'HORIZONTAL' || node.layoutMode === 'VERTICAL') &&
+    keepsOwnAxes(node) &&
+    node.type !== 'SHAPE_WITH_TEXT' &&
+    !preservesImportedInstanceLayout(node) &&
+    !usesDetachedDerivedLayout(graph, node)
+  )
 }
 
 export function usesDetachedDerivedLayout(graph: SceneGraph, child: SceneNode): boolean {

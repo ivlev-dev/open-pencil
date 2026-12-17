@@ -11,6 +11,10 @@ function nearMultipleOf(degrees: number, step: number): boolean {
 }
 
 export function turnOf(node: Pick<SceneNode, 'rotation' | 'skew'>): Turn {
+  // Most layers keep their axes; skip the angle checks for them.
+  if (node.rotation === 0 && node.skew === 0) {
+    return 'none'
+  }
   // A skewed layer takes the box around its corners, as one turned off its axes does.
   if (node.skew !== 0) {
     return 'oblique'

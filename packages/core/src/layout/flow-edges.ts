@@ -228,32 +228,37 @@ const ALIGNED_SHARE: Partial<Record<string, number>> = { CENTER: 0.5, MAX: 1 }
  * that room: from the padding at the start, centred in it, or back from the end. A frame of the
  * current version counts that room as none. Elsewhere it is the flow box's own origin.
  */
-export function flowOriginOf(
+export function flowOriginResolver(
   frameNode: LayoutNode,
   frame: SceneNode,
-  flowBox: { node: LayoutNode; origin: Vector },
-  child: SceneNode
-): Vector {
+  flowBox: { node: LayoutNode; origin: Vector }
+): (child: SceneNode) => Vector {
   const free = flowBoxes.get(flowBox.node) ?? NO_AXES
+  if (!free.width && !free.height) {
+    return () => flowBox.origin
+  }
   const padding = layoutPadding(frame)
   const roomX = frameNode.layout.width - padding.left - padding.right
   const roomY = frameNode.layout.height - padding.top - padding.bottom
   const lacksX = free.width && roomX < -SAVED_SIZE_NOISE
   const lacksY = free.height && roomY < -SAVED_SIZE_NOISE
   if (!lacksX && !lacksY) {
-    return flowBox.origin
+    return () => flowBox.origin
   }
   const lacking = frame.shrinksPastPadding ? 1 : 0
   const row = frame.layoutMode === 'HORIZONTAL'
   const justified = ALIGNED_SHARE[frame.primaryAxisAlign] ?? 0
-  const selfAlign =
-    child.layoutAlignSelf === 'AUTO' ? frame.counterAxisAlign : child.layoutAlignSelf
-  const aligned = ALIGNED_SHARE[selfAlign] ?? 0
-  const shareX = row ? justified : aligned
-  const fromLeft = frameNode.style.direction === 'rtl' ? 1 - shareX : shareX
-  return {
-    x: lacksX ? padding.left + lacking * fromLeft * roomX : flowBox.origin.x,
-    y: lacksY ? padding.top + lacking * (row ? aligned : justified) * roomY : flowBox.origin.y
+  const rtl = frameNode.style.direction === 'rtl'
+  return (child) => {
+    const selfAlign =
+      child.layoutAlignSelf === 'AUTO' ? frame.counterAxisAlign : child.layoutAlignSelf
+    const aligned = ALIGNED_SHARE[selfAlign] ?? 0
+    const shareX = row ? justified : aligned
+    const fromLeft = rtl ? 1 - shareX : shareX
+    return {
+      x: lacksX ? padding.left + lacking * fromLeft * roomX : flowBox.origin.x,
+      y: lacksY ? padding.top + lacking * (row ? aligned : justified) * roomY : flowBox.origin.y
+    }
   }
 }
 

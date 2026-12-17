@@ -21,8 +21,9 @@ import {
 import type { Box, LayoutNode } from '@open-pencil/taffy'
 
 import { ownAxisSizingField } from './axis-sizing'
+import { invalidateAllLayoutCaches } from './cache'
 import { keepsSavedLayout, usesDetachedDerivedLayout } from './derived'
-import { flowOriginOf, laidOutFlowBox } from './flow-edges'
+import { flowOriginResolver, laidOutFlowBox } from './flow-edges'
 import { layoutPadding, obliqueSizeOf, ratioRoomShift, sharesInPixels } from './node'
 import { asTurnedInCell, placedInTurnedBox } from './turn/child'
 import { isTurned, keepsOwnAxes, ownAxisAlong } from './turn/kind'
@@ -37,11 +38,13 @@ function preservesImportedHugCrossSize(
   if (frame.source.format !== 'fig' || frame.counterAxisSizing !== 'HUG') return false
   const expectedMode = axis === 'width' ? 'VERTICAL' : 'HORIZONTAL'
   if (frame.layoutMode !== expectedMode) return false
-  return graph
-    .getChildren(frame.id)
-    .some(
-      (child) => child.layoutAlignSelf === 'STRETCH' && child.derivedLayout?.[axis] !== undefined
-    )
+  for (const childId of frame.childIds) {
+    const child = graph.getNode(childId)
+    if (child?.layoutAlignSelf === 'STRETCH' && child.derivedLayout?.[axis] !== undefined) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -50,6 +53,9 @@ function preservesImportedHugCrossSize(
  * change, and writing it would make a saved layer differ from Figma's.
  */
 const LAYOUT_PRECISION = 1e-3
+
+const LAYOUT_GEOMETRY_KEYS = ['x', 'y', 'width', 'height'] as const
+const LAYOUT_FLIP_KEYS = ['flipX', 'flipY'] as const
 
 type LayoutGeometry = Partial<Pick<SceneNode, 'x' | 'y' | 'width' | 'height' | 'flipX' | 'flipY'>>
 
@@ -60,12 +66,12 @@ type LayoutGeometry = Partial<Pick<SceneNode, 'x' | 'y' | 'width' | 'height' | '
  */
 export function layoutGeometryChanges(node: SceneNode, geometry: LayoutGeometry): LayoutGeometry {
   const changes: LayoutGeometry = {}
-  for (const key of ['x', 'y', 'width', 'height'] as const) {
+  for (const key of LAYOUT_GEOMETRY_KEYS) {
     const value = geometry[key]
     if (value === undefined || !Number.isFinite(value)) continue
     if (Math.abs(value - node[key]) >= LAYOUT_PRECISION) changes[key] = value
   }
-  for (const key of ['flipX', 'flipY'] as const) {
+  for (const key of LAYOUT_FLIP_KEYS) {
     const value = geometry[key]
     if (value !== undefined && value !== node[key]) changes[key] = value
   }
@@ -89,8 +95,8 @@ function writeLayoutGeometry(
 ): void {
   const node = graph.getNode(id)
   if (!node) return
-  const from = before ?? { width: node.width, height: node.height }
-  const size = { width: node.width, height: node.height }
+  const previousWidth = node.width
+  const previousHeight = node.height
   const changes = layoutGeometryChanges(node, geometry)
   if (Object.keys(changes).length > 0) graph.updateNode(id, changes)
   // Laying out what a file holds, as a page opens or its fonts arrive, resizes a layer only where
@@ -98,10 +104,16 @@ function writeLayoutGeometry(
   // frame's children keep the places it saved.
   if (graph.isApplyingDerivedLayout && !constrained) return
   // Text in a flow lays out its own lines for the width layout gives it.
-  if (constrained || node.type !== 'TEXT') scaleGeometry(graph, node, size)
+  if (constrained || node.type !== 'TEXT') {
+    if (node.width !== previousWidth || node.height !== previousHeight) {
+      scaleGeometry(graph, node, previousWidth, previousHeight)
+    }
+  }
   if (!CONSTRAINT_PARENT_TYPES.has(node.type)) return
-  if (from.width !== node.width || from.height !== node.height) {
-    constrainChildren(graph, node, from, computeLayout)
+  const fromWidth = before?.width ?? previousWidth
+  const fromHeight = before?.height ?? previousHeight
+  if (fromWidth !== node.width || fromHeight !== node.height) {
+    constrainChildren(graph, node, { width: fromWidth, height: fromHeight }, computeLayout)
     rememberPlacedSize(node)
     if (isTopLevel(graph, node)) followViewport(graph, node, node, computeLayout)
   }
@@ -130,7 +142,9 @@ function followViewport(
   computeLayout: ComputeLayoutFn
 ): void {
   let relayout = false
-  for (const child of graph.getChildren(parent.id)) {
+  for (const childId of parent.childIds) {
+    const child = graph.getNode(childId)
+    if (!child) continue
     const shares = (['HORIZONTAL', 'VERTICAL'] as const).some(
       (axis) => relativeSizeOf(child, axis)?.basis === 'VIEWPORT'
     )
@@ -158,10 +172,15 @@ function followViewport(
 function scaleGeometry(
   graph: SceneGraph,
   node: SceneNode,
-  size: { width: number; height: number }
+  previousWidth: number,
+  previousHeight: number
 ): void {
-  if (node.width === size.width && node.height === size.height) return
-  const geometry = resizedGeometryChanges(node, size, node.width, node.height)
+  const geometry = resizedGeometryChanges(
+    node,
+    { width: previousWidth, height: previousHeight },
+    node.width,
+    node.height
+  )
   if (!isEmptyObject(geometry)) graph.updateNode(node.id, geometry)
 }
 
@@ -177,6 +196,7 @@ const huggedSizes = new WeakMap<SceneNode, { width: number; height: number }>()
  * next layout must move them from that size, not from the one it hugged to before.
  */
 export function restoredHuggedSize(frame: SceneNode): void {
+  invalidateAllLayoutCaches()
   if (huggedSizes.has(frame)) huggedSizes.set(frame, { width: frame.width, height: frame.height })
 }
 
@@ -201,7 +221,9 @@ function constrainChildren(
   before: { width: number; height: number },
   computeLayout: ComputeLayoutFn
 ): void {
-  for (const child of graph.getChildren(frame.id)) {
+  for (const childId of frame.childIds) {
+    const child = graph.getNode(childId)
+    if (!child) continue
     if (frame.layoutMode !== 'NONE' && child.layoutPositioning !== 'ABSOLUTE') continue
     // A group or boolean owns no constraints, and layout leaves the layers in it where they are:
     // in Figma a Hug frame grows past an absolute group without moving it (live, 2026-11-08).
@@ -351,7 +373,10 @@ function updateChildFromLayout(
   const preservesImportedFrameGeometry =
     savedFig && frame.source.format === 'fig' && (child.type === 'FRAME' || child.type === 'LINE')
   const preservesImportedPosition = preservesImportedFrameGeometry || (savedFig && isTurned(child))
-  const placed = placedInTurnedBox(obliqueSizeOf(item, child), item.layout)
+  const placed =
+    child.rotation === 0 && child.skew === 0
+      ? item.layout
+      : placedInTurnedBox(obliqueSizeOf(item, child), item.layout)
   writeLayoutGeometry(
     graph,
     child.id,
@@ -438,6 +463,53 @@ function relayOutInCell(
   layOutHoldingHug(graph, child, hugFieldsTheCellFills(grid, child), relayOutSizedAlone)
 }
 
+function hasChildSharingInPixels(graph: SceneGraph, frame: SceneNode): boolean {
+  for (const childId of frame.childIds) {
+    const child = graph.getNode(childId)
+    if (child && sharesInPixels(child)) return true
+  }
+  return false
+}
+
+function layOutChildAfterPlacing(
+  graph: SceneGraph,
+  frame: SceneNode,
+  child: SceneNode,
+  item: LayoutNode,
+  sizedAlone: { width: number; height: number },
+  computeLayout: ComputeLayoutFn,
+  relayOutSizedAlone: ComputeLayoutFn
+): void {
+  if (!child.visible || preservesImportedInstanceInternals(child)) return
+
+  if (usesDetachedDerivedLayout(graph, child)) {
+    computeLayout(graph, child.id)
+    return
+  }
+
+  if (laysOutOwnChildrenAlone(child)) {
+    if (!resizedSince(graph, child.id, sizedAlone)) return
+    if (frame.layoutMode === 'GRID') {
+      relayOutInCell(graph, frame, child, relayOutSizedAlone)
+    } else {
+      relayOutSizedAlone(graph, child.id)
+    }
+    return
+  }
+
+  if (child.layoutMode === 'NONE') return
+  if (child.layoutMode === 'GRID' && child.layoutPositioning !== 'ABSOLUTE') {
+    computeLayout(graph, child.id)
+  } else if (frame.layoutMode === 'GRID' && child.layoutPositioning !== 'ABSOLUTE') {
+    recomputeGridChild(graph, child, computeLayout)
+  } else if (resizedSince(graph, child.id, sizedAlone) && hasChildSharingInPixels(graph, child)) {
+    // A turned layer took its shares in pixels of the size this frame had before layout resized it.
+    computeLayout(graph, child.id)
+  } else {
+    applyComputedLayout(graph, child, item, computeLayout, relayOutSizedAlone)
+  }
+}
+
 export function applyComputedLayout(
   graph: SceneGraph,
   frame: SceneNode,
@@ -448,7 +520,6 @@ export function applyComputedLayout(
   const keepsSaved = keepsSavedLayout(graph, frame)
   applyFrameSize(graph, frame, layoutNode, keepsSaved, computeLayout)
 
-  const children = graph.getChildren(frame.id)
   const box = laidOutFlowBox(layoutNode)
   const across = frame.layoutMode === 'VERTICAL' ? 'width' : 'height'
   const padding = layoutPadding(frame)
@@ -456,56 +527,31 @@ export function applyComputedLayout(
     across === 'width'
       ? layoutNode.layout.width - padding.left - padding.right
       : layoutNode.layout.height - padding.top - padding.bottom
+  const flowOriginOf = flowOriginResolver(layoutNode, frame, box)
+  const boxChildren = box.node.children
   let index = 0
-  for (const child of children) {
-    const item = box.node.children.at(index)
-    if (!item) continue
+  for (const childId of frame.childIds) {
+    const child = graph.getNode(childId)
+    const item = child ? boxChildren[index] : undefined
+    if (!child || !item) continue
     index++
 
     const shift = ratioRoomShift(item, child, frame, inner)
-    const flowOrigin = flowOriginOf(layoutNode, frame, box, child)
+    const flowOrigin = flowOriginOf(child)
     const origin =
       across === 'width'
         ? { x: flowOrigin.x + shift, y: flowOrigin.y }
         : { x: flowOrigin.x, y: flowOrigin.y + shift }
     const sizedAlone = { width: child.width, height: child.height }
     updateChildFromLayout(graph, frame, child, item, origin, keepsSaved, computeLayout)
-
-    if (!child.visible) continue
-    if (preservesImportedInstanceInternals(child)) continue
-
-    if (usesDetachedDerivedLayout(graph, child)) {
-      computeLayout(graph, child.id)
-      continue
-    }
-
-    if (laysOutOwnChildrenAlone(child)) {
-      if (!resizedSince(graph, child.id, sizedAlone)) {
-        continue
-      }
-      if (frame.layoutMode === 'GRID') {
-        relayOutInCell(graph, frame, child, relayOutSizedAlone)
-      } else {
-        relayOutSizedAlone(graph, child.id)
-      }
-      continue
-    }
-
-    if (child.layoutMode !== 'NONE') {
-      if (child.layoutMode === 'GRID' && child.layoutPositioning !== 'ABSOLUTE') {
-        computeLayout(graph, child.id)
-      } else if (frame.layoutMode === 'GRID' && child.layoutPositioning !== 'ABSOLUTE') {
-        recomputeGridChild(graph, child, computeLayout)
-      } else if (
-        resizedSince(graph, child.id, sizedAlone) &&
-        graph.getChildren(child.id).some(sharesInPixels)
-      ) {
-        // A turned layer took its shares in pixels of the size this frame had before layout
-        // resized it.
-        computeLayout(graph, child.id)
-      } else {
-        applyComputedLayout(graph, child, item, computeLayout, relayOutSizedAlone)
-      }
-    }
+    layOutChildAfterPlacing(
+      graph,
+      frame,
+      child,
+      item,
+      sizedAlone,
+      computeLayout,
+      relayOutSizedAlone
+    )
   }
 }

@@ -16,8 +16,13 @@ import {
   holdFillMinimum,
   ownAxisSizing
 } from './layout/axis-sizing'
+import { layoutCacheHit, recordLayoutCache } from './layout/cache'
 import { routeShownConnectors } from './layout/connectors'
-import { usesDetachedDerivedLayout } from './layout/derived'
+import {
+  laidOutInlineWithParent,
+  preservesImportedInstanceLayout,
+  usesDetachedDerivedLayout
+} from './layout/derived'
 import { applyEffectiveGeneratedTextLayout } from './layout/effective-generated-text'
 import { insertFlowBox, setFlexFlow, setFlowEdges } from './layout/flow-edges'
 import { buildGridTree, createGridChildNode } from './layout/grid'
@@ -75,9 +80,14 @@ import {
 import { fitShapeWithTextFrame } from './layout/shape-with-text'
 
 export function computeLayout(graph: SceneGraph, frameId: string): void {
+  const frame = graph.getNode(frameId)
+  if (!frame || frame.layoutMode === 'NONE') return
+  const cacheKey = `f:${frameId}`
+  if (layoutCacheHit(graph, cacheKey, frameId)) return
   graph.withLayoutMutations(() =>
     measuringTextOf(graph, () => computeLayoutInternal(graph, frameId))
   )
+  recordLayoutCache(graph, cacheKey, frameId)
 }
 
 type SizeAlone = (child: SceneNode) => SceneNode
@@ -233,6 +243,9 @@ export function computeSubtreeLayouts(
   rootId: string,
   relaidInstances: ReadonlySet<string>
 ): void {
+  const cacheable = relaidInstances.size === 0
+  const cacheKey = `s:${rootId}`
+  if (cacheable && layoutCacheHit(graph, cacheKey, rootId)) return
   graph.withLayoutMutations(() =>
     measuringTextOf(graph, () => {
       computeLayoutsBottomUp(graph, rootId, startBottomUpPass(relaidInstances))
@@ -242,6 +255,7 @@ export function computeSubtreeLayouts(
       routeShownConnectors(graph, rootId)
     })
   )
+  if (cacheable) recordLayoutCache(graph, cacheKey, rootId)
 }
 
 /**
@@ -300,7 +314,11 @@ function computeLayoutsBottomUp(graph: SceneGraph, nodeId: string, pass: BottomU
 
   const keepsSavedInstanceLayout =
     preservesImportedInstanceLayout(node) && !pass.relaidInstances.has(nodeId)
-  if (node.layoutMode !== 'NONE' && !keepsSavedInstanceLayout) {
+  if (
+    node.layoutMode !== 'NONE' &&
+    !keepsSavedInstanceLayout &&
+    !laidOutInlineWithParent(graph, node)
+  ) {
     const changedBefore = graph.layoutChangedInputCount
     layOutAfterItsChildren(graph, node, pass.sizesLaidOutBeforeParent)
     const settled = graph.layoutChangedInputCount === changedBefore
@@ -327,7 +345,8 @@ function layOutAfterItsChildren(
     sizesLaidOutBeforeParent.delete(id)
     return false
   }
-  const sizeAlone: SizeAlone = (child) => sizedOnItsOwn(graph, child)
+  const sizeAlone: SizeAlone = (child) =>
+    laidOutAtThisSize(child.id) ? child : sizedOnItsOwn(graph, child)
   const layOutUnlessLaidOut: ComputeLayoutFn = (layoutGraph, id) => {
     if (!laidOutAtThisSize(id)) {
       computeLayoutInternal(layoutGraph, id)
@@ -341,10 +360,6 @@ function layOutAfterItsChildren(
   for (const childId of frame.childIds) {
     sizesLaidOutBeforeParent.delete(childId)
   }
-}
-
-function preservesImportedInstanceLayout(node: SceneNode): boolean {
-  return node.type === 'INSTANCE' && node.source.format === 'fig'
 }
 
 function buildFlexTree(
@@ -400,7 +415,9 @@ function insertFlexChildren(
 ): void {
   const flow: LayoutNode[] = []
   const sizedAcross = once(() => parentSizedAcross(graph, parent))
-  for (const listed of graph.getChildren(parent.id)) {
+  for (const childId of parent.childIds) {
+    const listed = graph.getNode(childId)
+    if (!listed) continue
     const node = sizeAlone(listed)
     const child = asLaidOutIn(graph, node, parent)
     const item = createLayoutNode()
@@ -513,8 +530,9 @@ function configureChildAsGrid(
   applyLockedAspectRatio(item, child, parent)
   applyMinMaxConstraints(item, child)
 
-  const grandchildren = graph.getChildren(child.id)
-  for (const gc of grandchildren) {
+  for (const gcId of child.childIds) {
+    const gc = graph.getNode(gcId)
+    if (!gc) continue
     if (gc.layoutPositioning === 'ABSOLUTE') {
       const grandchild = createLayoutNode()
       configureAbsoluteChild(grandchild, gc)

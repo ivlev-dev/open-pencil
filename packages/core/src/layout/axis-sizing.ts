@@ -54,12 +54,22 @@ const FILL_MIN_SIZE = 1
  * the parent is narrower than its padding, and over a smaller minimum of its own. A flat line or
  * vector does not fill its flat axis, so it keeps no size there.
  */
+const FILL_AXES = [
+  ['HORIZONTAL', 'minWidth'],
+  ['VERTICAL', 'minHeight']
+] as const
+
 export function holdFillMinimum(item: LayoutNode, child: SceneNode, parent: SceneNode): void {
+  if (
+    parent.layoutMode === 'NONE' ||
+    (child.layoutGrow <= 0 &&
+      child.layoutAlignSelf !== 'STRETCH' &&
+      !(child.layoutAlignSelf === 'AUTO' && parent.counterAxisAlign === 'STRETCH'))
+  ) {
+    return
+  }
   const sized = asFlatLeaf(child, parent)
-  for (const [axis, key] of [
-    ['HORIZONTAL', 'minWidth'],
-    ['VERTICAL', 'minHeight']
-  ] as const) {
+  for (const [axis, key] of FILL_AXES) {
     if (layoutSizingInParent(parent, sized, axis) !== 'FILL') continue
     const min = item.style[key]
     item.style[key] = typeof min === 'number' ? Math.max(min, FILL_MIN_SIZE) : FILL_MIN_SIZE

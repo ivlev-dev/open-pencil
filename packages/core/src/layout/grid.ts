@@ -84,8 +84,9 @@ export function buildGridTree(
   const direction = resolveNodeLayoutDirection(frame, inheritedDirection)
   configureAsGrid(root, frame, direction)
 
-  const children = graph.getChildren(frame.id)
-  for (const listed of children) {
+  for (const childId of frame.childIds) {
+    const listed = graph.getNode(childId)
+    if (!listed) continue
     const child = sizedOnItsOwn(listed)
     if (child.layoutPositioning === 'ABSOLUTE') {
       const item = createLayoutNode()

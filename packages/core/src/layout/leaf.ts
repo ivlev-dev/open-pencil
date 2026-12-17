@@ -120,8 +120,12 @@ export function configureChildAsLeaf(
     : parent.counterAxisAlign === 'STRETCH'
 
   const isText = child.type === 'TEXT'
-  const textMeasurer = getTextMeasurer()
-  const needsMeasureFunc = isText && textMeasurer && child.textAutoResize !== 'NONE'
+  let hasTextMeasurer = false
+  let needsMeasureFunc = false
+  if (isText) {
+    hasTextMeasurer = getTextMeasurer() !== null
+    needsMeasureFunc = hasTextMeasurer && child.textAutoResize !== 'NONE'
+  }
 
   const fixedDerivedMainAxis = isRow
     ? derivedGrowingLeafFitsParent(graph, parent, child, 'width')
@@ -134,7 +138,7 @@ export function configureChildAsLeaf(
 
   if (needsMeasureFunc) {
     configureTextLeaf(item, child, parent, fixedDerivedMainAxis)
-  } else if (isText && !textMeasurer && child.textAutoResize !== 'NONE') {
+  } else if (isText && !hasTextMeasurer && child.textAutoResize !== 'NONE') {
     configureTextLeafWithoutMeasurer(item, child, parent, fixedDerivedMainAxis)
   } else {
     configureNonTextLeaf(item, child, isRow, stretchCross)
