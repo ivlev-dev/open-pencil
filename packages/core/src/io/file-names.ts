@@ -15,7 +15,10 @@ const TRAILING_DOTS = /[.\s]+$/
 const encoder = new TextEncoder()
 
 /** Grapheme boundaries are the same in every locale, so the root locale's are used. */
-const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' })
+let graphemeSegmenter: Intl.Segmenter | null = null
+function graphemes(): Intl.Segmenter {
+  return (graphemeSegmenter ??= new Intl.Segmenter('und', { granularity: 'grapheme' }))
+}
 
 /** How `fileNameStem` and `fileName` name a file. */
 export interface FileNameOptions {
@@ -85,7 +88,7 @@ function truncateToBytes(text: string, bytes: number): string {
   if (byteLength(text) <= bytes) return text
   let kept = ''
   let used = 0
-  for (const { segment } of graphemes.segment(text)) {
+  for (const { segment } of graphemes().segment(text)) {
     used += byteLength(segment)
     if (used > bytes) break
     kept += segment

@@ -1,5 +1,3 @@
-import * as v from 'valibot'
-
 /** The anchors a shape's `origin` prop names, which its position and size are measured from. */
 export const SHADER_ORIGINS = [
   'top-left',
@@ -62,74 +60,12 @@ export interface ShaderDefinition {
   bindings: ShaderBindings
 }
 
-const labelSchema = v.optional(v.string())
-const uiTypes = (...types: string[]) =>
-  v.union([
-    v.picklist(types),
-    v.pipe(
-      v.array(v.string()),
-      v.check((list) => types.includes(list[0] ?? ''))
-    )
-  ])
-
-const rangeUISchema = v.object({
-  type: uiTypes('range'),
-  min: v.number(),
-  max: v.number(),
-  step: v.optional(v.number()),
-  label: labelSchema,
-  group: v.optional(v.string())
-})
-const selectUISchema = v.object({
-  type: uiTypes('select'),
-  options: v.array(v.object({ label: v.string(), value: v.union([v.string(), v.number()]) })),
-  label: labelSchema,
-  group: v.optional(v.string())
-})
-const plainUISchema = v.object({
-  type: uiTypes('color', 'checkbox', 'position', 'text'),
-  label: labelSchema,
-  group: v.optional(v.string())
-})
-const originUISchema = v.object({
-  type: uiTypes('origin'),
-  label: labelSchema,
-  group: v.optional(v.string())
-})
-const stopsUISchema = v.object({ type: uiTypes('gradient-stops'), group: v.optional(v.string()) })
-const listUISchema = v.object({
-  type: uiTypes('list'),
-  label: labelSchema,
-  group: v.optional(v.string()),
-  item: v.record(
-    v.string(),
-    v.object({ kind: v.picklist(['position', 'color', 'number', 'boolean']) })
-  )
-})
-const propMetadataSchema = v.object({
-  ui: v.optional(v.unknown()),
-  default: v.optional(v.unknown())
-})
-
-const bindingSchema = v.object({
-  prop: v.string(),
-  as: v.picklist(['position-x', 'position-y', 'half-canvas-height', 'canvas-height', 'degrees'])
-})
-const definitionSchema = v.object({
-  boundingBoxDeclaration: v.optional(
-    v.object({
-      propBindings: v.optional(
-        v.object({
-          x: v.optional(bindingSchema),
-          y: v.optional(bindingSchema),
-          width: v.optional(bindingSchema),
-          height: v.optional(bindingSchema),
-          rotation: v.optional(bindingSchema)
-        })
-      )
-    })
-  )
-})
+/** A component's name in words, `FilmGrain` as Film grain, as the properties panel names them. */
+export function shaderEffectLabel(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/ ([A-Z])(?=[a-z])/g, (_, letter: string) => ` ${letter.toLowerCase()}`)
+}
 
 /** Words a camel-cased or kebab-cased name is made of, for a prop or option without a label. */
 const words = (key: string) =>
@@ -138,89 +74,176 @@ const words = (key: string) =>
     .replace(/-/g, ' ')
     .replace(/^./, (c) => c.toUpperCase())
 
-function control(key: string, metadata: unknown): ShaderPropControl | null {
-  const parsed = v.safeParse(propMetadataSchema, metadata)
-  if (!parsed.success) return null
-  const { ui } = parsed.output
-  const base = { key, default: parsed.output.default }
-  const range = v.safeParse(rangeUISchema, ui)
-  if (range.success) {
-    const { min, max, step = (max - min) / 100 } = range.output
-    return {
-      ...base,
-      label: range.output.label ?? words(key),
-      group: range.output.group ?? '',
-      kind: 'range',
-      min,
-      max,
-      step
-    }
-  }
-  const select = v.safeParse(selectUISchema, ui)
-  if (select.success) {
-    const { options } = select.output
-    return {
-      ...base,
-      label: select.output.label ?? words(key),
-      group: select.output.group ?? '',
-      kind: 'select',
-      options
-    }
-  }
-  // An origin names the anchor a shape is measured from, one of nine, so it is chosen like one.
-  const origin = v.safeParse(originUISchema, ui)
-  if (origin.success) {
-    return {
-      ...base,
-      label: origin.output.label ?? words(key),
-      group: origin.output.group ?? '',
-      kind: 'select',
-      options: SHADER_ORIGINS.map((value) => ({ label: words(value), value }))
-    }
-  }
-  const plain = v.safeParse(plainUISchema, ui)
-  if (plain.success) {
-    const [kind] = [plain.output.type].flat() as ('color' | 'checkbox' | 'position' | 'text')[]
-    return {
-      ...base,
-      label: plain.output.label ?? words(key),
-      group: plain.output.group ?? '',
-      kind
-    }
-  }
-  const stops = v.safeParse(stopsUISchema, ui)
-  if (stops.success)
-    return { ...base, label: words(key), group: stops.output.group ?? '', kind: 'stops' }
-  const list = v.safeParse(listUISchema, ui)
-  if (list.success) {
-    const item = Object.fromEntries(
-      Object.entries(list.output.item).map(([field, { kind }]) => [field, kind])
+/**
+ * Reads the library's registry entries. Valibot and the schemas are loaded alongside the
+ * registry, so sessions that never open shaders skip both.
+ */
+async function readRegistryEntries(): Promise<ShaderDefinition[]> {
+  const [registry, v] = await Promise.all([import('shaders/registry'), import('valibot')])
+  const labelSchema = v.optional(v.string())
+  const uiTypes = (...types: string[]) =>
+    v.union([
+      v.picklist(types),
+      v.pipe(
+        v.array(v.string()),
+        v.check((list) => types.includes(list[0] ?? ''))
+      )
+    ])
+  const rangeUISchema = v.object({
+    type: uiTypes('range'),
+    min: v.number(),
+    max: v.number(),
+    step: v.optional(v.number()),
+    label: labelSchema,
+    group: v.optional(v.string())
+  })
+  const selectUISchema = v.object({
+    type: uiTypes('select'),
+    options: v.array(v.object({ label: v.string(), value: v.union([v.string(), v.number()]) })),
+    label: labelSchema,
+    group: v.optional(v.string())
+  })
+  const plainUISchema = v.object({
+    type: uiTypes('color', 'checkbox', 'position', 'text'),
+    label: labelSchema,
+    group: v.optional(v.string())
+  })
+  const originUISchema = v.object({
+    type: uiTypes('origin'),
+    label: labelSchema,
+    group: v.optional(v.string())
+  })
+  const stopsUISchema = v.object({ type: uiTypes('gradient-stops'), group: v.optional(v.string()) })
+  const listUISchema = v.object({
+    type: uiTypes('list'),
+    label: labelSchema,
+    group: v.optional(v.string()),
+    item: v.record(
+      v.string(),
+      v.object({ kind: v.picklist(['position', 'color', 'number', 'boolean']) })
     )
-    return {
-      ...base,
-      label: list.output.label ?? words(key),
-      group: list.output.group ?? '',
-      kind: 'list',
-      item
+  })
+  const propMetadataSchema = v.object({
+    ui: v.optional(v.unknown()),
+    default: v.optional(v.unknown())
+  })
+  const bindingSchema = v.object({
+    prop: v.string(),
+    as: v.picklist(['position-x', 'position-y', 'half-canvas-height', 'canvas-height', 'degrees'])
+  })
+  const definitionSchema = v.object({
+    boundingBoxDeclaration: v.optional(
+      v.object({
+        propBindings: v.optional(
+          v.object({
+            x: v.optional(bindingSchema),
+            y: v.optional(bindingSchema),
+            width: v.optional(bindingSchema),
+            height: v.optional(bindingSchema),
+            rotation: v.optional(bindingSchema)
+          })
+        )
+      })
+    )
+  })
+  const registryEntrySchema = v.object({
+    name: v.string(),
+    category: v.string(),
+    description: v.optional(v.string()),
+    requiresChild: v.optional(v.boolean()),
+    propsMetadata: v.optional(v.record(v.string(), v.unknown())),
+    definition: v.optional(v.unknown())
+  })
+
+  function control(key: string, metadata: unknown): ShaderPropControl | null {
+    const parsed = v.safeParse(propMetadataSchema, metadata)
+    if (!parsed.success) return null
+    const { ui } = parsed.output
+    const base = { key, default: parsed.output.default }
+    const range = v.safeParse(rangeUISchema, ui)
+    if (range.success) {
+      const { min, max, step = (max - min) / 100 } = range.output
+      return {
+        ...base,
+        label: range.output.label ?? words(key),
+        group: range.output.group ?? '',
+        kind: 'range',
+        min,
+        max,
+        step
+      }
     }
+    const select = v.safeParse(selectUISchema, ui)
+    if (select.success) {
+      const { options } = select.output
+      return {
+        ...base,
+        label: select.output.label ?? words(key),
+        group: select.output.group ?? '',
+        kind: 'select',
+        options
+      }
+    }
+    // An origin names the anchor a shape is measured from, one of nine, so it is chosen like one.
+    const origin = v.safeParse(originUISchema, ui)
+    if (origin.success) {
+      return {
+        ...base,
+        label: origin.output.label ?? words(key),
+        group: origin.output.group ?? '',
+        kind: 'select',
+        options: SHADER_ORIGINS.map((value) => ({ label: words(value), value }))
+      }
+    }
+    const plain = v.safeParse(plainUISchema, ui)
+    if (plain.success) {
+      const [kind] = [plain.output.type].flat() as ('color' | 'checkbox' | 'position' | 'text')[]
+      return {
+        ...base,
+        label: plain.output.label ?? words(key),
+        group: plain.output.group ?? '',
+        kind
+      }
+    }
+    const stops = v.safeParse(stopsUISchema, ui)
+    if (stops.success)
+      return { ...base, label: words(key), group: stops.output.group ?? '', kind: 'stops' }
+    const list = v.safeParse(listUISchema, ui)
+    if (list.success) {
+      const item = Object.fromEntries(
+        Object.entries(list.output.item).map(([field, { kind }]) => [field, kind])
+      )
+      return {
+        ...base,
+        label: list.output.label ?? words(key),
+        group: list.output.group ?? '',
+        kind: 'list',
+        item
+      }
+    }
+    return { ...base, label: words(key), group: '', kind: 'other' }
   }
-  return { ...base, label: words(key), group: '', kind: 'other' }
-}
 
-const registryEntrySchema = v.object({
-  name: v.string(),
-  category: v.string(),
-  description: v.optional(v.string()),
-  requiresChild: v.optional(v.boolean()),
-  propsMetadata: v.optional(v.record(v.string(), v.unknown())),
-  definition: v.optional(v.unknown())
-})
-
-/** A component's name in words, `FilmGrain` as Film grain, as the properties panel names them. */
-export function shaderEffectLabel(name: string): string {
-  return name
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/ ([A-Z])(?=[a-z])/g, (_, letter: string) => ` ${letter.toLowerCase()}`)
+  return registry.getAllShaders().flatMap((entry) => {
+    const parsed = v.safeParse(registryEntrySchema, entry)
+    if (!parsed.success) return []
+    const {
+      name,
+      category,
+      description = '',
+      requiresChild = false,
+      propsMetadata = {}
+    } = parsed.output
+    const props = Object.entries(propsMetadata).flatMap(([key, metadata]) => {
+      const item = control(key, metadata)
+      return item ? [item] : []
+    })
+    const definition = v.safeParse(definitionSchema, parsed.output.definition)
+    const bindings = definition.success
+      ? (definition.output.boundingBoxDeclaration?.propBindings ?? {})
+      : {}
+    return [{ name, category, description, filter: requiresChild, props, bindings }]
+  })
 }
 
 let catalog: Promise<ShaderDefinition[]> | null = null
@@ -236,32 +259,9 @@ export function loadedShaderCatalog(): ShaderDefinition[] | null {
  * the first time something asks for it and kept for the session.
  */
 export function loadShaderCatalog(): Promise<ShaderDefinition[]> {
-  catalog ??= import('shaders/registry')
-    .then(({ getAllShaders }) =>
-      getAllShaders().flatMap((entry) => {
-        const parsed = v.safeParse(registryEntrySchema, entry)
-        if (!parsed.success) return []
-        const {
-          name,
-          category,
-          description = '',
-          requiresChild = false,
-          propsMetadata = {}
-        } = parsed.output
-        const props = Object.entries(propsMetadata).flatMap(([key, metadata]) => {
-          const item = control(key, metadata)
-          return item ? [item] : []
-        })
-        const definition = v.safeParse(definitionSchema, parsed.output.definition)
-        const bindings = definition.success
-          ? (definition.output.boundingBoxDeclaration?.propBindings ?? {})
-          : {}
-        return [{ name, category, description, filter: requiresChild, props, bindings }]
-      })
-    )
-    .then((definitions) => {
-      loaded = definitions
-      return definitions
-    })
+  catalog ??= readRegistryEntries().then((definitions) => {
+    loaded = definitions
+    return definitions
+  })
   return catalog
 }

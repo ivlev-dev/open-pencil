@@ -4,8 +4,13 @@ import type { IconOptions } from '@open-pencil/scene-graph/icons'
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path'
 
 import { tintedIconPath } from '#core/icons/artwork'
+import {
+  MATERIAL_SYMBOLS_OPTIONS,
+  MATERIAL_SYMBOLS_SETS,
+  type MaterialSymbolsPrefix
+} from '#core/icons/material-symbols/sets'
 import { resolveIconOptions } from '#core/icons/options'
-import type { IconOption, IconPath } from '#core/icons/types'
+import type { IconPath } from '#core/icons/types'
 import {
   fontInstance,
   glyphCommands,
@@ -17,33 +22,11 @@ import {
 } from '#core/text/font/harfbuzz'
 import { sfntFont } from '#core/text/font/woff2'
 
-/** Material Symbols' sets, each one of Google's three fonts. */
-export const MATERIAL_SYMBOLS_PREFIXES = [
-  'material-symbols-outlined',
-  'material-symbols-rounded',
-  'material-symbols-sharp'
-] as const
-
-export type MaterialSymbolsPrefix = (typeof MATERIAL_SYMBOLS_PREFIXES)[number]
-
-/** The font each set is drawn from. */
-export const MATERIAL_SYMBOLS_SETS: Readonly<Record<MaterialSymbolsPrefix, string>> = {
-  'material-symbols-outlined': 'Material Symbols Outlined',
-  'material-symbols-rounded': 'Material Symbols Rounded',
-  'material-symbols-sharp': 'Material Symbols Sharp'
-}
-
-export function isMaterialSymbolsPrefix(prefix: string): prefix is MaterialSymbolsPrefix {
-  return MATERIAL_SYMBOLS_PREFIXES.some((known) => known === prefix)
-}
-
-/** The axes Google serves Material Symbols with, as the icon's options, in its request order. */
-export const MATERIAL_SYMBOLS_OPTIONS = [
-  { key: 'opsz', name: 'Optical size', min: 20, max: 48, default: 24, step: 1 },
-  { key: 'wght', name: 'Weight', min: 100, max: 700, default: 400, step: 1 },
-  { key: 'FILL', name: 'Fill', min: 0, max: 1, default: 0, step: 1 },
-  { key: 'GRAD', name: 'Grade', min: -50, max: 200, default: 0, step: 1 }
-] as const satisfies readonly IconOption[]
+export {
+  isMaterialSymbolsPrefix,
+  MATERIAL_SYMBOLS_PREFIXES,
+  type MaterialSymbolsPrefix
+} from '#core/icons/material-symbols/sets'
 
 /** A Material Symbols font, as HarfBuzz reads it. */
 export type MaterialSymbolsFont = HarfBuzzFont

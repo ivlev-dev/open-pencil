@@ -67,11 +67,19 @@ function fitsType(formula: VariableFormula) {
   }
 }
 
-export const variableFormulaSchema: v.GenericSchema<unknown, VariableFormula> = v.pipe(
-  v.object({
-    expression: v.literal('FORMULA'),
-    type: v.picklist(['FLOAT', 'BOOLEAN', 'STRING', 'COLOR']),
-    value: nodeSchema(MAX_FORMULA_DEPTH, new Map())
-  }),
-  v.check(fitsType, 'Formula operands do not fit their operators')
-)
+let builtFormulaSchema: v.GenericSchema<unknown, VariableFormula> | null = null
+
+/** Built on the first parse, since reading any formula builds a schema for each nesting depth. */
+function formulaSchema(): v.GenericSchema<unknown, VariableFormula> {
+  return (builtFormulaSchema ??= v.pipe(
+    v.object({
+      expression: v.literal('FORMULA'),
+      type: v.picklist(['FLOAT', 'BOOLEAN', 'STRING', 'COLOR']),
+      value: nodeSchema(MAX_FORMULA_DEPTH, new Map())
+    }),
+    v.check(fitsType, 'Formula operands do not fit their operators')
+  ))
+}
+
+export const variableFormulaSchema: v.GenericSchema<unknown, VariableFormula> =
+  v.lazy(formulaSchema)

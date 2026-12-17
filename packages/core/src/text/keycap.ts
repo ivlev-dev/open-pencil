@@ -22,26 +22,30 @@ export function laidOutText(text: string): string {
 }
 
 /** The keycap frame's box in em: a rounded rectangle, whose outermost points lie on it. */
-const KEYCAP_FRAME_BOX = (() => {
+let keycapFrameBox: VisualBounds | null = null
+function keycapFrameBoxBounds(): VisualBounds {
+  if (keycapFrameBox) return keycapFrameBox
   const xs = KEYCAP_FRAME.flatMap((command) => [command.x, command.x1, command.x2])
   const ys = KEYCAP_FRAME.flatMap((command) => [command.y, command.y1, command.y2])
   const numbers = (values: Array<number | undefined>) =>
     values.filter((value): value is number => value !== undefined)
-  return {
+  keycapFrameBox = {
     minX: minOf(numbers(xs)),
     minY: minOf(numbers(ys)),
     maxX: maxOf(numbers(xs)),
     maxY: maxOf(numbers(ys))
   }
-})()
+  return keycapFrameBox
+}
 
 /** The box `keycapFrame(size)` draws in, y down from the baseline, centred on the pen. */
 export function keycapFrameBounds(size: number): VisualBounds {
+  const box = keycapFrameBoxBounds()
   return {
-    minX: KEYCAP_FRAME_BOX.minX * size,
-    minY: KEYCAP_FRAME_BOX.minY * size,
-    maxX: KEYCAP_FRAME_BOX.maxX * size,
-    maxY: KEYCAP_FRAME_BOX.maxY * size
+    minX: box.minX * size,
+    minY: box.minY * size,
+    maxX: box.maxX * size,
+    maxY: box.maxY * size
   }
 }
 

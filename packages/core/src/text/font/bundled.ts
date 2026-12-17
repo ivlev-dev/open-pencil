@@ -40,17 +40,21 @@ function interPostScriptName(prefix: string, weight: string): string {
 /**
  * The bundled faces by the PostScript names their fonts give them, which design files name faces
  * by, each with the family and style that loads it (`packages/core/tests/text/font/bundled.test.ts`).
+ * Built on the first lookup, since style names are parsed for each of them.
  */
-const BUNDLED_POSTSCRIPT_NAMES: ReadonlyMap<string, FontFaceStyle> = new Map([
-  ...INTER_WEIGHTS.map((weight) => bundledFace('InterVariable', weight, 'Inter', weight)),
-  ...INTER_WEIGHTS.map((weight) =>
-    bundledFace('InterVariableItalic', weight, 'Inter', italicInstance(weight))
-  ),
-  [
-    'NotoNaskhArabic-Regular',
-    { family: 'Noto Naskh Arabic', style: 'Regular', weight: 400, italic: false }
-  ]
-])
+let bundledPostScriptNames: ReadonlyMap<string, FontFaceStyle> | null = null
+function postScriptFaces(): ReadonlyMap<string, FontFaceStyle> {
+  return (bundledPostScriptNames ??= new Map([
+    ...INTER_WEIGHTS.map((weight) => bundledFace('InterVariable', weight, 'Inter', weight)),
+    ...INTER_WEIGHTS.map((weight) =>
+      bundledFace('InterVariableItalic', weight, 'Inter', italicInstance(weight))
+    ),
+    [
+      'NotoNaskhArabic-Regular',
+      { family: 'Noto Naskh Arabic', style: 'Regular', weight: 400, italic: false }
+    ]
+  ]))
+}
 
 /** A bundled Inter instance by its PostScript name, at the weight and slant its name gives. */
 function bundledFace(
@@ -88,7 +92,7 @@ export class BundledFonts {
 
   /** The bundled face a PostScript name names, or `null` for one not bundled. */
   postScriptFace(postscriptName: string): FontFaceStyle | null {
-    return BUNDLED_POSTSCRIPT_NAMES.get(postscriptName) ?? null
+    return postScriptFaces().get(postscriptName) ?? null
   }
 
   /** The style keys a family's bundled faces are loaded as. */

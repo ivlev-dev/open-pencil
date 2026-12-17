@@ -43,16 +43,20 @@ export function fallbackDrawsCharacter(script: FontFallbackScript, character: st
 /**
  * Han characters written only in Traditional Chinese: those OpenCC's Traditional-to-Simplified
  * character table changes. A guide to which fallback to load first, not language identification.
+ * Built once on the first lookup, since most sessions draw no Traditional Chinese text.
  */
-const TRADITIONAL_ONLY_HAN = new Set(
-  TS_CHARACTERS.split('|').flatMap((entry) => {
-    const [traditional, ...simplified] = entry.split(' ')
-    return simplified.includes(traditional) ? [] : [traditional]
-  })
-)
+let traditionalOnlyHan: ReadonlySet<string> | null = null
+function traditionalOnlyHanSet(): ReadonlySet<string> {
+  return (traditionalOnlyHan ??= new Set(
+    TS_CHARACTERS.split('|').flatMap((entry) => {
+      const [traditional, ...simplified] = entry.split(' ')
+      return simplified.includes(traditional) ? [] : [traditional]
+    })
+  ))
+}
 
 export function isTraditionalOnlyHan(character: string): boolean {
-  return TRADITIONAL_ONLY_HAN.has(character)
+  return traditionalOnlyHanSet().has(character)
 }
 
 /** The fallback a character needs, if any; a language picks among the Chinese and Japanese ones. */

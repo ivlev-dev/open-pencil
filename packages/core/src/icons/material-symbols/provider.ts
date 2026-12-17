@@ -1,23 +1,14 @@
 import type { IconOptions } from '@open-pencil/scene-graph/icons'
 
+import type { MaterialSymbolsEntry } from '#core/icons/material-symbols/catalogue'
+import type { MaterialSymbolsFont } from '#core/icons/material-symbols/font'
 import {
-  fetchMaterialSymbolsCatalogue,
-  type MaterialSymbolsEntry
-} from '#core/icons/material-symbols/catalogue'
-import {
-  fetchMaterialSymbolsFont,
-  isMaterialSymbolsName,
   isMaterialSymbolsPrefix,
   MATERIAL_SYMBOLS_OPTIONS,
   MATERIAL_SYMBOLS_PREFIXES,
   MATERIAL_SYMBOLS_SETS,
-  materialSymbolsGlyph,
-  materialSymbolsOptions,
-  materialSymbolsPath,
-  materialSymbolsPathData,
-  type MaterialSymbolsFont,
   type MaterialSymbolsPrefix
-} from '#core/icons/material-symbols/font'
+} from '#core/icons/material-symbols/sets'
 import { parseIconName, type IconProvider } from '#core/icons/provider'
 import type { IconCollection, IconData } from '#core/icons/types'
 
@@ -50,20 +41,28 @@ export function createMaterialSymbolsProvider(
   const loaded = new Map<string, LoadedGlyph | null>()
   const pending = new Map<string, Promise<void>>()
 
+  const loadFontModule = () => import('#core/icons/material-symbols/font')
+
   function entries(): Promise<MaterialSymbolsEntry[]> {
-    catalogue ??= fetchMaterialSymbolsCatalogue(fetcher)
-    // A failed catalogue is asked for again next time.
-    catalogue.catch(() => {
-      catalogue = null
-    })
+    if (!catalogue) {
+      const pending = import('#core/icons/material-symbols/catalogue').then(
+        ({ fetchMaterialSymbolsCatalogue }) => fetchMaterialSymbolsCatalogue(fetcher)
+      )
+      catalogue = pending
+      // A failed catalogue is asked for again next time.
+      pending.catch(() => {
+        if (catalogue === pending) catalogue = null
+      })
+    }
     return catalogue
   }
 
   async function fetchGlyphs(prefix: MaterialSymbolsPrefix, names: string[]): Promise<void> {
-    const font = await fetchMaterialSymbolsFont(fetcher, prefix, names)
+    const font = await loadFontModule()
+    const loadedFont = await font.fetchMaterialSymbolsFont(fetcher, prefix, names)
     for (const name of names) {
-      const glyph = materialSymbolsGlyph(font, name)
-      loaded.set(`${prefix}:${name}`, glyph === null ? null : { font, glyph })
+      const glyph = font.materialSymbolsGlyph(loadedFont, name)
+      loaded.set(`${prefix}:${name}`, glyph === null ? null : { font: loadedFont, glyph })
     }
   }
 
@@ -72,12 +71,13 @@ export function createMaterialSymbolsProvider(
    * that fails leaves its names out; only when every one fails does loading fail.
    */
   async function load(names: readonly string[]): Promise<void> {
+    const font = await loadFontModule()
     const waiting = new Set<Promise<void>>()
     const wanted = new Map<MaterialSymbolsPrefix, string[]>()
     for (const name of names) {
       const parsed = parseIconName(name)
       if (!parsed || !isMaterialSymbolsPrefix(parsed.prefix) || loaded.has(name)) continue
-      if (!isMaterialSymbolsName(parsed.iconName)) {
+      if (!font.isMaterialSymbolsName(parsed.iconName)) {
         loaded.set(name, null)
         continue
       }
@@ -103,18 +103,23 @@ export function createMaterialSymbolsProvider(
     if (failed && settled.every((result) => result.status === 'rejected')) throw failed.reason
   }
 
-  function iconData(name: string, size: number, options: IconOptions): IconData | null {
+  function iconData(
+    font: Awaited<ReturnType<typeof loadFontModule>>,
+    name: string,
+    size: number,
+    options: IconOptions
+  ): IconData | null {
     const glyph = loaded.get(name)
     const parsed = parseIconName(name)
     if (!glyph || !parsed) return null
     // The optical size follows the size an icon is drawn at unless it is set, as Google advises.
-    const axes = materialSymbolsOptions({ opsz: size, ...options })
+    const axes = font.materialSymbolsOptions({ opsz: size, ...options })
     return {
       prefix: parsed.prefix,
       name: parsed.iconName,
       width: size,
       height: size,
-      paths: [materialSymbolsPath(glyph.font, glyph.glyph, size, axes)],
+      paths: [font.materialSymbolsPath(glyph.font, glyph.glyph, size, axes)],
       options: axes
     }
   }
@@ -164,9 +169,10 @@ export function createMaterialSymbolsProvider(
 
     async icons(names, size, options = {}) {
       await load(names)
+      const font = await loadFontModule()
       const found = new Map<string, IconData>()
       for (const name of names) {
-        const icon = iconData(name, size, options)
+        const icon = iconData(font, name, size, options)
         if (icon) found.set(name, icon)
       }
       return found
@@ -174,15 +180,16 @@ export function createMaterialSymbolsProvider(
 
     async previews(names) {
       await load(names)
+      const font = await loadFontModule()
       const found = new Map<string, string>()
       for (const name of names) {
         const glyph = loaded.get(name)
         if (!glyph) continue
-        const data = materialSymbolsPathData(
+        const data = font.materialSymbolsPathData(
           glyph.font,
           glyph.glyph,
           PREVIEW_SIZE,
-          materialSymbolsOptions()
+          font.materialSymbolsOptions()
         )
         found.set(
           name,

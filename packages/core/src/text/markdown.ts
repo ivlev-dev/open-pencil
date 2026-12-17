@@ -1,8 +1,4 @@
-import { createMarkdownParser } from 'comark/core'
 import type { MarkdownDocument } from 'comark/core'
-import html from 'comark/plugins/html'
-import linkify from 'comark/plugins/linkify'
-import taskList from 'comark/plugins/task-list'
 import { uniq } from 'es-toolkit'
 
 import type { CharacterStyleOverride, SceneNode } from '@open-pencil/scene-graph'
@@ -68,8 +64,26 @@ function figJamStyles(base: MarkdownBase): MarkdownStyles {
   }
 }
 
-/** Comark, reading GFM Markdown with the HTML in it, task boxes, and bare URLs as links. */
-const parse = createMarkdownParser({ plugins: [taskList(), html(), linkify()] })
+type MarkdownParse = (source: string) => Promise<MarkdownDocument>
+
+/**
+ * Comark, reading GFM Markdown with the HTML in it, task boxes, and bare URLs as links, loaded
+ * the first time Markdown is read so sessions that draw no Markdown skip its parser.
+ */
+let parser: Promise<MarkdownParse> | null = null
+function markdownParser(): Promise<MarkdownParse> {
+  parser ??= Promise.all([
+    import('comark/core'),
+    import('comark/plugins/html'),
+    import('comark/plugins/linkify'),
+    import('comark/plugins/task-list')
+  ]).then(([core, html, linkify, taskList]) =>
+    core.createMarkdownParser({
+      plugins: [taskList.default(), html.default(), linkify.default()]
+    })
+  )
+  return parser
+}
 
 function documentText(parsed: MarkdownDocument, base: MarkdownBase): MarkdownText {
   return paragraphsText(markdownParagraphs(parsed.nodes, figJamStyles(base)), (style) =>
@@ -82,6 +96,7 @@ function documentText(parsed: MarkdownDocument, base: MarkdownBase): MarkdownTex
  * into texts as it goes, such as a render: the reader gives each source's text over a style.
  */
 export async function readMarkdown(sources: readonly string[]): Promise<MarkdownReader> {
+  const parse = await markdownParser()
   const read = new Map(
     await Promise.all(uniq(sources).map(async (source) => [source, await parse(source)] as const))
   )
@@ -101,5 +116,6 @@ export async function readMarkdown(sources: readonly string[]): Promise<Markdown
  * out.
  */
 export async function markdownText(markdown: string, base: MarkdownBase): Promise<MarkdownText> {
+  const parse = await markdownParser()
   return documentText(await parse(markdown), base)
 }

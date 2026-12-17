@@ -1,5 +1,5 @@
-import { MATERIAL_SYMBOLS_PREFIXES } from './material-symbols/font'
 import { createMaterialSymbolsProvider } from './material-symbols/provider'
+import { MATERIAL_SYMBOLS_PREFIXES } from './material-symbols/sets'
 import { createIconifyProvider, type IconProvider } from './provider'
 import { createIconSetsProvider, type IconSetSource } from './sets'
 
@@ -22,7 +22,7 @@ export {
 export { iconOptionApplies, resolveIconOptions } from './options'
 export type { IconCollection, IconData, IconOption, IconPath, IconSearchResult } from './types'
 export { createMaterialSymbolsProvider } from './material-symbols/provider'
-export { MATERIAL_SYMBOLS_PREFIXES } from './material-symbols/font'
+export { MATERIAL_SYMBOLS_PREFIXES } from './material-symbols/sets'
 export { createIconSetsProvider, type IconSetSource, type IconSetsOptions } from './sets'
 export {
   createSFSymbolsProvider,

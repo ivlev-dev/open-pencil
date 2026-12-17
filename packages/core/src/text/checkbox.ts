@@ -129,26 +129,33 @@ function tickCommands(): OutlineCommand[] {
   ]
 }
 
-const OPEN_BOX: readonly OutlineCommand[] = [
-  ...roundedRect(0, -CHECKBOX_SIZE, CHECKBOX_SIZE, 0, RADIUS, true),
-  ...roundedRect(
-    STROKE,
-    -CHECKBOX_SIZE + STROKE,
-    CHECKBOX_SIZE - STROKE,
-    -STROKE,
-    RADIUS - STROKE,
-    false
-  )
-]
+let openBox: readonly OutlineCommand[] | null = null
+let checkedBox: readonly OutlineCommand[] | null = null
 
-const CHECKED_BOX: readonly OutlineCommand[] = [
-  ...roundedRect(0, -CHECKBOX_SIZE, CHECKBOX_SIZE, 0, RADIUS, true),
-  ...tickCommands()
-]
+function openBoxCommands(): readonly OutlineCommand[] {
+  return (openBox ??= [
+    ...roundedRect(0, -CHECKBOX_SIZE, CHECKBOX_SIZE, 0, RADIUS, true),
+    ...roundedRect(
+      STROKE,
+      -CHECKBOX_SIZE + STROKE,
+      CHECKBOX_SIZE - STROKE,
+      -STROKE,
+      RADIUS - STROKE,
+      false
+    )
+  ])
+}
+
+function checkedBoxCommands(): readonly OutlineCommand[] {
+  return (checkedBox ??= [
+    ...roundedRect(0, -CHECKBOX_SIZE, CHECKBOX_SIZE, 0, RADIUS, true),
+    ...tickCommands()
+  ])
+}
 
 /** The box of a checklist item at `size`, open or ticked, its left edge at the pen. */
 export function checkboxOutline(size: number, checked: boolean): OutlineCommand[] {
-  return scaledOutline(checked ? CHECKED_BOX : OPEN_BOX, size)
+  return scaledOutline(checked ? checkedBoxCommands() : openBoxCommands(), size)
 }
 
 /** The box `checkboxOutline(size)` draws in, y down from the baseline. */

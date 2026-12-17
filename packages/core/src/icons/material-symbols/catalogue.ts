@@ -2,7 +2,7 @@ import {
   MATERIAL_SYMBOLS_PREFIXES,
   MATERIAL_SYMBOLS_SETS,
   type MaterialSymbolsPrefix
-} from '#core/icons/material-symbols/font'
+} from '#core/icons/material-symbols/sets'
 
 /**
  * Google's Material Symbols repository, where each font's names sit beside it, at a fixed commit so

@@ -20,7 +20,10 @@ const PREVIEW_IMAGE_BYTES = 32 * 1024 * 1024
  * All images decoded whole with their mipmaps: 64 megapixels. A view costs CanvasKit about four
  * times the pixels of each whole image it draws, and its WebAssembly memory cannot grow past 2 GB.
  */
-const PREVIEW_DECODED_BYTES = decodedImageBytes(8192, 8192)
+let previewDecodedBytes: number | null = null
+function maxPreviewDecodedBytes(): number {
+  return (previewDecodedBytes ??= decodedImageBytes(8192, 8192))
+}
 
 const previewDecisions = new WeakMap<SceneGraph, { count: number; needed: boolean }>()
 
@@ -44,7 +47,7 @@ function exceedsImageBudgets(images: Iterable<Uint8Array>): boolean {
     encodedBytes += data.byteLength
     const size = imageSize(data)
     if (size) decodedBytes += decodedImageBytes(size.width, size.height)
-    if (encodedBytes > PREVIEW_IMAGE_BYTES || decodedBytes > PREVIEW_DECODED_BYTES) {
+    if (encodedBytes > PREVIEW_IMAGE_BYTES || decodedBytes > maxPreviewDecodedBytes()) {
       return true
     }
   }

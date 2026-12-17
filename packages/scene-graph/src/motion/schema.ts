@@ -1,7 +1,7 @@
 import * as v from 'valibot'
 
 import { easingSchema, motionSpecSchema } from '../variables/schema'
-import { MOTION_PRESET_KINDS } from './presets'
+import { MOTION_PRESET_KINDS } from './presets/settings'
 
 const finiteSchema = v.pipe(v.number(), v.finite())
 /** An easing as a transition's is written: CSS, a name, as stored, or an Easing variable. */
