@@ -128,11 +128,21 @@ export function useLayerTreeRows(editor: Editor) {
     }
   }
 
+  const rowProxies = new WeakMap<LayerNode, LayerNode>()
+  function proxyOf(row: LayerNode): LayerNode {
+    let proxy = rowProxies.get(row)
+    if (!proxy) {
+      proxy = reactive(row)
+      rowProxies.set(row, proxy)
+    }
+    return proxy
+  }
+
   function patchRowInPlace(id: string) {
     const plainRow = model.byId.get(id)
     const source = editor.graph.getNode(id)
     if (plainRow && source) {
-      patchLayerNode(reactive(plainRow), source)
+      patchLayerNode(proxyOf(plainRow), source)
     }
   }
 
@@ -146,8 +156,11 @@ export function useLayerTreeRows(editor: Editor) {
       scheduleTreeRebuild()
       return
     }
-    if ((Object.keys(changes) as (keyof SceneNode)[]).some((key) => PATCHABLE_NODE_KEYS.has(key))) {
-      patchRowInPlace(id)
+    for (const key in changes) {
+      if (PATCHABLE_NODE_KEYS.has(key as keyof SceneNode)) {
+        patchRowInPlace(id)
+        return
+      }
     }
   }
 

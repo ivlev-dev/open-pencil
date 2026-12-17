@@ -43,11 +43,12 @@ export function useMinimapThumbnails(
     requests,
     (next) => {
       const wanted = new Map(next.map(({ nodeId, size }) => [nodeId, size]))
+      let changed = false
       for (const [nodeId, current] of watches) {
         if (wanted.get(nodeId) === current.size) continue
         current.stop()
         watches.delete(nodeId)
-        if (!wanted.has(nodeId)) tiles.value.delete(nodeId)
+        if (!wanted.has(nodeId) && tiles.value.delete(nodeId)) changed = true
       }
       for (const [nodeId, size] of wanted) {
         if (watches.has(nodeId)) continue
@@ -56,7 +57,7 @@ export function useMinimapThumbnails(
         )
         watches.set(nodeId, { size, stop })
       }
-      triggerRef(tiles)
+      if (changed) triggerRef(tiles)
     },
     { immediate: true }
   )

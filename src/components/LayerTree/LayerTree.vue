@@ -78,6 +78,9 @@ provideLayerTreeUI(() => ui)
 const store = useEditorStore()
 const variables = useMessages('variables/panel')
 provideLayerModes((variableModes) => {
+  // Most layers carry no modes; leaving them out of the scene dependency keeps their rows from
+  // recomputing on every document change.
+  if (!variableModes || Object.keys(variableModes).length === 0) return []
   void store.state.sceneVersion
   return layerAppliedModes(store.graph, variableModes, variables.value.numberedCollection)
 })

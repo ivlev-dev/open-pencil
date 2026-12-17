@@ -1,4 +1,4 @@
-import { isEmptyObject, isEqual, pick } from 'es-toolkit'
+import { isEmptyObject, pick } from 'es-toolkit'
 import { toRaw } from 'vue'
 
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -28,8 +28,44 @@ export function layerRole(node: SceneNode): LayerRole | undefined {
   return undefined
 }
 
+/** A visible image paint, in fills or strokes, which Figma marks a layer's row with. */
+function showsImage(node: SceneNode): boolean {
+  for (const paint of node.fills) {
+    if (paint.type === 'IMAGE' && isVisibleNonZeroPaint(paint)) return true
+  }
+  for (const paint of node.strokes) {
+    if (paint.type === 'IMAGE' && isVisibleNonZeroPaint(paint)) return true
+  }
+  return false
+}
+
+/** Whether `source` draws its own row outline, which `outlineOf` then builds. */
+function hasOutline(node: SceneNode): boolean {
+  return OUTLINE_TYPES.has(node.type) && (node.type !== 'VECTOR' || !!node.vectorNetwork)
+}
+
+/** Compares without building the source's outline, which most layer updates do not change. */
+function sameOutline(target: LayerOutline | undefined, source: SceneNode): boolean {
+  const present = hasOutline(source)
+  if (!target || !present) return !target && !present
+  // The target may be a reactive row, which hands back proxies of the objects it holds.
+  return LAYER_OUTLINE_FIELDS.every((field) => toRaw(target[field]) === source[field])
+}
+
 function explicitVariableModes(node: SceneNode): Record<string, string> | undefined {
   return isEmptyObject(node.variableModes) ? undefined : { ...node.variableModes }
+}
+
+/** Compares variable modes without allocating while a row's modes did not change. */
+function sameVariableModes(
+  target: Record<string, string> | undefined,
+  source: SceneNode['variableModes']
+): boolean {
+  const sourceKeys = Object.keys(source)
+  if (sourceKeys.length === 0) return target === undefined
+  if (!target) return false
+  if (Object.keys(target).length !== sourceKeys.length) return false
+  return sourceKeys.every((key) => target[key] === source[key])
 }
 
 function shapeWithTextTypeOf(node: SceneNode): ShapeWithTextType | undefined {
@@ -44,19 +80,6 @@ function outlineOf(node: SceneNode): LayerOutline | undefined {
     return undefined
   }
   return pick(node, LAYER_OUTLINE_FIELDS)
-}
-
-/** A visible image paint, in fills or strokes, which Figma marks a layer's row with. */
-function showsImage(node: SceneNode): boolean {
-  return [...node.fills, ...node.strokes].some(
-    (paint) => paint.type === 'IMAGE' && isVisibleNonZeroPaint(paint)
-  )
-}
-
-function sameOutline(target: LayerOutline | undefined, source: LayerOutline | undefined) {
-  if (!target || !source) return target === source
-  // The target may be a reactive row, which hands back proxies of the objects it holds.
-  return LAYER_OUTLINE_FIELDS.every((field) => toRaw(target[field]) === source[field])
 }
 
 function nodeToLayerNode(node: SceneNode): LayerNode {
@@ -167,33 +190,55 @@ export function indexLayerNodes(items: readonly LayerNode[]): Map<string, LayerN
 }
 
 export function patchLayerNode(target: LayerNode, source: SceneNode): boolean {
-  const outline = outlineOf(source)
+  let changed = false
+  if (target.name !== source.name) {
+    target.name = source.name
+    changed = true
+  }
+  if (target.type !== source.type) {
+    target.type = source.type
+    changed = true
+  }
+  if (target.layoutMode !== source.layoutMode) {
+    target.layoutMode = source.layoutMode
+    changed = true
+  }
   const role = layerRole(source)
-  const changed =
-    target.name !== source.name ||
-    target.type !== source.type ||
-    target.layoutMode !== source.layoutMode ||
-    target.role !== role ||
-    target.shapeWithTextType !== shapeWithTextTypeOf(source) ||
-    !sameOutline(target.outline, outline) ||
-    target.image !== showsImage(source) ||
-    target.mask !== source.isMask ||
-    target.visible !== source.visible ||
-    target.locked !== source.locked ||
-    !isEqual(target.variableModes, explicitVariableModes(source))
-  if (!changed) return false
-  target.name = source.name
-  target.type = source.type
-  target.layoutMode = source.layoutMode
-  target.role = role
-  target.shapeWithTextType = shapeWithTextTypeOf(source)
-  target.outline = outline
-  target.image = showsImage(source)
-  target.mask = source.isMask
-  target.visible = source.visible
-  target.locked = source.locked
-  target.variableModes = explicitVariableModes(source)
-  return true
+  if (target.role !== role) {
+    target.role = role
+    changed = true
+  }
+  const shapeWithTextType = shapeWithTextTypeOf(source)
+  if (target.shapeWithTextType !== shapeWithTextType) {
+    target.shapeWithTextType = shapeWithTextType
+    changed = true
+  }
+  if (!sameOutline(target.outline, source)) {
+    target.outline = outlineOf(source)
+    changed = true
+  }
+  const image = showsImage(source)
+  if (target.image !== image) {
+    target.image = image
+    changed = true
+  }
+  if (target.mask !== source.isMask) {
+    target.mask = source.isMask
+    changed = true
+  }
+  if (target.visible !== source.visible) {
+    target.visible = source.visible
+    changed = true
+  }
+  if (target.locked !== source.locked) {
+    target.locked = source.locked
+    changed = true
+  }
+  if (!sameVariableModes(target.variableModes, source.variableModes)) {
+    target.variableModes = explicitVariableModes(source)
+    changed = true
+  }
+  return changed
 }
 
 export function hasBuiltChildren(node: LayerNode): boolean {

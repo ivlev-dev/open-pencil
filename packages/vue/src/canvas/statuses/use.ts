@@ -7,6 +7,8 @@ import type { PlacedStatusLabel } from '@open-pencil/core/canvas'
 export interface CanvasStatusLabelOptions {
   /** Status label under a point in canvas-element CSS pixels; `useCanvas()` returns one. */
   hitTest: (screenX: number, screenY: number) => PlacedStatusLabel | null
+  /** Whether the current frame drew any status labels; when false no hit test or layout read runs. */
+  hasTargets?: () => boolean
   /** Called on a primary click on a label, after its layer is selected. */
   onActivate?: (label: PlacedStatusLabel) => void
 }
@@ -31,6 +33,10 @@ export function useCanvasStatusLabels(
   }
 
   function onMouseMove(event: MouseEvent) {
+    if (options.hasTargets && !options.hasTargets()) {
+      if (hovered.value) hovered.value = null
+      return
+    }
     hovered.value = event.buttons === 0 ? labelAt(event) : null
     if (!hovered.value) return
     editor.setHoveredNode(hovered.value.nodeId)
@@ -39,6 +45,7 @@ export function useCanvasStatusLabels(
 
   function onMouseDown(event: MouseEvent) {
     if (event.button !== 0) return
+    if (options.hasTargets && !options.hasTargets()) return
     const label = labelAt(event)
     if (!label) return
     event.preventDefault()

@@ -84,17 +84,9 @@ export function useMinimapPage(
 
   watch(
     () => {
-      const { currentPageId, panX, panY, zoom } = view()
+      const { currentPageId } = view()
       const wanted = size()
-      return [
-        currentPageId,
-        panX,
-        panY,
-        zoom,
-        store.state.canvasVersion,
-        wanted?.width,
-        wanted?.height
-      ]
+      return [currentPageId, store.state.canvasVersion, wanted?.width, wanted?.height]
     },
     () => {
       measured = false

@@ -1,6 +1,16 @@
 <script setup lang="ts">
 import { ContextMenuPortal, PopoverContent, PopoverPortal } from 'reka-ui'
-import { computed, onUnmounted, ref, shallowRef, useTemplateRef, watch, type Component } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  onUnmounted,
+  ref,
+  shallowReactive,
+  shallowRef,
+  useTemplateRef,
+  watch,
+  type Component
+} from 'vue'
 import IconLucideAlignHorizontalSpaceBetween from '~icons/lucide/align-horizontal-space-between'
 import IconLucideAlignVerticalSpaceBetween from '~icons/lucide/align-vertical-space-between'
 import IconLucidePanelBottom from '~icons/lucide/panel-bottom'
@@ -35,7 +45,10 @@ import { useAIChat } from '@/app/ai/chat/use'
 import { useEditorStore } from '@/app/editor/active-store'
 import { useCanvasCollaborationAwareness } from '@/app/editor/canvas/collaboration-awareness'
 import { createCanvasContextSelection } from '@/app/editor/canvas/context-selection'
-import { canvasOverlayObstacles } from '@/app/editor/canvas/obstacles'
+import {
+  canvasOverlayObstacles,
+  releaseCanvasOverlayObstacles
+} from '@/app/editor/canvas/obstacles'
 import { requestTextLink } from '@/app/editor/text-link'
 import { useFollowView } from '@/app/presence/follow-view'
 import { appRuntimeConfig } from '@/app/runtime/config'
@@ -100,8 +113,16 @@ const shouldSuspendRender = () =>
   store.state.preparation.kind !== 'font-retry' &&
   store.state.preparation.phase !== 'preparing-render'
 
-/** The pan and zoom of the scene's last drawn frame, which preview islands follow. */
-const drawnView = shallowRef<ViewportTransform | null>(null)
+/**
+ * The pan and zoom of the scene's last drawn frame, which preview islands and popovers follow.
+ * The same object is updated in place, so redrawing the scene without moving the view does not
+ * re-render this component or reposition what depends on it.
+ */
+const drawnFrame = shallowReactive<ViewportTransform>({ panX: 0, panY: 0, zoom: 1 })
+const hasDrawnFrame = shallowRef(false)
+const drawnView = computed<ViewportTransform | null>(() =>
+  hasDrawnFrame.value ? drawnFrame : null
+)
 /** Where popovers on the canvas are placed: the drawn frame, or the live view before one is drawn. */
 const overlayView = computed(() => drawnView.value ?? paneView.value)
 
@@ -109,6 +130,7 @@ const overlayView = computed(() => drawnView.value ?? paneView.value)
 // only while it is shown and drawing, not while the renderer and its fonts download.
 let detachCanvas: (() => void) | null = null
 onUnmounted(() => detachCanvas?.())
+onBeforeUnmount(() => releaseCanvasOverlayObstacles(canvasRef.value))
 function canvasReady() {
   store.markCanvasReady()
   detachCanvas ??= store.preparationController.attachCanvas()
@@ -117,7 +139,10 @@ function canvasReady() {
 useCanvas(sceneCanvasRef, store, {
   layer: 'scene',
   onFrame: (view) => {
-    drawnView.value = view
+    drawnFrame.panX = view.panX
+    drawnFrame.panY = view.panY
+    drawnFrame.zoom = view.zoom
+    hasDrawnFrame.value = true
   },
   onReady: canvasReady,
   onFailed: (error) =>
@@ -196,16 +221,19 @@ const { activeTab: propertiesTab } = useAIChat()
 const openStatusLabel = shallowRef<PlacedStatusLabel | null>(null)
 const { cursor: statusLabelCursor } = useCanvasStatusLabels(canvasRef, store, {
   hitTest: hitTestStatusLabel,
+  hasTargets: () => (getOverlayRenderer()?.statusLabels.length ?? 0) > 0,
   onActivate: (label) => {
     activatePane()
     openStatusLabel.value = label
   }
 })
+const hasIssueMarkers = () => (getOverlayRenderer()?.issueMarkers.length ?? 0) > 0
 const { detailMarker: hoveredIssueMarker, cursor: issueMarkerCursor } = useCanvasIssueMarkers(
   canvasRef,
   store,
   {
     hitTest: hitTestIssueMarker,
+    hasTargets: hasIssueMarkers,
     onHover: (marker) => store.designCheck.highlightMarker(marker?.nodeIds ?? null),
     onActivate: (marker) => {
       activatePane()
@@ -372,7 +400,11 @@ const cursor = computed(() =>
           @commit="commitCanvasLabelEdit"
           @cancel="cancelCanvasLabelEdit"
         />
-        <SpecInsertMenu v-if="isActivePane" :canvas="canvasRef" :view="overlayView" />
+        <SpecInsertMenu
+          v-if="isActivePane && store.state.specInsertMenu"
+          :canvas="canvasRef"
+          :view="overlayView"
+        />
         <SelectionToolbar
           v-if="selectionToolbar"
           :canvas="canvasRef"
@@ -421,8 +453,12 @@ const cursor = computed(() =>
           :followed="followView.label.value"
           @stop="followView.stop"
         />
-        <CommentsLayer v-if="isActivePane" :canvas-el="canvasRef" :drawn="drawnView" />
-        <CanvasMinimap v-if="minimapShown" :view="paneView" :area="area" />
+        <CommentsLayer
+          v-if="isActivePane && hasDrawnFrame"
+          :canvas-el="canvasRef"
+          :drawn="drawnView"
+        />
+        <CanvasMinimap v-if="minimapShown && hasDrawnFrame" :view="paneView" :area="area" />
         <PreparationOverlay
           v-if="store.state.preparation && store.state.preparation.kind !== 'font-retry'"
           :preparation="store.state.preparation"

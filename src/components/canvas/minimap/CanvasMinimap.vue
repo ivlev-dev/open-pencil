@@ -88,18 +88,32 @@ const dragging = ref(false)
 const world = shallowRef<VisualBounds | null>(null)
 // The map takes the content's shape, not the view's, so it keeps its shape while the view moves.
 const size = shallowRef(minimapSize(null))
+const fittedSize = computed(() => minimapSize(content.value))
+watch(
+  fittedSize,
+  (next) => {
+    if (size.value.width === next.width && size.value.height === next.height) return
+    size.value = next
+  },
+  { immediate: true }
+)
+function sameBounds(a: VisualBounds | null, b: VisualBounds | null): boolean {
+  if (!a || !b) return a === b
+  return a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY
+}
 watch(
   [content, viewport, settled, dragging],
   () => {
     // A drag keeps the map, its size and scale included, still under the pointer.
     if (dragging.value && world.value) return
-    size.value = minimapSize(content.value)
     // Until the canvas is measured there is no view to show, only the content.
-    if (areaWidth.value === 0 || areaHeight.value === 0) {
-      world.value = content.value
-      return
-    }
-    world.value = minimapWorld(content.value, viewport.value, world.value, settled.value)
+    const next =
+      areaWidth.value === 0 || areaHeight.value === 0
+        ? content.value
+        : minimapWorld(content.value, viewport.value, world.value, settled.value)
+    // While the view moves inside the content the world stays the same; keeping the same bounds
+    // avoids rescheduling the canvas draw for nothing.
+    if (!sameBounds(next, world.value)) world.value = next
   },
   { immediate: true }
 )
@@ -167,6 +181,7 @@ onBeforeUnmount(() => {
 })
 
 function draw() {
+  if (!shown.value) return
   const canvas = map.value
   const placed = transform.value
   if (!canvas || !placed) return

@@ -252,6 +252,43 @@ describe('selected-node preview projections', () => {
     }
   })
 
+  test('committed updates patch only the changed properties of the selected layer', () => {
+    const fixture = setup()
+    const { editor, first, second, selection } = fixture
+    try {
+      editor.select([first.id, second.id])
+      const nodes = selection.nodes.value
+      const selected = selection.node.value
+      const projected = selection.nodes.value[0]
+      if (!projected) throw new Error('Missing first projection')
+      const calls = { x: 0, opacity: 0 }
+      const x = computed(() => {
+        calls.x++
+        return projected.x
+      })
+      const opacity = computed(() => {
+        calls.opacity++
+        return projected.opacity
+      })
+      expect(x.value).toBe(10)
+      expect(opacity.value).toBe(1)
+
+      editor.updateNode(first.id, { x: 80 })
+      expect(selection.nodes.value).toBe(nodes)
+      expect(selection.node.value).toBe(selected)
+      expect(selection.nodes.value[0]).toBe(projected)
+      expect(x.value).toBe(80)
+      expect(opacity.value).toBe(1)
+      expect(calls).toEqual({ x: 2, opacity: 1 })
+
+      editor.updateNode(second.id, { name: 'Renamed' })
+      expect(x.value).toBe(80)
+      expect(calls).toEqual({ x: 2, opacity: 1 })
+    } finally {
+      fixture.dispose()
+    }
+  })
+
   test('releases preview subscriptions with the consuming scope', () => {
     const fixture = setup()
     const { editor, first } = fixture

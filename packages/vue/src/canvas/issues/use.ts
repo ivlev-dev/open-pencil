@@ -7,6 +7,8 @@ import type { PlacedIssueMarker } from '@open-pencil/core/canvas'
 export interface CanvasIssueMarkerOptions {
   /** Marker under a point in canvas-element CSS pixels; `useCanvas()` returns one. */
   hitTest: (screenX: number, screenY: number) => PlacedIssueMarker | null
+  /** Whether the current frame drew any markers; when false no hit test or layout read runs. */
+  hasTargets?: () => boolean
   /** Called when the pointer enters, moves between, or leaves markers. */
   onHover?: (marker: PlacedIssueMarker | null) => void
   /** Called on a primary click on a marker; the click never reaches selection or tools. */
@@ -49,6 +51,10 @@ export function useCanvasIssueMarkers(
       setHovered(null)
       return
     }
+    if (options.hasTargets && !options.hasTargets()) {
+      setHovered(null)
+      return
+    }
     const point = localPoint(event)
     const marker = point ? options.hitTest(point.x, point.y) : null
     if (marker?.key !== hoveredMarker.value?.key) dismissed.value = false
@@ -60,6 +66,7 @@ export function useCanvasIssueMarkers(
 
   function onMouseDown(event: MouseEvent) {
     if (event.button !== 0) return
+    if (options.hasTargets && !options.hasTargets()) return
     const point = localPoint(event)
     const marker = point ? options.hitTest(point.x, point.y) : null
     if (!marker) return

@@ -184,6 +184,11 @@ const draftAt = computed(() =>
     : null
 )
 const draftPlace = computed(() => draftAt.value && toLayer(draftAt.value))
+/** The pins layer only moves when it has pins to show, so an empty canvas skips pan updates. */
+const pinsLayerStyle = computed(() => {
+  if (shownPins.value.length === 0 && !draftPlace.value) return undefined
+  return { transform: `translate(${placement.value.panX}px, ${placement.value.panY}px)` }
+})
 
 // The card sits beside the pin's bubble, which rises above and right of the commented spot,
 // on whichever side has room; the bubble's box is what it keeps clear of.
@@ -267,11 +272,7 @@ function closeCard() {
   <!-- Right-clicks here belong to comments, not to the canvas layer menu underneath; scrolling
        and zooming over pins or while placing comments still reach the canvas. -->
   <div :class="ui.layer()" data-canvas-overlay="comments" @contextmenu.stop @wheel="forwardWheel">
-    <div
-      ref="pinsLayer"
-      :class="ui.pins()"
-      :style="{ transform: `translate(${placement.panX}px, ${placement.panY}px)` }"
-    >
+    <div ref="pinsLayer" :class="ui.pins()" :style="pinsLayerStyle">
       <!-- Before the pins, so an open or dragged pin a cluster sits over stays on top. -->
       <button
         v-for="cluster in clusters"
