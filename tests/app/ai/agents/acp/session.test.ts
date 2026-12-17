@@ -19,6 +19,7 @@ import {
   AgentModelChoiceError,
   AgentSessionResumeError,
   AgentSessionRetryError,
+  AgentVersionError,
   openAgentSession,
   resumingAgent
 } from '@/app/ai/agents/acp/session'
@@ -41,10 +42,18 @@ const claude = expectDefined(
   ACP_AGENTS.find((agent) => agent.id === 'claude-code'),
   'Claude agent'
 )
+const opencode = expectDefined(
+  ACP_AGENTS.find((agent) => agent.id === 'opencode'),
+  'OpenCode agent'
+)
 
 const resumes: InitializeResponse = {
   protocolVersion: 1,
   agentCapabilities: { sessionCapabilities: { resume: {} } }
+}
+const opencodeV2: InitializeResponse = {
+  ...resumes,
+  agentInfo: { name: 'OpenCode', version: '2.5.1' }
 }
 const request = { cwd: '/workspace', mcpServers: [] }
 
@@ -135,6 +144,7 @@ test('only agents that resume sessions continue saved chats', () => {
   expect(resumingAgent(`acp:${resuming.id}`)).toBe(resuming.id)
   expect(resumingAgent('acp:claude-code')).toBe('claude-code')
   expect(resumingAgent('acp:codex')).toBe('codex')
+  expect(resumingAgent('acp:opencode')).toBe('opencode')
   expect(resumingAgent(`acp:${notResuming.id}`)).toBeNull()
   expect(resumingAgent('anthropic')).toBeNull()
 })
@@ -169,6 +179,32 @@ test('a new session is put on the profile’s model through the agent’s model 
   })
   expect(fake.configured).toEqual([{ sessionId: 'new-session', configId: 'model', value: 'opus' }])
   expect(opened).toMatchObject({ sessionId: 'new-session', model: 'opus' })
+})
+
+test('an OpenCode agent older than version 2 is refused before a session opens', async () => {
+  for (const agentInfo of [
+    { name: 'OpenCode', version: '1.18.3' },
+    { name: 'OpenCode', version: '0.9.0' },
+    undefined
+  ]) {
+    const fake = connection()
+    const initialized: InitializeResponse = {
+      protocolVersion: 1,
+      ...(agentInfo && { agentInfo })
+    }
+    const failure = await openAgentSession(fake, opencode, initialized, {
+      ...request,
+      resume: null
+    }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(AgentVersionError)
+    expect(failure instanceof Error && failure.message).toContain('OpenCode 2 or newer')
+    expect(fake.created).toEqual([])
+    expect(fake.resumed).toEqual([])
+  }
+  // Version 2 and newer open sessions as usual.
+  const fake = connection()
+  await openAgentSession(fake, opencode, opencodeV2, { ...request, resume: null })
+  expect(fake.created).toHaveLength(1)
 })
 
 test('a session keeps the agent’s own model when the profile names none or the same', async () => {
@@ -371,6 +407,45 @@ test.each([
 
 test('Codex error wording does not classify another agent’s internal error', async () => {
   const error = RequestError.internalError({ details: 'no rollout found for thread id saved' })
+  const fake = connection({ resumeError: error })
+  await expectRetry(openAgentSession(fake, claude, resumes, { ...request, resume: 'saved' }), error)
+})
+
+test.each([
+  RequestError.invalidParams({ sessionId: 'saved' }, 'session not found: saved'),
+  {
+    code: -32602,
+    message: 'Invalid params: session not found: saved',
+    data: { sessionId: 'saved' }
+  },
+  { code: -32602, message: 'Invalid params', data: { details: 'session not found: saved' } },
+  { code: -32602, data: 'session not found: saved' }
+])('OpenCode’s missing session retires the saved session: %j', async (resumeError) => {
+  const fake = connection({ resumeError })
+  const failure = await openAgentSession(fake, opencode, opencodeV2, {
+    ...request,
+    resume: 'saved'
+  }).catch((cause: unknown) => cause)
+  expect(failure).toBeInstanceOf(AgentSessionResumeError)
+  expect(failure instanceof Error && failure.cause).toBe(resumeError)
+  expect(fake.created).toEqual([])
+})
+
+test.each([
+  RequestError.invalidParams({ directory: '/other' }, 'session is in another directory'),
+  RequestError.invalidParams(),
+  new Error('Connection closed')
+])('other OpenCode resume errors remain retryable: %j', async (error) => {
+  const fake = connection({ resumeError: error })
+  await expectRetry(
+    openAgentSession(fake, opencode, opencodeV2, { ...request, resume: 'saved' }),
+    error
+  )
+  expect(fake.created).toEqual([])
+})
+
+test('OpenCode session wording does not classify another agent’s error', async () => {
+  const error = RequestError.invalidParams({ sessionId: 'saved' }, 'session not found: saved')
   const fake = connection({ resumeError: error })
   await expectRetry(openAgentSession(fake, claude, resumes, { ...request, resume: 'saved' }), error)
 })

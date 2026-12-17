@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "Code von der Anmeldeseite, falls sie einen zeigt",
   "aiSetupAgentSignInSubmitCode": "Code senden",
   "aiSetupAgentSignInFailed": "Anmeldung bei {agent} fehlgeschlagen. Versuche es erneut.",
+  "aiSetupAgentSignInTerminal": "Um dich anzumelden, führe dies in einem Terminal aus und drücke dann auf Erneut prüfen:",
   "aiSetupAgentTools": "OpenPencil-Werkzeuge",
   "aiSetupAgentToolsConnected": "verbunden",
   "aiSetupAgentToolsUnreachable": "nicht erreichbar",

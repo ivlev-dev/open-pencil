@@ -207,6 +207,10 @@ function agentState(): string {
     />
   </template>
 
+  <p v-if="!agent.signIn && agent.signInCommand" :class="styles.help()">
+    {{ ai.aiSetupAgentSignInTerminal }} <InlineCode>{{ agent.signInCommand }}</InlineCode>
+  </p>
+
   <p :class="styles.help()">{{ ai.aiSetupAgentPromptHint({ agent: agent.name }) }}</p>
   <div :class="styles.actions()">
     <AppCopyButton

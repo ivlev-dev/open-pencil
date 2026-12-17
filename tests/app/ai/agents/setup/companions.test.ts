@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
+import { ACP_AGENTS } from '@open-pencil/core/constants'
+
 import {
+  agentInstallCommand,
   companionPackageManager,
   globalInstallCommand,
   isOutdatedCompanion
@@ -24,6 +27,18 @@ describe('companionPackageManager', () => {
     expect(companionPackageManager('C:\\Users\\me\\.bun\\bin\\x.exe')).toBe('bun')
     expect(companionPackageManager('/usr/local/bin/x')).toBe('npm')
     expect(companionPackageManager(null)).toBe('npm')
+  })
+})
+
+describe('agentInstallCommand', () => {
+  test('offers no POSIX installer for OpenCode on Windows', () => {
+    const opencode = ACP_AGENTS.find((agent) => agent.id === 'opencode')
+    expect(opencode).toBeDefined()
+    if (!opencode) return
+    expect(agentInstallCommand(opencode, false)).toBe(
+      'curl -fsSL https://opencode.ai/v2/install | bash'
+    )
+    expect(agentInstallCommand(opencode, true)).toBeNull()
   })
 })
 

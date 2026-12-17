@@ -22,7 +22,11 @@ import {
   type OfferedSessionOptions,
   type SessionOptionValue
 } from '@/app/ai/agents/acp/options'
-import { acpErrorMessage, AgentModelChoiceError } from '@/app/ai/agents/acp/session'
+import {
+  acpErrorMessage,
+  AgentModelChoiceError,
+  assertSupportedAgentVersion
+} from '@/app/ai/agents/acp/session'
 import { agentWorkspace } from '@/app/ai/agents/setup/native'
 
 export interface OneOffAgentOptions {
@@ -68,6 +72,7 @@ async function startOneOffAgent(
         clientCapabilities: {}
       })
     )
+    assertSupportedAgentVersion(agentDef, initialized)
     return { connection, initialized, cwd }
   } catch (e) {
     await connection.close()

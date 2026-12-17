@@ -64,7 +64,7 @@ describe('useAgentSetup', () => {
   test('reads the account of each installed agent and signs in to it', async () => {
     const discovery = createAgentDiscovery({
       enabled: true,
-      lookup: async () => lookup('npm', 'codex-acp', 'gemini'),
+      lookup: async () => lookup('npm', 'codex-acp', 'gemini', 'opencode'),
       install: async () => undefined
     })
     const check = mock(async (_agent: ACPAgentDef) => ({

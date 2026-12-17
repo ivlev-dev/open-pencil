@@ -44,6 +44,8 @@ interface FakeAgentOptions {
   answer?: string[]
   /** A request the agent never answers: its process exits, or it just hangs. */
   stalls?: { on: 'initialize' | 'newSession' | 'prompt'; as: 'exits' | 'hangs' }
+  /** What the agent reports about itself in its initialize answer. */
+  agentInfo?: { name: string; version: string }
 }
 
 /**
@@ -68,7 +70,8 @@ export function fakeOneOffAgent({
   afterChoice,
   answersOptions = false,
   answer = [],
-  stalls
+  stalls,
+  agentInfo
 }: FakeAgentOptions = {}) {
   const created: NewSessionRequest[] = []
   const optionsRead: SessionOptionsRequest[] = []
@@ -97,6 +100,7 @@ export function fakeOneOffAgent({
           await stall('initialize')
           return {
             protocolVersion: PROTOCOL_VERSION,
+            ...(agentInfo && { agentInfo }),
             agentCapabilities: {
               promptCapabilities: { image: imageInput },
               sessionCapabilities: answersOptions ? { options: {} } : {}

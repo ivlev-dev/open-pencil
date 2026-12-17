@@ -48,5 +48,8 @@ export function globalInstallCommand(
 
 /** The command that installs an agent by hand, in the shell this platform opens by default. */
 export function agentInstallCommand(agent: ACPAgentDef, windows: boolean): string | null {
-  return (windows ? agent.windowsInstallCommand : undefined) ?? agent.installCommand ?? null
+  if (!windows) return agent.installCommand ?? null
+  // An explicit null means the agent has no Windows command, not that the POSIX one applies.
+  if (agent.windowsInstallCommand === null) return null
+  return agent.windowsInstallCommand ?? agent.installCommand ?? null
 }

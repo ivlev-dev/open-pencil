@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "Código de la página de inicio de sesión, si muestra uno",
   "aiSetupAgentSignInSubmitCode": "Enviar código",
   "aiSetupAgentSignInFailed": "No se pudo iniciar sesión en {agent}. Inténtalo de nuevo.",
+  "aiSetupAgentSignInTerminal": "Para iniciar sesión, ejecuta esto en una terminal y pulsa Comprobar de nuevo:",
   "aiSetupAgentTools": "Herramientas de OpenPencil",
   "aiSetupAgentToolsConnected": "conectadas",
   "aiSetupAgentToolsUnreachable": "no accesibles",

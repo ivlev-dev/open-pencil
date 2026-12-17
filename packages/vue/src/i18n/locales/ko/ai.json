@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "로그인 페이지에 표시된 코드 (표시된 경우)",
   "aiSetupAgentSignInSubmitCode": "코드 제출",
   "aiSetupAgentSignInFailed": "{agent} 로그인에 실패했습니다. 다시 시도하세요.",
+  "aiSetupAgentSignInTerminal": "로그인하려면 터미널에서 이것을 실행한 다음 다시 확인을 누르세요:",
   "aiSetupAgentTools": "OpenPencil 도구",
   "aiSetupAgentToolsConnected": "연결됨",
   "aiSetupAgentToolsUnreachable": "연결할 수 없음",

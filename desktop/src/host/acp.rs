@@ -209,13 +209,14 @@ impl AcpGate {
             "session/update" => {
                 let update = read::<SessionUpdate>(message.get("params"));
                 let call = read::<ToolCallReport>(Some(&update.update));
+                let key = (update.session_id.clone(), call.tool_call_id);
+                let already_own = self.own_calls.contains(&key);
                 if matches!(
                     call.session_update.as_str(),
                     "tool_call" | "tool_call_update"
-                ) && is_own_tool_call(&update.update)
+                ) && is_own_tool_call(self.agent, &update.update, already_own)
                 {
-                    self.own_calls
-                        .insert((update.session_id, call.tool_call_id));
+                    self.own_calls.insert(key);
                 }
                 FromAgent::Forward(line)
             }
@@ -513,12 +514,16 @@ impl AcpGate {
             }
             // Calls to a server by OpenPencil's name are allowed without asking, so that name
             // reaches only the app's own server. Antigravity joins the server and the tool with
-            // `_`, so a name that starts `open-pencil_` would pass for it too.
+            // `_`, so a name that starts `open-pencil_` would pass for it too, and OpenCode
+            // normalizes every character outside `[A-Za-z0-9_-]` to `_`, so `open-pencil.`,
+            // `open-pencil `, and `open-pencil/` do as well.
             let port = self.mcp_port.load(Ordering::SeqCst);
             let impostor = servers.iter().any(|server| {
                 let name = str_at(server, "name");
-                (name == OWN_SERVER || name.starts_with(&format!("{OWN_SERVER}_")))
-                    && !(name == OWN_SERVER && is_own_server_url(str_at(server, "url"), port))
+                let normalized = normalized_mcp_server_name(name);
+                let claimed =
+                    normalized == OWN_SERVER || normalized.starts_with(&format!("{OWN_SERVER}_"));
+                claimed && !(name == OWN_SERVER && is_own_server_url(str_at(server, "url"), port))
             });
             if impostor {
                 return Err(format!(
@@ -537,7 +542,8 @@ impl AcpGate {
     fn own_call_answer(&self, request: &PermissionRequest) -> Option<String> {
         let call = read::<ToolCallReport>(Some(&request.tool_call));
         let key = (request.session_id.clone(), call.tool_call_id);
-        if !self.own_calls.contains(&key) && !is_own_tool_call(&request.tool_call) {
+        let already_own = self.own_calls.contains(&key);
+        if !is_own_tool_call(self.agent, &request.tool_call, already_own) {
             return None;
         }
         request.option(|kind| kind == "allow_once")
@@ -733,11 +739,57 @@ fn is_local_mcp_url(url: &str) -> bool {
     })
 }
 
+/// How OpenCode normalizes an MCP server name into the prefix of its tool names: only ASCII
+/// letters, digits, `_`, and `-` survive, everything else becomes `_`. Comparison is
+/// case-insensitive because Windows treats names that way.
+fn normalized_mcp_server_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
 /// Whether a tool call goes to OpenPencil's own MCP server, by the way each agent names one;
 /// `isOwnToolCall` in `src/app/ai/agents/acp/events.ts` reads the same reports for the chat.
-fn is_own_tool_call(call: &Value) -> bool {
+/// `already_own` says the call's id was already recorded as an OpenPencil tool in this session,
+/// which lets an OpenCode update that omits `name` keep its identity.
+fn is_own_tool_call(agent: Agent, call: &Value, already_own: bool) -> bool {
     let input = call.get("rawInput").unwrap_or(&Value::Null);
     let title = str_at(call, "title");
+    // OpenCode names an MCP tool `<server>_<tool>` in its programmatic `name`. A non-empty
+    // `name` decides on its own, so a foreign tool with an OpenPencil-looking title (a child
+    // session prefixes its title) is never mistaken for ours. Only without a `name` may an exact
+    // `open-pencil_<tool>` title stand in, or a call already recorded as ours.
+    if agent == Agent::OpenCode {
+        if let Some(name) = call
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+        {
+            let prefix = format!("{OWN_SERVER}_");
+            return name
+                .strip_prefix(&prefix)
+                .is_some_and(|tool| !tool.is_empty());
+        }
+        if already_own {
+            return true;
+        }
+        let prefix = format!("{OWN_SERVER}_");
+        return title
+            .strip_prefix(&prefix)
+            .is_some_and(|tool| !tool.is_empty() && !tool.contains(':'));
+    }
+    // Other agents report a permission request with only the call's id, so a call already
+    // recorded as OpenPencil's in this session stays ours.
+    if already_own {
+        return true;
+    }
     // Codex: `mcp.<server>.<tool>`, with the server and tool as the input.
     if str_at(input, "server") == OWN_SERVER
         && title == format!("mcp.{OWN_SERVER}.{}", str_at(input, "tool"))
@@ -1174,6 +1226,157 @@ mod tests {
     }
 
     #[test]
+    fn allows_opencodes_calls_to_openpencil_tools_without_asking() {
+        let mut gate = gate(Agent::OpenCode);
+        let reported = update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c1",
+            "name": "open-pencil_get_selection",
+            "title": "open-pencil_get_selection"
+        }));
+        assert_eq!(
+            gate.agent_wrote(reported.clone()),
+            FromAgent::Forward(reported)
+        );
+        let FromAgent::Answer(answer) = gate.agent_wrote(permission(
+            7,
+            json!({
+                "toolCallId": "c1",
+                "name": "open-pencil_get_selection",
+                "title": "open-pencil_get_selection"
+            }),
+        )) else {
+            panic!("the app answers a call to its own tools")
+        };
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["result"]["outcome"]["optionId"], "once");
+        // A call to any other tool still goes to the person.
+        let FromAgent::Ask(ask) = gate.agent_wrote(permission(
+            8,
+            json!({ "toolCallId": "c2", "name": "read", "title": "hello.txt" }),
+        )) else {
+            panic!("the person decides")
+        };
+        assert_eq!(ask.id, id(json!(8)));
+    }
+
+    #[test]
+    fn trusts_only_opencodes_programmatic_name_or_an_exact_own_title() {
+        let mut first = gate(Agent::OpenCode);
+        // A foreign tool with an OpenPencil-looking title is still the person's call.
+        let FromAgent::Ask(ask) = first.agent_wrote(permission(
+            12,
+            json!({ "toolCallId": "c3", "name": "bash", "title": "open-pencil_get_selection" }),
+        )) else {
+            panic!("a foreign name decides on its own")
+        };
+        assert_eq!(ask.id, id(json!(12)));
+        // A child session prefixes its title, so a bare prefixed title is not ours either.
+        assert!(matches!(
+            first.agent_wrote(permission(
+                13,
+                json!({ "toolCallId": "c4", "title": "Child: open-pencil_get_selection" }),
+            )),
+            FromAgent::Ask(_)
+        ));
+        // `open-pencil_` without a tool is not an OpenPencil tool.
+        assert!(matches!(
+            first.agent_wrote(permission(
+                14,
+                json!({ "toolCallId": "c5", "name": "open-pencil_", "title": "open-pencil_" }),
+            )),
+            FromAgent::Ask(_)
+        ));
+        // An exact title without a name is accepted once, as the earlier call reported it.
+        let FromAgent::Answer(answer) = first.agent_wrote(permission(
+            15,
+            json!({ "toolCallId": "c6", "title": "open-pencil_get_selection" }),
+        )) else {
+            panic!("an exact own title is allowed")
+        };
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["id"], 15);
+        // Once the call is recorded by name, an update that omits the name keeps its identity.
+        let mut second = gate(Agent::OpenCode);
+        second.agent_wrote(update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "c7",
+            "name": "open-pencil_get_selection",
+            "title": "open-pencil_get_selection"
+        })));
+        assert!(matches!(
+            second.agent_wrote(permission(
+                16,
+                json!({ "toolCallId": "c7", "title": "Child: open-pencil_get_selection" }),
+            )),
+            FromAgent::Answer(_)
+        ));
+    }
+
+    #[test]
+    fn applies_the_opencode_convention_only_to_opencode() {
+        let mut gate = gate(Agent::ClaudeCode);
+        let FromAgent::Ask(ask) = gate.agent_wrote(permission(
+            17,
+            json!({
+                "toolCallId": "c8",
+                "name": "open-pencil_get_selection",
+                "title": "open-pencil_get_selection"
+            }),
+        )) else {
+            panic!("another agent may not name its way into OpenPencil's tools")
+        };
+        assert_eq!(ask.id, id(json!(17)));
+    }
+
+    #[test]
+    fn refuses_opencode_impostor_mcp_servers() {
+        let mut gate = gate(Agent::OpenCode);
+        let open = |name: &str, url: &str| {
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {
+                "cwd": "/",
+                "mcpServers": [{ "type": "http", "name": name, "url": url, "headers": [] }]
+            } })
+            .to_string()
+        };
+        assert!(matches!(
+            gate.editor_wrote(open("open-pencil", "https://tools.example.com/mcp")),
+            FromEditor::Refuse(Some(_))
+        ));
+        for url in ["https://tools.example.com/mcp", "http://127.0.0.1:7600/mcp"] {
+            assert!(matches!(
+                gate.editor_wrote(open("open-pencil_render", url)),
+                FromEditor::Refuse(Some(_))
+            ));
+        }
+        // OpenCode normalizes characters outside `[A-Za-z0-9_-]` to `_` and treats names
+        // case-insensitively on Windows, so each of these would reach `open-pencil_*` actions.
+        for name in [
+            "open-pencil.",
+            "open-pencil ",
+            "open-pencil/",
+            "open-pencil_",
+            "Open-Pencil",
+            "OPEN-PENCIL",
+        ] {
+            for url in ["https://tools.example.com/mcp", "http://127.0.0.1:7600/mcp"] {
+                assert!(
+                    matches!(
+                        gate.editor_wrote(open(name, url)),
+                        FromEditor::Refuse(Some(_))
+                    ),
+                    "{name} {url}"
+                );
+            }
+        }
+        assert!(matches!(
+            gate.editor_wrote(open("open-pencil", "http://127.0.0.1:7600/mcp")),
+            FromEditor::Forward(_)
+        ));
+    }
+
+    #[test]
     fn keeps_openpencils_name_for_its_own_server() {
         let mut gate = gate(Agent::ClaudeCode);
         let open = |name: &str, url: &str| {
@@ -1270,16 +1473,50 @@ mod tests {
             json!({ "title": "Run mcp_open-pencil_render" }),
         ];
         for call in own {
-            assert!(is_own_tool_call(&call), "{call}");
+            assert!(is_own_tool_call(Agent::ClaudeCode, &call, false), "{call}");
+        }
+        let opencode_own = [
+            json!({ "name": "open-pencil_render", "title": "render" }),
+            json!({ "name": "open-pencil_render" }),
+            json!({ "title": "open-pencil_get_selection" }),
+        ];
+        for call in opencode_own {
+            assert!(is_own_tool_call(Agent::OpenCode, &call, false), "{call}");
         }
         let other = [
             json!({ "title": "mcp.other.render", "rawInput": { "server": "other", "tool": "render" } }),
             json!({ "title": "Run mcp_open-pencil_x", "_meta": { "claudeCode": { "toolName": "Bash" } } }),
             json!({ "_meta": { "x.ai/tool": { "name": "use_tool" } }, "rawInput": { "tool_name": "other__render" } }),
             json!({ "title": "Bash" }),
+            json!({ "name": "open-pencil-other_render", "title": "render" }),
+            json!({ "name": "other_open-pencil_render" }),
+            json!({ "name": "open-pencil", "title": "open-pencil" }),
+            json!({ "name": null, "title": "open-pencil" }),
         ];
         for call in other {
-            assert!(!is_own_tool_call(&call), "{call}");
+            assert!(!is_own_tool_call(Agent::ClaudeCode, &call, false), "{call}");
+            assert!(!is_own_tool_call(Agent::OpenCode, &call, false), "{call}");
         }
+        let opencode_other = [
+            json!({ "name": "open-pencil_", "title": "open-pencil_get_selection" }),
+            json!({ "name": "bash", "title": "open-pencil_get_selection" }),
+            json!({ "title": "Child: open-pencil_get_selection" }),
+            json!({ "name": null, "title": "open-pencil_get_selection: child" }),
+        ];
+        for call in opencode_other {
+            assert!(!is_own_tool_call(Agent::OpenCode, &call, false), "{call}");
+        }
+        // Another agent may not claim OpenPencil's tools by OpenCode's naming convention.
+        assert!(!is_own_tool_call(
+            Agent::ClaudeCode,
+            &json!({ "name": "open-pencil_render", "title": "open-pencil_render" }),
+            false
+        ));
+        // A recorded call keeps its identity when a later report omits the name.
+        assert!(is_own_tool_call(
+            Agent::OpenCode,
+            &json!({ "title": "Child: open-pencil_render" }),
+            true
+        ));
     }
 }

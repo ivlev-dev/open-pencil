@@ -9,13 +9,17 @@ import {
   readAgentChoices,
   readAgentOffer
 } from '@/app/ai/agents/acp/oneoff'
-import { AgentModelChoiceError } from '@/app/ai/agents/acp/session'
+import { AgentModelChoiceError, AgentVersionError } from '@/app/ai/agents/acp/session'
 
 import { fakeOneOffAgent, MODEL_OPTIONS, WORKSPACE } from '#tests/helpers/ai/fake-acp-agent'
 
 const agent = expectDefined(
   ACP_AGENTS.find((candidate) => candidate.id === 'claude-code'),
   'Claude agent'
+)
+const opencode = expectDefined(
+  ACP_AGENTS.find((candidate) => candidate.id === 'opencode'),
+  'OpenCode agent'
 )
 
 const images = [
@@ -34,6 +38,15 @@ describe('reading what an agent offers', () => {
       ],
       choices: { '': {}, default: {} }
     })
+    expect(fake.kills()).toBe(1)
+  })
+
+  test('refuses an OpenCode agent older than version 2 and stops it', async () => {
+    const fake = fakeOneOffAgent({ agentInfo: { name: 'OpenCode', version: '1.18.3' } })
+    const failure = await readAgentOffer(opencode, fake.startup).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(AgentVersionError)
+    expect(failure instanceof Error && failure.message).toContain('OpenCode 2 or newer')
+    expect(fake.created).toEqual([])
     expect(fake.kills()).toBe(1)
   })
 

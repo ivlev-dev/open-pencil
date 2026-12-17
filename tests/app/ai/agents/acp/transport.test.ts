@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { SessionUpdate, ToolCallUpdate } from '@agentclientprotocol/sdk/unstable'
+import type {
+  SessionUpdate,
+  ToolCallContent,
+  ToolCallUpdate
+} from '@agentclientprotocol/sdk/unstable'
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/constants'
 import { appendAll } from '@open-pencil/std/arrays'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
@@ -13,8 +17,11 @@ import { agentTurnUsage } from '@/app/ai/agents/acp/usage'
 import { classifyToolState } from '@/components/chat/tool/state'
 
 /** The message the chat builds from one turn's updates, as the transport streams them. */
-async function transcript(updates: SessionUpdate[]): Promise<UIMessage['parts']> {
-  const mapper = createUpdateMapper('turn')
+async function transcript(
+  updates: SessionUpdate[],
+  agentID: ACPAgentID | null = null
+): Promise<UIMessage['parts']> {
+  const mapper = createUpdateMapper('turn', agentID)
   const chunks: UIMessageChunk[] = [{ type: 'start' }, { type: 'start-step' }]
   for (const update of updates) appendAll(chunks, mapper.map(update))
   appendAll(chunks, [
@@ -132,6 +139,27 @@ function mcpText(value: unknown, isError?: boolean) {
     ...(isError ? { isError } : {})
   }
 }
+
+/** OpenCode names its programmatic tool in `name`, and OpenPencil's MCP tools `open-pencil_*`. */
+function opencodeCall(id: string, name: string | null | undefined, title: string): SessionUpdate {
+  return {
+    sessionUpdate: 'tool_call',
+    toolCallId: id,
+    ...(name === undefined ? {} : { name }),
+    title,
+    kind: 'other',
+    status: 'pending',
+    rawInput: {}
+  }
+}
+
+function opencodeUpdate(id: string, fields: Omit<ToolCallUpdate, 'toolCallId'>): SessionUpdate {
+  return { sessionUpdate: 'tool_call_update', toolCallId: id, ...fields }
+}
+
+const opencodeContent = (text: string): ToolCallContent[] => [
+  { type: 'content', content: { type: 'text', text } }
+]
 
 describe('an ACP turn in the chat', () => {
   test('text forms one part until something else comes between', async () => {
@@ -340,7 +368,74 @@ describe('an ACP turn in the chat', () => {
       input: { type: 'FRAME', width: 200, height: 100 }
     })
   })
-
+  test('OpenCode’s own calls show as the built-in chat’s, with their content and output', async () => {
+    const [named, byTitle, other, contentError, rawError] = await transcript(
+      [
+        opencodeCall('oc-1', 'open-pencil_get_node', 'open-pencil_get_node'),
+        opencodeUpdate('oc-1', { status: 'in_progress', rawInput: { id: '1:2' } }),
+        opencodeUpdate('oc-1', {
+          status: 'completed',
+          content: opencodeContent(JSON.stringify({ id: '1:2', name: 'Card' })),
+          rawOutput: { metadata: { truncated: false } }
+        }),
+        opencodeCall('oc-2', null, 'open-pencil_export_image'),
+        opencodeUpdate('oc-2', {
+          status: 'completed',
+          content: [
+            {
+              type: 'content',
+              content: { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' }
+            }
+          ],
+          rawOutput: { metadata: {} }
+        }),
+        opencodeCall('oc-6', 'read', 'read'),
+        opencodeUpdate('oc-6', { status: 'in_progress', rawInput: { path: 'hello.txt' } }),
+        opencodeUpdate('oc-6', {
+          status: 'completed',
+          content: opencodeContent('Hello from file'),
+          rawOutput: { metadata: { truncated: false } }
+        }),
+        opencodeCall('oc-4', 'open-pencil_describe', 'open-pencil_describe'),
+        opencodeUpdate('oc-4', {
+          status: 'failed',
+          content: opencodeContent(JSON.stringify({ error: 'Node 9:9 not found' })),
+          rawOutput: { metadata: {} }
+        }),
+        opencodeCall('oc-5', 'open-pencil_render', 'open-pencil_render'),
+        opencodeUpdate('oc-5', {
+          status: 'completed',
+          rawOutput: { error: { message: 'tool call timed out' } }
+        })
+      ],
+      'opencode'
+    )
+    expect(shown(expectDefined(named, 'tool part'))).toMatchObject({
+      type: 'tool-get_node',
+      input: { id: '1:2' },
+      state: 'done',
+      output: { id: '1:2', name: 'Card' }
+    })
+    expect(shown(expectDefined(byTitle, 'tool part'))).toMatchObject({
+      type: 'tool-export_image',
+      state: 'done',
+      output: { base64: 'iVBORw0KGgo=', mimeType: 'image/png' }
+    })
+    expect(shown(expectDefined(other, 'tool part'))).toMatchObject({
+      type: 'tool-read',
+      input: { path: 'hello.txt' },
+      state: 'done',
+      output: 'Hello from file'
+    })
+    expect(shown(expectDefined(contentError, 'tool part'))).toMatchObject({
+      state: 'error',
+      errorText: 'Node 9:9 not found'
+    })
+    expect(shown(expectDefined(rawError, 'tool part'))).toMatchObject({
+      state: 'error',
+      errorText: 'tool call timed out'
+    })
+  })
   test('an agent’s own tools keep its title and output', async () => {
     const [call] = await transcript([
       {

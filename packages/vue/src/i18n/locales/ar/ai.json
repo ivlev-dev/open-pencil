@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "الرمز من صفحة تسجيل الدخول، إن ظهر",
   "aiSetupAgentSignInSubmitCode": "إرسال الرمز",
   "aiSetupAgentSignInFailed": "تعذّر تسجيل الدخول إلى {agent}. حاول مرة أخرى.",
+  "aiSetupAgentSignInTerminal": "لتسجيل الدخول، شغّل هذا في الطرفية ثم اضغط على «التحقق مرة أخرى»:",
   "aiSetupAgentTools": "أدوات OpenPencil",
   "aiSetupAgentToolsConnected": "متصل",
   "aiSetupAgentToolsUnreachable": "يتعذّر الوصول",

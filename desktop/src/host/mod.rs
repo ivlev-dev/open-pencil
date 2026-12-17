@@ -12,6 +12,7 @@ mod input;
 mod jsonrpc;
 mod lines;
 mod mcp;
+mod opencode;
 pub mod permission;
 pub mod program;
 
@@ -34,7 +35,7 @@ use acp::{AcpGate, FromAgent, FromEditor};
 use input::Input;
 use lines::{Lines, Text};
 use permission::{Permissions, Question, Reply};
-use program::{LaunchContext, ProgramRequest, Protocol};
+use program::{Agent, LaunchContext, ProgramRequest, Protocol};
 
 /// The only window that starts programs.
 const EDITOR_WINDOW: &str = "main";
@@ -265,6 +266,15 @@ pub async fn host_start<R: Runtime>(
         }
     }
     let workspace = agent_workspace_dir(&app)?;
+    if matches!(
+        program,
+        ProgramRequest::Agent {
+            agent: Agent::OpenCode,
+            ..
+        }
+    ) {
+        opencode::ensure_managed_config(&workspace)?;
+    }
     let origin = editor_origin(&webview.url().map_err(|e| e.to_string())?);
     // Read for the MCP server alone, so a wrong value never keeps an agent from starting.
     let mcp_port = if is_mcp {

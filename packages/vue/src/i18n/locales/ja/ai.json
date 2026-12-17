@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "サインインページに表示されたコード（表示された場合）",
   "aiSetupAgentSignInSubmitCode": "コードを送信",
   "aiSetupAgentSignInFailed": "{agent} にサインインできませんでした。もう一度お試しください。",
+  "aiSetupAgentSignInTerminal": "サインインするには、ターミナルでこれを実行してから、もう一度確認を押してください：",
   "aiSetupAgentTools": "OpenPencil のツール",
   "aiSetupAgentToolsConnected": "接続済み",
   "aiSetupAgentToolsUnreachable": "接続できません",

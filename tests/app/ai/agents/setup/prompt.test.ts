@@ -26,4 +26,17 @@ describe('coding agent setup prompt', () => {
     )
     expect(windows).toContain('install it: `irm https://antigravity.google/cli/install.ps1 | iex`')
   })
+
+  test('tells OpenCode to install V2 and sign in from the terminal', () => {
+    const prompt = codingAgentSetupPrompt('opencode')
+    expect(prompt).toContain('install it: `curl -fsSL https://opencode.ai/v2/install | bash`')
+    expect(prompt).toContain('`opencode auth login`')
+    expect(prompt).toContain('#opencode')
+  })
+
+  test('points OpenCode on Windows to its installation guide instead of the POSIX installer', () => {
+    const prompt = codingAgentSetupPrompt('opencode', 'Mozilla/5.0 (Windows NT 10.0)')
+    expect(prompt).toContain('install OpenCode from https://opencode.ai/docs/')
+    expect(prompt).not.toContain('curl -fsSL')
+  })
 })

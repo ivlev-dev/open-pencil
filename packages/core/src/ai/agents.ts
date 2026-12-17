@@ -7,6 +7,7 @@ export type ACPAgentID =
   | 'antigravity'
   | 'cursor'
   | 'grok-build'
+  | 'opencode'
 
 export interface ACPAgentDef {
   id: ACPAgentID
@@ -20,14 +21,22 @@ export interface ACPAgentDef {
   /** The vendor's installation guide for the agent itself. */
   setupURL?: string
   installCommand?: string
-  /** The install command for Windows, run in PowerShell, where `installCommand` needs a POSIX shell. */
-  windowsInstallCommand?: string
+  /**
+   * The install command for Windows, run in PowerShell, where `installCommand` needs a POSIX
+   * shell. `null` when there is no Windows command and setup points to `setupURL` instead.
+   */
+  windowsInstallCommand?: string | null
   /**
    * The ACP auth method setup signs in with, once the agent offers it. `acp` methods run inside
    * the agent through `authenticate`; `terminal` methods run the agent's own login, whose command
    * line the desktop app holds (`desktop/src/host/program.rs`).
    */
   signIn?: { via: 'acp'; method: string } | { via: 'terminal'; method: string }
+  /**
+   * The command that signs the agent in from a terminal, for an agent whose sign-in has no ACP
+   * method setup can run, such as OpenCode's `opencode auth login`.
+   */
+  signInCommand?: string
   /**
    * Whether a saved chat continues the agent's own session through ACP `session/resume`, so the
    * agent keeps what was said. Set only for agents whose adapter is known to resume reliably.
@@ -100,6 +109,17 @@ export const ACP_AGENTS: ACPAgentDef[] = [
     command: 'grok',
     args: ['agent', 'stdio'],
     setupURL: 'https://docs.x.ai/build/overview'
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    command: 'opencode',
+    args: ['acp'],
+    setupURL: 'https://opencode.ai/docs/',
+    installCommand: 'curl -fsSL https://opencode.ai/v2/install | bash',
+    windowsInstallCommand: null,
+    signInCommand: 'opencode auth login',
+    resumesSessions: true
   }
 ]
 

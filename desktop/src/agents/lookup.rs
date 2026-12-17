@@ -15,6 +15,7 @@ const EXECUTABLES: &[&str] = &[
     "agy",
     "cursor-agent",
     "grok",
+    "opencode",
     "openpencil-mcp-http",
     "openpencil-harness",
     "npm",
@@ -245,6 +246,22 @@ mod tests {
     fn checks_npm_only_when_npm_is_found() {
         let result = lookup_with("/bin".to_owned(), |_| None, |_| None, |_| Some(true));
         assert_eq!(result.npm_global_writable, None);
+    }
+
+    #[test]
+    fn looks_up_opencode_as_its_own_acp_program() {
+        let agent_dir = Path::new("/agents/bin");
+        let result = lookup_with(
+            agent_dir.to_string_lossy().into_owned(),
+            |command| (command == "opencode").then(|| agent_dir.join(command)),
+            |_| None,
+            |_| None,
+        );
+        assert_eq!(
+            result.executables["opencode"],
+            Some(agent_dir.join("opencode").to_string_lossy().into_owned())
+        );
+        assert_eq!(result.executables["claude"], None);
     }
 
     #[test]

@@ -76,6 +76,36 @@ function sessionModel(response: OfferedSessionOptions): string | null {
   return sessionChoice(response, 'model')?.current ?? null
 }
 
+/**
+ * The agent's ACP program is older than OpenPencil supports. OpenCode's V1 ignores the V2
+ * permission policy the app writes, so it must not run with tools.
+ */
+export class AgentVersionError extends Error {
+  constructor(agentDef: ACPAgentDef, version: string | undefined) {
+    super(
+      `OpenPencil needs ${agentDef.name} 2 or newer${
+        version ? `, but ${agentDef.name} ${version} answered` : ', but its version is unknown'
+      }. Update ${agentDef.name} and try again.`
+    )
+    this.name = 'AgentVersionError'
+  }
+}
+
+/**
+ * Refuses an agent whose reported version is older than OpenPencil supports. Only OpenCode is
+ * checked: its V2 permission policy is what asks before tools, and V1 silently ignores it.
+ */
+export function assertSupportedAgentVersion(
+  agentDef: ACPAgentDef,
+  initialized: InitializeResponse
+): void {
+  if (agentDef.id !== 'opencode') return
+  const version = initialized.agentInfo?.version
+  const major = version ? /^v?(\d+)/.exec(version.trim())?.[1] : undefined
+  if (major !== undefined && Number(major) >= 2) return
+  throw new AgentVersionError(agentDef, version)
+}
+
 /** The agent offers no choice of model, so a session cannot run the one a profile names. */
 export class AgentModelChoiceError extends Error {
   constructor(agentDef: ACPAgentDef) {
@@ -157,6 +187,19 @@ const codexMissingRolloutSchema = v.union([
   v.object({ code: v.literal(-32603), message: noRolloutSchema }),
   v.object({ code: v.literal(-32603), data: v.object({ details: noRolloutSchema }) })
 ])
+/** OpenCode reports a missing session as invalid params whose message or details says so. */
+const sessionNotFoundSchema = v.pipe(v.string(), v.toLowerCase(), v.includes('session not found'))
+const opencodeMissingSessionSchema = v.union([
+  v.object({ code: v.literal(-32602), message: sessionNotFoundSchema }),
+  v.object({
+    code: v.literal(-32602),
+    data: v.union([
+      v.object({ details: sessionNotFoundSchema }),
+      v.object({ message: sessionNotFoundSchema }),
+      sessionNotFoundSchema
+    ])
+  })
+])
 
 /** The message of an `Error` or of a decoded ACP error, or the value as text. */
 export function acpErrorMessage(e: unknown): string {
@@ -197,6 +240,9 @@ export function formatConnectionError(e: unknown, agentDef?: ACPAgentDef): strin
     return missingCommandMessage(agentDef)
   }
   if (isAuthRequiredError(e)) {
+    if (agentDef?.signInCommand) {
+      return `${agentDef.name} is not signed in. Run \`${agentDef.signInCommand}\` in a terminal, then try again.`
+    }
     return `${agentDef?.name ?? 'The agent'} is not signed in. Sign in from Set up AI, then try again.`
   }
   return msg
@@ -218,7 +264,8 @@ function canResume(agentDef: ACPAgentDef, initialized: InitializeResponse): bool
 /** Whether the agent confirms it no longer has the session; anything else may be retried. */
 function isMissingSession(error: unknown, agent: ACPAgentID): boolean {
   if (v.is(resourceNotFoundSchema, error)) return true
-  return agent === 'codex' && v.is(codexMissingRolloutSchema, error)
+  if (agent === 'codex' && v.is(codexMissingRolloutSchema, error)) return true
+  return agent === 'opencode' && v.is(opencodeMissingSessionSchema, error)
 }
 
 /** The agent cannot continue the saved session, which a new session would not know. */
@@ -257,6 +304,7 @@ export async function openAgentSession(
   initialized: InitializeResponse,
   { cwd, mcpServers, resume, model = '', choices = {} }: AgentSessionRequest
 ): Promise<OpenedAgentSession> {
+  assertSupportedAgentVersion(agentDef, initialized)
   if (resume === null) {
     const result = await connection.newSession({ cwd, mcpServers })
     return {

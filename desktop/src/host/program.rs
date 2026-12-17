@@ -20,6 +20,8 @@ pub enum Agent {
     Antigravity,
     Cursor,
     GrokBuild,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl Agent {
@@ -31,6 +33,7 @@ impl Agent {
             Self::Antigravity => "Antigravity",
             Self::Cursor => "Cursor",
             Self::GrokBuild => "Grok Build",
+            Self::OpenCode => "OpenCode",
         }
     }
 
@@ -42,6 +45,7 @@ impl Agent {
             Self::Antigravity => ("agy", &["acp", "--process-per-session"]),
             Self::Cursor => ("cursor-agent", &["acp"]),
             Self::GrokBuild => ("grok", &["agent", "stdio"]),
+            Self::OpenCode => ("opencode", &["acp"]),
         }
     }
 
@@ -411,6 +415,21 @@ mod tests {
     }
 
     #[test]
+    fn starts_opencode_as_acp_in_the_workspace() {
+        let workspace = Path::new("/data/agent-workspace");
+        let launch = request(serde_json::json!({ "kind": "agent", "agent": "opencode" }))
+            .launch(&context(workspace))
+            .unwrap();
+        assert_eq!(launch.program, "opencode");
+        assert_eq!(launch.args, ["acp"]);
+        assert_eq!(launch.cwd.as_deref(), Some(workspace));
+        assert!(launch.env.is_empty());
+        assert_eq!(launch.protocol, Protocol::Acp(Agent::OpenCode, false));
+        assert_eq!(Agent::OpenCode.name(), "OpenCode");
+        assert!(serde_json::from_value::<Agent>(serde_json::json!("open-code")).is_err());
+    }
+
+    #[test]
     fn takes_no_command_arguments_or_environment_from_the_editor() {
         for extra in [
             serde_json::json!({ "kind": "agent", "agent": "codex", "args": ["-c", "x"] }),
@@ -434,6 +453,11 @@ mod tests {
         assert_eq!(launch.args, ["--cli", "auth", "login", "--claudeai"]);
         assert!(
             request(serde_json::json!({ "kind": "signIn", "agent": "codex" }))
+                .launch(&context(Path::new("/w")))
+                .is_err()
+        );
+        assert!(
+            request(serde_json::json!({ "kind": "signIn", "agent": "opencode" }))
                 .launch(&context(Path::new("/w")))
                 .is_err()
         );
@@ -494,6 +518,11 @@ mod tests {
         }
         assert!(install(
             serde_json::json!({ "kind": "adapter", "agent": "gemini-cli" }),
+            "npm"
+        )
+        .is_err());
+        assert!(install(
+            serde_json::json!({ "kind": "adapter", "agent": "opencode" }),
             "npm"
         )
         .is_err());

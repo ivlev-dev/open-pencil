@@ -1,0 +1,1 @@
+- OpenCode works as a coding agent: OpenPencil starts `opencode acp`, lets you choose its `provider/model` models and Build or Plan mode, resumes its sessions, and asks before it runs any tool except OpenPencil's own.

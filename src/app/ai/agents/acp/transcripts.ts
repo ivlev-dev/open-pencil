@@ -2,6 +2,8 @@ import type { SessionUpdate, SubagentUpdate } from '@agentclientprotocol/sdk/uns
 import { readUIMessageStream, type UIMessageChunk } from 'ai'
 import { throttle } from 'es-toolkit'
 
+import type { ACPAgentID } from '@open-pencil/core/constants'
+
 import { SUBAGENT_PART, subagentState, type SubagentTranscript } from '@/app/ai/chat/subagents'
 
 import { createUpdateMapper } from './events'
@@ -26,7 +28,9 @@ interface Subagent {
 export function createSubagentTranscripts(
   write: (chunk: UIMessageChunk) => void,
   /** The agent a subagent shows as on the canvas, once it has one. */
-  agentOf: (session: string) => SubagentTranscript['agent'] | null = () => null
+  agentOf: (session: string) => SubagentTranscript['agent'] | null = () => null,
+  /** The ACP agent whose tool call conventions the subagent's updates follow. */
+  agentID: ACPAgentID | null = null
 ) {
   const subagents = new Map<string, Subagent>()
 
@@ -54,7 +58,7 @@ export function createSubagentTranscripts(
     void input.write({ type: 'start-step' })
     const created: Subagent = {
       transcript,
-      mapper: createUpdateMapper(`subagent-${session}`),
+      mapper: createUpdateMapper(`subagent-${session}`, agentID),
       input,
       read,
       report

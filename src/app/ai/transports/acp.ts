@@ -238,7 +238,7 @@ export class ACPChatTransport implements ChatTransport<UIMessage> {
     return new ReadableStream<UIMessageChunk>({
       cancel: () => cancelTurn?.(),
       start: (controller) => {
-        const mapper = createUpdateMapper(`turn-${Date.now()}`)
+        const mapper = createUpdateMapper(`turn-${Date.now()}`, this.agentDef.id)
         // Once the reader cancelled the stream, nothing more may go into it.
         let cancelled = false
         const push = (chunk: UIMessageChunk) => {
@@ -247,7 +247,8 @@ export class ACPChatTransport implements ChatTransport<UIMessage> {
         const subagents = createSubagentTranscripts(
           push,
           // The agent each subagent shows as in this chat's document.
-          (subagent) => (this.store ? subagentAgent(this.store, subagent) : null)
+          (subagent) => (this.store ? subagentAgent(this.store, subagent) : null),
+          this.agentDef.id
         )
         let closed = false
         // The reply's run collects the edits the agent's calls make in the chat's document.

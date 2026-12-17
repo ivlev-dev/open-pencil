@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "Kod ze strony logowania, jeśli go wyświetla",
   "aiSetupAgentSignInSubmitCode": "Wyślij kod",
   "aiSetupAgentSignInFailed": "Nie udało się zalogować do {agent}. Spróbuj ponownie.",
+  "aiSetupAgentSignInTerminal": "Aby się zalogować, uruchom to w terminalu, a następnie kliknij Sprawdź ponownie:",
   "aiSetupAgentTools": "Narzędzia OpenPencil",
   "aiSetupAgentToolsConnected": "połączone",
   "aiSetupAgentToolsUnreachable": "niedostępne",

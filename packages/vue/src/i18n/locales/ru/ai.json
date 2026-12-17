@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "Код со страницы входа, если она его показывает",
   "aiSetupAgentSignInSubmitCode": "Отправить код",
   "aiSetupAgentSignInFailed": "Не удалось войти в {agent}. Попробуйте ещё раз.",
+  "aiSetupAgentSignInTerminal": "Чтобы войти, выполните эту команду в терминале, затем нажмите «Проверить снова»:",
   "aiSetupAgentTools": "Инструменты OpenPencil",
   "aiSetupAgentToolsConnected": "подключены",
   "aiSetupAgentToolsUnreachable": "недоступны",

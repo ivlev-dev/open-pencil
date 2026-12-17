@@ -17,6 +17,7 @@ interface Args {
     | 'openai-compatible'
     | 'acp:claude-code'
     | 'acp:codex'
+    | 'acp:opencode'
     | 'harness:pi'
   signInStatus: 'idle' | 'waiting' | 'verifying' | 'blocked' | 'cancelled' | 'expired' | 'failed'
   account: { label: string; freeTier: boolean } | null
@@ -298,6 +299,23 @@ export const CodingAgentSignedOut = meta.story({
     const canvas = within(canvasElement)
     await expect(canvas.getByText(/not signed in/)).toBeVisible()
     await expect(canvas.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  }
+})
+export const CodingAgentTerminalSignIn = meta.story({
+  args: {
+    providerID: 'acp:opencode',
+    recommended: false,
+    agentSetup: agentSetup({
+      detected: detected('opencode', 'available'),
+      bridge: true,
+      account: account({ canSignIn: false })
+    })
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await expect(canvas.getByText(/To sign in, run this in a terminal/)).toBeVisible()
+    await expect(canvas.getByText('opencode auth login').tagName).toBe('CODE')
+    await expect(canvas.queryByRole('button', { name: 'Sign in' })).toBeNull()
   }
 })
 export const CodingAgentSigningIn = meta.story({

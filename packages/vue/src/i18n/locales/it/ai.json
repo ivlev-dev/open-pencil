@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "Codice della pagina di accesso, se ne mostra uno",
   "aiSetupAgentSignInSubmitCode": "Invia codice",
   "aiSetupAgentSignInFailed": "Impossibile accedere a {agent}. Riprova.",
+  "aiSetupAgentSignInTerminal": "Per accedere, esegui questo in un terminale e premi di nuovo Controlla:",
   "aiSetupAgentTools": "Strumenti di OpenPencil",
   "aiSetupAgentToolsConnected": "collegati",
   "aiSetupAgentToolsUnreachable": "non raggiungibili",

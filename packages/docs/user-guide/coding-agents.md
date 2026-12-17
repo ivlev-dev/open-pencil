@@ -6,7 +6,7 @@ description: Use Claude Code, Codex, Cursor, or another coding agent you already
 
 # Coding Agents
 
-The desktop app can use a coding agent you already have as its AI: Claude Code, Codex, [Antigravity CLI](#antigravity), Gemini CLI, [Cursor](#cursor), [Grok Build](#grok-build), or [Pi](#pi). The agent runs on your computer with your own subscription, and OpenPencil gives it the tools to work on the canvas.
+The desktop app can use a coding agent you already have as its AI: Claude Code, Codex, [Antigravity CLI](#antigravity), Gemini CLI, [Cursor](#cursor), [Grok Build](#grok-build), [OpenCode](#opencode), or [Pi](#pi). The agent runs on your computer with your own subscription, and OpenPencil gives it the tools to work on the canvas.
 
 Coding agents need the [desktop app](/download): the browser can't start programs on your computer.
 
@@ -21,7 +21,7 @@ Coding agents need the [desktop app](/download): the browser can't start program
 
 3. Open **Settings → Models → Run guided setup** and choose the agent under **Coding agents on this computer**.
 4. Check that the agent and the MCP server show as installed. **Install adapter** installs the connector for you.
-5. If the agent isn't signed in, click **Sign in**. Guided setup shows the account the agent uses, such as its plan and email.
+5. If the agent isn't signed in, click **Sign in** or run the sign-in command its section gives in a terminal. Guided setup shows the account the agent uses, such as its plan and email, when the agent reports it.
 
 **OpenPencil tools** shows whether the agent can reach the canvas tools. **Check again** looks again after you install something or sign in.
 
@@ -105,6 +105,18 @@ curl -fsSL https://x.ai/cli/install.sh | bash
 ```
 
 On Windows, use the PowerShell command on that page. Run `grok login` once to sign in.
+
+## OpenCode {#opencode}
+
+OpenCode needs version 2. It needs no connector. Install it from the [installation guide](https://opencode.ai/docs/):
+
+```sh
+curl -fsSL https://opencode.ai/v2/install | bash
+```
+
+On Windows, follow the installation instructions on that page instead. Sign in from a terminal with `opencode auth login`, using the providers you already connected in OpenCode, then press **Check again**. OpenCode doesn't report its account to OpenPencil, so guided setup shows the sign-in command instead of a Sign in button.
+
+OpenCode's models are listed as `provider/model`, and its **Build** and **Plan** modes work like the other agents' modes. Before it starts OpenCode, OpenPencil writes a managed permission policy to `.opencode/opencode.json` in its agent workspace and brings any `opencode.json(c)` there in line with it: OpenCode asks you before running any tool except OpenPencil's own, which it allows without asking. The policy also disables OpenCode's Code Mode `execute` tool so OpenPencil's tools are called directly, and removes empty `plugins`/`plugin` lists; an older managed file also has `agents.*.permissions` and the old `permission` setting removed. Workspace `opencode.json(c)` files may contain only the string settings `$schema`, `model`, and `small_model`, and OpenPencil refuses to start on any other key or non-string value, such as `plugins` or `plugin` with a plugin, `mcp`, `formatter`, `provider`, `lsp`, or `experimental`, since those can run code or change permissions; remove those settings and press **Check again**. OpenPencil also checks the workspace's `.opencode/agents/**/*.md` files and refuses to start if an agent's frontmatter sets `permissions` or `permission` or uses YAML it can't check safely, such as flow mappings or lists, anchors, aliases, merge keys, explicit `?` keys, or `...` and other nonstandard delimiters; plain `key: value` frontmatter such as a `description` that mentions permissions still works. It also refuses `.opencode/plugins` and `.opencode/plugin` folders, since plugins run outside the permission gate. Settings in your own global OpenCode config, such as `agents.*.permissions`, and saved **Allow always** choices can still allow tools in OpenPencil's workspace. OpenPencil checks the version OpenCode reports when it connects and refuses version 1, which ignores this policy.
 
 ## Pi
 

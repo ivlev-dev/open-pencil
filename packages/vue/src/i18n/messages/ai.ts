@@ -386,6 +386,7 @@ export const aiMessageDefaults = {
   aiSetupAgentSignInCode: 'Code from the sign-in page, if it shows one',
   aiSetupAgentSignInSubmitCode: 'Submit code',
   aiSetupAgentSignInFailed: params('Couldn’t sign in to {agent}. Try again.'),
+  aiSetupAgentSignInTerminal: 'To sign in, run this in a terminal, then press Check again:',
   aiSetupAgentTools: 'OpenPencil tools',
   aiSetupAgentToolsConnected: 'connected',
   aiSetupAgentToolsUnreachable: 'not reachable',

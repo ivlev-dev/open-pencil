@@ -3,7 +3,7 @@ import type { UIMessageChunk } from 'ai'
 import { isEmptyObject, omit } from 'es-toolkit'
 import * as v from 'valibot'
 
-import { OPEN_PENCIL_MCP_SERVER } from '@open-pencil/core/constants'
+import { OPEN_PENCIL_MCP_SERVER, type ACPAgentID } from '@open-pencil/core/constants'
 import { appendAll } from '@open-pencil/std/arrays'
 import type { JSONObject } from '@open-pencil/std/json'
 
@@ -23,11 +23,14 @@ interface ToolIdentity {
   kind: ToolKind
   /** The call's arguments, when the agent wraps them as Codex does. */
   input?: unknown
+  /** The agent whose own conventions read this call's result. */
+  source?: 'opencode'
 }
 
 const OWN_PREFIX = `mcp__${OPEN_PENCIL_MCP_SERVER}__`
 const GROK_OWN_PREFIX = `${OPEN_PENCIL_MCP_SERVER}__`
 const ANTIGRAVITY_OWN_TITLE = `Run mcp_${OPEN_PENCIL_MCP_SERVER}_`
+const OPENCODE_OWN_PREFIX = `${OPEN_PENCIL_MCP_SERVER}_`
 /** The tool OpenPencil's MCP server gives agents that defer tools; see `ACPAgentDef.defersMCPTools`. */
 const CALL_TOOL = 'call_mcp_tool'
 const callToolInputSchema = v.object({
@@ -79,6 +82,16 @@ const imageBlockSchema = v.object({
 })
 const jsonObjectSchema = v.pipe(v.string(), v.parseJson(), v.record(v.string(), v.unknown()))
 const errorMessageSchema = v.object({ message: v.string() })
+/** OpenCode wraps each tool result block in ACP's `content` item. */
+const opencodeContentSchema = v.object({
+  type: v.literal('content'),
+  content: v.unknown()
+})
+/** OpenCode's `rawOutput`: metadata about the call and, when it failed, its error. */
+const opencodeOutputSchema = v.object({
+  metadata: v.optional(v.unknown()),
+  error: v.optional(v.unknown())
+})
 
 /** Codex reports an MCP call with its server, tool, and arguments as the input. */
 function codexIdentity(update: ToolCallReport): ToolIdentity | null {
@@ -142,19 +155,54 @@ function antigravityIdentity(update: ToolCallReport): ToolIdentity | null {
   return { name, kind: 'own', input }
 }
 
-function identify(update: ToolCallReport): ToolIdentity {
+/** The tool OpenCode names with OpenPencil's prefix, or null when the name is not one of ours. */
+function opencodeOwnTool(name: string): string | null {
+  if (!name.startsWith(OPENCODE_OWN_PREFIX)) return null
+  const tool = name.slice(OPENCODE_OWN_PREFIX.length)
+  return tool.length > 0 ? tool : null
+}
+
+/**
+ * OpenCode names an MCP tool `<server>_<tool>` in its programmatic `name`, and names every other
+ * tool in `name` with its title for display. A non-empty `name` decides on its own: a foreign
+ * tool whose title starts with OpenPencil's prefix (a child session prefixes its title) is not
+ * ours. Only without a `name` may an exact `open-pencil_<tool>` title without a session prefix
+ * stand in.
+ */
+function opencodeIdentity(update: ToolCallReport): ToolIdentity | null {
+  const name = typeof update.name === 'string' && update.name.length > 0 ? update.name : null
+  if (name) {
+    const own = opencodeOwnTool(name)
+    if (own !== null) return { name: own, kind: 'own', source: 'opencode' }
+    return { name, kind: 'agent', source: 'opencode' }
+  }
+  if (update.title) {
+    const own = opencodeOwnTool(update.title)
+    if (own !== null && !own.includes(':')) {
+      return { name: own, kind: 'own', source: 'opencode' }
+    }
+    return { name: update.title, kind: 'agent', source: 'opencode' }
+  }
+  return null
+}
+
+function identify(update: ToolCallReport, agentID: ACPAgentID | null): ToolIdentity {
   return (
     codexIdentity(update) ??
     claudeIdentity(update) ??
     cursorIdentity(update) ??
     grokIdentity(update) ??
-    antigravityIdentity(update) ?? { name: update.title || 'unknown', kind: 'agent' }
+    antigravityIdentity(update) ??
+    (agentID === 'opencode' ? opencodeIdentity(update) : null) ?? {
+      name: update.title || 'unknown',
+      kind: 'agent'
+    }
   )
 }
 
 /** Whether a tool call goes to OpenPencil's own MCP server. */
-export function isOwnToolCall(update: ToolCallReport): boolean {
-  return identify(update).kind === 'own'
+export function isOwnToolCall(update: ToolCallReport, agentID: ACPAgentID | null = null): boolean {
+  return identify(update, agentID).kind === 'own'
 }
 
 function isFinished(update: ToolCallReport): boolean {
@@ -166,7 +214,12 @@ function isFinished(update: ToolCallReport): boolean {
  * waits for the update that does, since a tool part keeps the name it starts with.
  */
 function waitsForIdentity(update: ToolCallReport, identity: ToolIdentity): boolean {
-  return identity.kind === 'agent' && isEmptyObject(update.rawInput ?? {}) && !isFinished(update)
+  return (
+    identity.kind === 'agent' &&
+    identity.source !== 'opencode' &&
+    isEmptyObject(update.rawInput ?? {}) &&
+    !isFinished(update)
+  )
 }
 
 /** A tool's text and image blocks, as MCP returns them and Claude's adapter passes them on. */
@@ -174,6 +227,24 @@ function contentBlocks(value: unknown): unknown[] | null {
   if (Array.isArray(value)) return value
   const result = v.safeParse(mcpResultSchema, value)
   return result.success ? result.output.content : null
+}
+
+/** OpenCode's tool result content items as the MCP-like text and image blocks they wrap. */
+function opencodeBlocks(content: ToolCallReport['content']): unknown[] {
+  if (!Array.isArray(content)) return []
+  const blocks: unknown[] = []
+  for (const entry of content) {
+    const item = v.safeParse(opencodeContentSchema, entry)
+    if (!item.success) continue
+    const text = v.safeParse(textBlockSchema, item.output.content)
+    if (text.success) {
+      blocks.push(text.output)
+      continue
+    }
+    const image = v.safeParse(imageBlockSchema, item.output.content)
+    if (image.success) blocks.push(image.output)
+  }
+  return blocks
 }
 
 function blockText(blocks: unknown[]): string | undefined {
@@ -250,7 +321,30 @@ function mcpFailed(update: ToolCallReport, output: unknown): boolean {
   return update.status === 'failed' || (result.success && result.output.isError === true)
 }
 
+function opencodeToolResult(update: ToolCallReport, identity: ToolIdentity): ToolResult {
+  const blocks = opencodeBlocks(update.content)
+  const fallback = blockText(blocks) ?? textFromContent(update.content ?? undefined)
+  const raw = v.safeParse(opencodeOutputSchema, update.rawOutput)
+  const error = raw.success ? raw.output.error : undefined
+  if (update.status === 'failed' || (error !== null && error !== undefined)) {
+    const reason =
+      errorText(error) ??
+      (identity.kind === 'own' && blocks.length > 0 ? ownToolError(blocks) : fallback) ??
+      FAILED
+    return { ok: false, errorText: reason }
+  }
+  if (identity.kind === 'own') {
+    return {
+      ok: true,
+      output: blocks.length > 0 ? ownToolOutput(blocks) : (update.rawOutput ?? fallback)
+    }
+  }
+  if (fallback !== undefined) return { ok: true, output: fallback }
+  return { ok: true, output: update.rawOutput ?? (blocks.length > 0 ? blocks : undefined) }
+}
+
 function toolResult(update: ToolCallReport, identity: ToolIdentity): ToolResult {
+  if (identity.source === 'opencode') return opencodeToolResult(update, identity)
   const fallback = textFromContent(update.content ?? undefined)
   if (identity.kind === 'agent') {
     return update.status === 'failed'
@@ -273,7 +367,7 @@ function toolResult(update: ToolCallReport, identity: ToolIdentity): ToolResult 
  * thought chunks form one part, which closes when anything else arrives, so text after a tool
  * call starts a new part and a run of thoughts shows as one.
  */
-export function createUpdateMapper(idPrefix: string) {
+export function createUpdateMapper(idPrefix: string, agentID: ACPAgentID | null = null) {
   const stream = createReplyStream(idPrefix)
   const tools = new Map<string, ToolIdentity>()
   /** Calls held back until an update identifies them, with the title they started with. */
@@ -319,7 +413,7 @@ export function createUpdateMapper(idPrefix: string) {
         return update.content.type === 'text' ? stream.thought(update.content.text) : []
       case 'tool_call': {
         if (!update.title) console.warn('[ACP] Tool call without title:', update.toolCallId)
-        const identity = identify(update)
+        const identity = identify(update, agentID)
         if (waitsForIdentity(update, identity)) {
           unnamed.set(update.toolCallId, update.title)
           return []
@@ -330,9 +424,9 @@ export function createUpdateMapper(idPrefix: string) {
         if (unnamed.has(update.toolCallId)) {
           const title = update.title ?? unnamed.get(update.toolCallId)
           unnamed.delete(update.toolCallId)
-          return startCall(update, identify({ ...update, title }), title)
+          return startCall(update, identify({ ...update, title }, agentID), title)
         }
-        const identity = tools.get(update.toolCallId) ?? identify(update)
+        const identity = tools.get(update.toolCallId) ?? identify(update, agentID)
         const chunks: UIMessageChunk[] = []
         // Claude's adapter sends a call's complete input once it has streamed in.
         if (update.rawInput && identity.input === undefined) {

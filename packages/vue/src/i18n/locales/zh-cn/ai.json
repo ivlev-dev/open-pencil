@@ -339,6 +339,7 @@
   "aiSetupAgentSignInCode": "登录页面显示的代码（如有）",
   "aiSetupAgentSignInSubmitCode": "提交代码",
   "aiSetupAgentSignInFailed": "无法登录 {agent}。请重试。",
+  "aiSetupAgentSignInTerminal": "要登录，请在终端中运行此命令，然后点击“重新检查”：",
   "aiSetupAgentTools": "OpenPencil 工具",
   "aiSetupAgentToolsConnected": "已连接",
   "aiSetupAgentToolsUnreachable": "无法连接",
