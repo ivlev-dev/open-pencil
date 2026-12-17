@@ -1,6 +1,7 @@
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import { type DocumentChange } from './document-change'
+import { addLayoutScope, outermostLayoutScopes } from './layout-scopes'
 import { applyDocumentChange } from './restore'
 
 /** What replaying an atomic edit needs of the editor. */
@@ -55,17 +56,7 @@ export function layoutAtomicChange(
  * as laying it out would lay out every page.
  */
 function layoutScopes(graph: SceneGraph, ids: Iterable<string>): string[] {
-  const inAutoLayout = (node: SceneNode) => {
-    const parent = node.parentId ? graph.getNode(node.parentId) : undefined
-    return parent !== undefined && parent.layoutMode !== 'NONE'
-  }
   const scopes = new Set<string>()
-  for (const id of ids) {
-    const scope = graph.closest(id, (node) => !inAutoLayout(node))
-    if (scope && scope.id !== graph.rootId) scopes.add(scope.id)
-  }
-  return [...scopes].filter((id) => {
-    const parentId = graph.getNode(id)?.parentId
-    return !parentId || !graph.closest(parentId, (node) => scopes.has(node.id))
-  })
+  for (const id of ids) addLayoutScope(graph, scopes, id, false)
+  return outermostLayoutScopes(graph, scopes)
 }

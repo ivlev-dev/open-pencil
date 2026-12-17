@@ -9,37 +9,58 @@ export interface FieldChanges<T> {
   absent: Record<'before' | 'after', (keyof T)[]>
 }
 
-/** Compares two states of one record field by field; `null` when nothing differs. */
+function isObjectValue(value: unknown): value is object {
+  return value !== null && typeof value === 'object'
+}
+
+function cloneFieldValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(cloneFieldValue) as T
+  return isObjectValue(value) ? structuredClone(value) : value
+}
+
+function sameFieldValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  return isObjectValue(a) && isObjectValue(b) && isEqual(a, b)
+}
+
+/**
+ * Compares two states of one record field by field; `null` when nothing differs. `keys`, when
+ * given, are the only fields compared (less `skip`); otherwise every key of either state is.
+ */
 export function diffFields<T extends object>(
   id: string,
   previous: T,
   current: T,
-  skip: ReadonlySet<keyof T> = new Set()
+  skip?: ReadonlySet<keyof T>,
+  keys?: readonly (keyof T)[]
 ): FieldChanges<T> | null {
   const before: Partial<T> = {}
   const after: Partial<T> = {}
   const absent: FieldChanges<T>['absent'] = { before: [], after: [] }
   const compare = (key: keyof T) => {
-    if (skip.has(key)) {
+    if (skip?.has(key)) {
       return
     }
     const existed = Object.hasOwn(previous, key)
     const exists = Object.hasOwn(current, key)
-    const same = previous[key] === current[key] || isEqual(previous[key], current[key])
-    if (existed === exists && same) {
+    if (existed === exists && sameFieldValue(previous[key], current[key])) {
       return
     }
-    before[key] = structuredClone(previous[key])
-    after[key] = structuredClone(current[key])
+    before[key] = cloneFieldValue(previous[key])
+    after[key] = cloneFieldValue(current[key])
     if (!existed) absent.before.push(key)
     if (!exists) absent.after.push(key)
   }
-  for (const key of Object.keys(previous) as (keyof T)[]) {
-    compare(key)
-  }
-  for (const key of Object.keys(current) as (keyof T)[]) {
-    if (!Object.hasOwn(previous, key)) {
+  if (keys) {
+    for (const key of keys) compare(key)
+  } else {
+    for (const key of Object.keys(previous) as (keyof T)[]) {
       compare(key)
+    }
+    for (const key of Object.keys(current) as (keyof T)[]) {
+      if (!Object.hasOwn(previous, key)) {
+        compare(key)
+      }
     }
   }
   return Object.keys(after).length ? { id, before, after, absent } : null

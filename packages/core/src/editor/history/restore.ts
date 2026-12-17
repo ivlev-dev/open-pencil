@@ -7,6 +7,9 @@ import type {
   SceneNode
 } from '@open-pencil/scene-graph'
 import { withLiveComments } from '@open-pencil/scene-graph/comments'
+import { copySourceMetadataState } from '@open-pencil/scene-graph/copy'
+import { LAYOUT_NEUTRAL_FIELDS } from '@open-pencil/scene-graph/fields'
+import { cloneInstanceOverrideState } from '@open-pencil/scene-graph/instances/overrides'
 
 import type { EditorContext } from '#core/editor/types'
 import { computeAllLayouts } from '#core/layout'
@@ -23,6 +26,7 @@ import {
   type SelectionChange,
   type StoredLayer
 } from './document-change'
+import { addLayoutScope, outermostLayoutScopes } from './layout-scopes'
 import { writeRecord, type RecordChange, type Side } from './records'
 
 /** Keys of an object or a map, with its entries, so both merge the same way. */
@@ -51,6 +55,10 @@ interface FieldStates {
   after: unknown
 }
 
+function isMergeable(value: unknown): value is object {
+  return value !== null && typeof value === 'object'
+}
+
 /**
  * The value a field takes back on `side`: where both recorded sides and the live value are
  * objects or maps, only the keys the edit changed are written over the live value, and so on
@@ -66,6 +74,11 @@ function restoredField(states: FieldStates, side: Side, depth = 3): unknown {
   if (Array.isArray(before) && Array.isArray(after) && Array.isArray(live)) {
     return restoredItems(live, before, after, side)
   }
+  const liveObject = isMergeable(live)
+  const beforeObject = isMergeable(before)
+  const afterObject = isMergeable(after)
+  if (!liveObject && !beforeObject && !afterObject) return value
+  if (liveObject !== beforeObject || beforeObject !== afterObject) return value
   const sameKind =
     live instanceof Map === before instanceof Map && before instanceof Map === after instanceof Map
   if (depth === 0 || !sameKind) return value
@@ -80,13 +93,16 @@ function restoredField(states: FieldStates, side: Side, depth = 3): unknown {
  * Items the edit changed, from `side`, over the live ones, when the edit kept the list's length
  * and items were at most added after it since, as a paint appended meanwhile is.
  */
+function cloneValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(cloneValue) as T
+  return value !== null && typeof value === 'object' ? structuredClone(value) : value
+}
+
 function restoredItems(live: unknown[], before: unknown[], after: unknown[], side: Side) {
   const value = side === 'before' ? before : after
   if (before.length !== after.length || live.length < before.length) return value
   return live.map((item, index) =>
-    index >= before.length || isEqual(before[index], after[index])
-      ? item
-      : structuredClone(value[index])
+    index >= before.length || isEqual(before[index], after[index]) ? item : cloneValue(value[index])
   )
 }
 
@@ -110,7 +126,7 @@ function restoredEntries(
     // A value that is not an object or map, or one missing now, takes the recorded one whole,
     // present or absent as recorded, even present holding nothing.
     if (!merged.has(key) || empty === undefined) {
-      if (recorded.has(key)) merged.set(key, structuredClone(recorded.get(key)))
+      if (recorded.has(key)) merged.set(key, cloneValue(recorded.get(key)))
       else merged.delete(key)
       continue
     }
@@ -123,7 +139,7 @@ function restoredEntries(
     }
     const next = restoredField(states, side, depth - 1)
     if (!recorded.has(key) && isEmptyContainer(next)) merged.delete(key)
-    else merged.set(key, structuredClone(next))
+    else merged.set(key, cloneValue(next))
   }
   return merged
 }
@@ -139,9 +155,7 @@ function restoreChildList(
   broughtBack: ReadonlySet<string>
 ): void {
   if (!placed) {
-    for (const [index, childId] of childIds.entries()) {
-      if (graph.getNode(id)?.childIds[index] !== childId) graph.insertChildAt(childId, id, index)
-    }
+    graph.reorderChildren(id, childIds)
     return
   }
   const moving = new Set([...placed, ...broughtBack])
@@ -201,7 +215,11 @@ function restoreSettings(graph: SceneGraph, changes: FieldChanges<DocumentSettin
 
 function withChanges<T extends object>(value: T, changes: FieldChanges<T> | null, side: Side): T {
   if (!changes) return value
-  const result = { ...value, ...structuredClone(changes[side]) }
+  const result = { ...value }
+  const patch = changes[side]
+  for (const key of Object.keys(patch) as (keyof T)[]) {
+    Reflect.set(result, key, cloneValue(patch[key]))
+  }
   for (const key of changes.absent[side]) Reflect.deleteProperty(result, key)
   return result
 }
@@ -236,9 +254,21 @@ function restoreLayer(graph: SceneGraph, update: LayerUpdate, side: Side): void 
   if (update.fields) {
     const { before, after } = update.fields
     for (const key of Object.keys(update.fields[side]) as (keyof SceneNode)[]) {
-      const states = { live: node[key], before: before[key], after: after[key] }
-      const value =
-        key === 'pluginData' ? restoredPluginData(states, side) : restoredField(states, side)
+      const liveValue = node[key]
+      const beforeValue = before[key]
+      const afterValue = after[key]
+      const primitive =
+        !isMergeable(liveValue) && !isMergeable(beforeValue) && !isMergeable(afterValue)
+      let value: unknown
+      if (primitive) value = side === 'before' ? beforeValue : afterValue
+      else if (key === 'pluginData') {
+        value = restoredPluginData(
+          { live: liveValue, before: beforeValue, after: afterValue },
+          side
+        )
+      } else {
+        value = restoredField({ live: liveValue, before: beforeValue, after: afterValue }, side)
+      }
       Reflect.set(changes, key, value)
     }
   }
@@ -312,7 +342,12 @@ export function applyDocumentChange(graph: SceneGraph, change: DocumentChange, s
   }
   graph.preserveSourceMetadataDuring(() => {
     for (const node of restored) {
-      const { parentId, childIds: _childIds, ...fields } = structuredClone(node)
+      const copied = { ...node }
+      if (copied.source) copied.source = copySourceMetadataState(copied.source)
+      if (copied.instanceOverrides) {
+        copied.instanceOverrides = cloneInstanceOverrideState(copied.instanceOverrides)
+      }
+      const { parentId, childIds: _childIds, ...fields } = copied
       if (!parentId || !graph.getNode(parentId)) continue
       graph.createNode(node.type, parentId, { ...fields, childIds: [] })
     }
@@ -322,7 +357,7 @@ export function applyDocumentChange(graph: SceneGraph, change: DocumentChange, s
     // Layers that survive have moved out of the removed ones by now, except ones the edit never
     // touched, such as a collaborator's put into an agent's frame: those move out here.
     keepOthersLayers(graph, removed)
-    for (const node of removed) graph.deleteNode(node.id)
+    graph.deleteNodes(removed.map(({ id }) => id))
     for (const update of change.updated) {
       restoreLayer(graph, update, side)
       // A Hug frame's size comes back with the places layout gave its children for it, so the
@@ -366,9 +401,11 @@ function changedVariableIds(graph: SceneGraph, change: DocumentChange): string[]
 
 /** Layers whose bindings the step changed, which take their variables' values as they are now. */
 function rebound(change: DocumentChange): string[] {
-  return change.updated.flatMap(({ id, fields }) =>
-    fields && Object.hasOwn(fields.after, 'boundVariables') ? [id] : []
-  )
+  const ids: string[] = []
+  for (const { id, fields } of change.updated) {
+    if (fields && Object.hasOwn(fields.after, 'boundVariables')) ids.push(id)
+  }
+  return ids
 }
 
 /**
@@ -410,6 +447,33 @@ function selectedAfterReplay(
 }
 
 /**
+ * The auto-layout frames a restored change can move, each outermost one once, so undo lays out
+ * what it touched rather than every frame on its pages. A change to variables or collections
+ * still lays out whole pages, since their values reach layers anywhere.
+ */
+function changeLayoutScopes(graph: SceneGraph, change: DocumentChange, side: Side): string[] {
+  const candidates = new Set<string>()
+  for (const layer of change.created) {
+    candidates.add(layer.id)
+    if (layer.parentId) candidates.add(layer.parentId)
+  }
+  for (const layer of change.deleted) {
+    candidates.add(layer.id)
+    if (layer.parentId) candidates.add(layer.parentId)
+  }
+  for (const list of change.children[side]) candidates.add(list.id)
+  for (const update of change.updated) {
+    if (!update.fields) continue
+    if (Object.keys(update.fields.after).some((key) => !LAYOUT_NEUTRAL_FIELDS.has(key))) {
+      candidates.add(update.id)
+    }
+  }
+  const scopes = new Set<string>()
+  for (const id of candidates) addLayoutScope(graph, scopes, id, true)
+  return outermostLayoutScopes(graph, scopes)
+}
+
+/**
  * Undoes or redoes an edit in the editor, whichever page is on screen. The selection on that page
  * follows `selection`.
  */
@@ -430,12 +494,19 @@ export function restoreDocumentChange(
   const pageIds = new Set(change.pageIds)
   // Bound values follow their variables, so the page on screen is laid out again.
   if (change.variables.length > 0) pageIds.add(ctx.state.currentPageId)
-  for (const pageId of pageIds) {
-    if (ctx.graph.getNode(pageId)) computeAllLayouts(ctx.graph, pageId)
+  if (change.variables.length > 0 || change.collections.length > 0) {
+    for (const pageId of pageIds) {
+      if (ctx.graph.getNode(pageId)) computeAllLayouts(ctx.graph, pageId)
+    }
+  } else {
+    for (const id of changeLayoutScopes(ctx.graph, change, side)) ctx.runLayoutForNode(id)
   }
   // Layers on any page bound to a variable whose value the step changed take its value on this
   // side, in whatever mode they are in now, as the edit's own refresh gave them.
-  const variables = changedVariableIds(ctx.graph, change)
+  const variables =
+    change.variables.length > 0 || change.collections.length > 0
+      ? changedVariableIds(ctx.graph, change)
+      : []
   if (variables.length > 0) reconcileVariableLayouts(ctx.graph, { variables })
   // A binding brought back resolves against its variable as it is now, not as it was.
   const subtrees = rebound(change)

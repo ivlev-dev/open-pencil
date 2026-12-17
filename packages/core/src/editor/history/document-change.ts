@@ -1,4 +1,4 @@
-import { isEqual, omit, pickBy } from 'es-toolkit'
+import { isEqual, omit } from 'es-toolkit'
 
 import type {
   ColorProfile,
@@ -12,12 +12,11 @@ import type {
 } from '@open-pencil/scene-graph'
 import type { TouchedCheckpoint } from '@open-pencil/scene-graph/checkpoint'
 import { withLiveComments } from '@open-pencil/scene-graph/comments'
-import { cloneInstanceOverrideState } from '@open-pencil/scene-graph/instances/overrides'
+import { copyNodeState } from '@open-pencil/scene-graph/copy'
 import {
   createSceneMutationImpact,
   recordSceneMutations
 } from '@open-pencil/scene-graph/mutation-impact'
-import { createDefaultNode } from '@open-pencil/scene-graph/node-defaults'
 
 import { diffFields, type FieldChanges } from './diff'
 import {
@@ -29,6 +28,7 @@ import {
   type RecordCopies,
   type Side
 } from './records'
+import { storeLayer } from './store-layer'
 
 /**
  * The fields an edit changed on a layer that exists on both sides. Source metadata is compared
@@ -121,10 +121,17 @@ type Lookup = Pick<ReadonlyMap<string, SceneNode>, 'get' | 'size'>
 const NESTED_FIELDS: ReadonlySet<keyof SceneNode> = new Set(['childIds', 'parentId', 'source'])
 const SOURCE_PAYLOAD: ReadonlySet<keyof SourceMetadata> = new Set(['fig'])
 
-function diffLayer(id: string, previous: SceneNode, current: SceneNode): LayerUpdate | null {
+function diffLayer(
+  id: string,
+  previous: SceneNode,
+  current: SceneNode,
+  keys?: readonly (keyof SceneNode)[] | null
+): LayerUpdate | null {
   const update: LayerUpdate = {
     id,
-    fields: diffFields(id, previous, current, NESTED_FIELDS),
+    fields: keys
+      ? diffFields(id, previous, current, NESTED_FIELDS, keys)
+      : diffFields(id, previous, current, NESTED_FIELDS),
     source: diffFields(id, previous.source, current.source, SOURCE_PAYLOAD),
     fig: diffFields(id, previous.source.fig, current.source.fig)
   }
@@ -153,29 +160,6 @@ function withCommentsOf(root: SceneNode, live: SceneNode): SceneNode {
 }
 
 /**
- * A copy that keeps the layer's values as they are now. Values are replaced, never written into
- * (`materialize-instance.ts` in `@open-pencil/fig`), so sharing them is safe; the graph edits
- * child lists, source metadata, and override maps in place, so those are copied.
- */
-function captureNode(node: SceneNode): SceneNode {
-  const { source, instanceOverrides } = node
-  return {
-    ...node,
-    childIds: [...node.childIds],
-    source: { ...source, fig: { ...source.fig, rawNodeFields: { ...source.fig.rawNodeFields } } },
-    instanceOverrides: cloneInstanceOverrideState(instanceOverrides)
-  }
-}
-
-/** A copy of `node` that leaves out the fields a new layer of its type starts with. */
-function storeLayer(node: SceneNode): StoredLayer {
-  const defaults = createDefaultNode(() => node.id, node.type)
-  const fields = pickBy(node, (value, key) => !isEqual(value, defaults[key]))
-  const { id, type, parentId, childIds } = node
-  return structuredClone({ ...fields, id, type, parentId, childIds })
-}
-
-/**
  * A layer and its ancestors, nearest first. Like `SceneGraph.closest`, the walk visits at most as
  * many layers as there are, so a parent cycle in bad data cannot hang it.
  */
@@ -198,31 +182,38 @@ function depthIn(nodes: Lookup, id: string): number {
   return depth
 }
 
+function sameChildList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 /** Adds one touched layer to the change, given its state on each side, if it has one. */
 function recordLayer(
   change: DocumentChange,
   id: string,
   previous: SceneNode | undefined,
   current: SceneNode | undefined,
-  placed: ReadonlySet<string> | undefined
+  placed: ReadonlySet<string> | undefined,
+  keys?: readonly (keyof SceneNode)[] | null
 ): void {
   const list = (childIds: readonly string[]): ChildList => ({
     id,
     childIds: [...childIds],
     ...(placed ? { placed: childIds.filter((child) => placed.has(child)) } : {})
   })
-  if (previous && !isEqual(previous.childIds, current?.childIds ?? [])) {
+  if (previous && !sameChildList(previous.childIds, current?.childIds ?? [])) {
     change.children.before.push(list(previous.childIds))
   }
-  if (current && !isEqual(current.childIds, previous?.childIds ?? [])) {
+  if (current && !sameChildList(current.childIds, previous?.childIds ?? [])) {
     change.children.after.push(list(current.childIds))
   }
   if (!previous) {
-    if (current) change.created.push(storeLayer(current))
+    if (current) change.created.push(storeLayer(current, keys))
   } else if (!current) {
     change.deleted.push(storeLayer(previous))
   } else {
-    const update = diffLayer(id, previous, current)
+    const update = diffLayer(id, previous, current, keys)
     if (update) change.updated.push(update)
   }
 }
@@ -252,6 +243,8 @@ function touchedIds(impact: ReturnType<typeof createSceneMutationImpact>): Set<s
 export function captureDocumentChange(graph: SceneGraph, pageId: string): () => DocumentChange {
   const captured = new Map<string, SceneNode>()
   const created = new Set<string>()
+  /** Fields reported for each node; null means an unreported-keys change requiring a full scan. */
+  const reportedKeys = new Map<string, readonly (keyof SceneNode)[] | null>()
   const variables: RecordCopies<Variable> = new Map()
   const collections: RecordCopies<VariableCollection> = new Map()
   const impact = createSceneMutationImpact()
@@ -283,17 +276,39 @@ export function captureDocumentChange(graph: SceneGraph, pageId: string): () => 
     for (const layer of lineage(graph.nodes, node.id)) {
       if (captured.has(layer.id) || created.has(layer.id)) return
       if (layer !== node && layer.type === 'CANVAS') return
-      captured.set(layer.id, captureNode(layer))
+      captured.set(layer.id, copyNodeState(layer))
     }
   }
 
+  const noteKeys = (id: string, keys?: readonly (keyof SceneNode)[]) => {
+    if (!keys) {
+      reportedKeys.set(id, null)
+      return
+    }
+    const existing = reportedKeys.get(id)
+    if (existing === null) return
+    if (!existing) {
+      reportedKeys.set(id, keys)
+      return
+    }
+    reportedKeys.set(id, [...existing, ...keys])
+  }
+
   const unobserve = graph.observeNodeChanges({
-    created: (node) => {
-      if (!elsewhere) created.add(node.id)
+    created: (node, keys) => {
+      if (elsewhere) return
+      created.add(node.id)
+      if (keys) noteKeys(node.id, keys)
+      else reportedKeys.set(node.id, null)
     },
-    before: (node) => {
-      if (!elsewhere) copyLineage(node)
-      else if (!layersAtPause.has(node.id)) layersAtPause.set(node.id, captureNode(node))
+    before: (node, keys) => {
+      if (!elsewhere) {
+        noteKeys(node.id, keys)
+        copyLineage(node)
+      } else {
+        if (!layersAtPause.has(node.id)) layersAtPause.set(node.id, copyNodeState(node))
+        reportedKeys.set(node.id, null)
+      }
     },
     beforeRecord: (kind, id) => {
       if (kind === 'variable') {
@@ -321,7 +336,7 @@ export function captureDocumentChange(graph: SceneGraph, pageId: string): () => 
         const atPause = layersAtPause.get(id)
         // A layer removed meanwhile is no longer the edit's to put back.
         if (!node) captured.delete(id)
-        else if (!own.has(id)) captured.set(id, captureNode(node))
+        else if (!own.has(id)) captured.set(id, copyNodeState(node))
         else if (atPause) captured.set(id, adoptChanges(baseline, atPause, node))
       }
       layersAtPause.clear()
@@ -362,7 +377,8 @@ export function captureDocumentChange(graph: SceneGraph, pageId: string): () => 
         variables: recordChangesOf(variables, graph.variables),
         collections: recordChangesOf(collections, graph.variableCollections)
       },
-      placed
+      placed,
+      reportedKeys
     )
     change.settings = diffFields('document', settingsBefore, documentSettings(graph))
     const collectionsAfter = [...graph.variableCollections.keys()]
@@ -380,6 +396,13 @@ type RecordChanges = Pick<DocumentChange, 'variables' | 'collections'>
  * which also gives the ancestors of layers the edit moved or removed. A layer neither in
  * `previous` nor `created` changed without telling observers and has no state to go back to.
  */
+function sortByDepth(list: Array<{ id: string }>, nodes: Lookup): void {
+  if (list.length < 2) return
+  const depths = new Map<string, number>()
+  for (const item of list) depths.set(item.id, depthIn(nodes, item.id))
+  list.sort((a, b) => (depths.get(a.id) ?? 0) - (depths.get(b.id) ?? 0))
+}
+
 function buildDocumentChange(
   graph: SceneGraph,
   pageId: string,
@@ -387,7 +410,8 @@ function buildDocumentChange(
   previous: Lookup,
   created: ReadonlySet<string>,
   records: RecordChanges,
-  placed?: ReadonlySet<string>
+  placed?: ReadonlySet<string>,
+  reportedKeys?: ReadonlyMap<string, readonly (keyof SceneNode)[] | null>
 ): DocumentChange {
   const change: DocumentChange = {
     ...emptyDocumentChange(pageId),
@@ -401,16 +425,15 @@ function buildDocumentChange(
     const current = graph.getNode(id)
     // Comments are never part of an undo step.
     const kept = before && current && id === graph.rootId ? withCommentsOf(before, current) : before
-    recordLayer(change, id, kept, current, placed)
+    const keys = reportedKeys?.has(id) ? (reportedKeys.get(id) ?? null) : null
+    recordLayer(change, id, kept, current, placed, keys)
     for (const page of [pageOf(previous, id), pageOf(graph.nodes, id)]) if (page) pageIds.add(page)
   }
   change.pageIds = [...pageIds]
-  const byDepth = (nodes: Lookup) => (a: { id: string }, b: { id: string }) =>
-    depthIn(nodes, a.id) - depthIn(nodes, b.id)
-  change.created.sort(byDepth(graph.nodes))
-  change.children.after.sort(byDepth(graph.nodes))
-  change.deleted.sort(byDepth(previous))
-  change.children.before.sort(byDepth(previous))
+  sortByDepth(change.created, graph.nodes)
+  sortByDepth(change.children.after, graph.nodes)
+  sortByDepth(change.deleted, previous)
+  sortByDepth(change.children.before, previous)
   return change
 }
 
