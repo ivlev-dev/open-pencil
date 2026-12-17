@@ -21,7 +21,12 @@ import * as Instances from './instances'
 import { layoutVersionChanges } from './layout/version'
 import { LayoutWrites } from './layout/writes'
 import Matrix from './matrix'
-import { CONTAINER_TYPES, createDefaultNode, isSharedEmpty } from './node-defaults'
+import {
+  CONTAINER_TYPES,
+  createDefaultNode,
+  createNodeFromClonedProps,
+  isSharedEmpty
+} from './node-defaults'
 import { updateNodePreview, type NodePreviewObserver } from './preview'
 import type { Color, Rect, Vector } from './primitives'
 import { SharedStyleIndex } from './shared-style-index'
@@ -46,7 +51,42 @@ import type {
   VariableValue,
   VariableLiteral
 } from './types'
-import * as Variables from './variables'
+import {
+  addCollection,
+  addMode,
+  addVariable,
+  bindVariable,
+  createCollection,
+  createMode,
+  createVariable,
+  deleteCollection,
+  deleteVariable,
+  getVariablesByType,
+  getVariablesForCollection,
+  liveCollections,
+  liveVariables,
+  removeCollection,
+  removeMode,
+  removeVariable,
+  renameMode,
+  setDefaultMode,
+  unbindVariable
+} from './variables/operations'
+import {
+  copyAppliedBoundPaints,
+  recordWrittenBoundPaints,
+  refreshMovedBoundPaints
+} from './variables/paints'
+import {
+  getNodeVariableModeId,
+  resolveColorVariable,
+  resolveColorVariableForNode,
+  resolveNumberVariable,
+  resolveNumberVariableForNode,
+  resolveStringVariableForNode,
+  resolveVariable,
+  resolveVariableForNode
+} from './variables/resolution'
 import { normalizeVectorNetwork } from './vector-network'
 
 function indexedComponentId(node: SceneNode): string | null {
@@ -224,9 +264,9 @@ export class SceneGraph {
   }
 
   /** Tells `observeNodeChanges` observers that `node` is about to change. */
-  willChangeNode(node: SceneNode | undefined): void {
+  willChangeNode(node: SceneNode | undefined, keys?: readonly (keyof SceneNode)[]): void {
     if (!node) return
-    for (const observer of this.changeObservers) observer.before(node)
+    for (const observer of this.changeObservers) observer.before(node, keys)
   }
 
   /**
@@ -262,16 +302,16 @@ export class SceneGraph {
     return count
   }
   addVariable(variable: Variable): void {
-    Variables.addVariable(this, variable)
+    addVariable(this, variable)
   }
   removeVariable(id: string): void {
-    Variables.removeVariable(this, id)
+    removeVariable(this, id)
   }
   deleteVariable(id: string): void {
-    Variables.deleteVariable(this, id)
+    deleteVariable(this, id)
   }
   addCollection(collection: VariableCollection): void {
-    Variables.addCollection(this, collection)
+    addCollection(this, collection)
   }
   createVariable(
     name: string,
@@ -279,58 +319,45 @@ export class SceneGraph {
     collectionId: string,
     value?: VariableValue
   ): Variable {
-    return Variables.createVariable(
-      this,
-      () => this.generateEntityId(),
-      name,
-      type,
-      collectionId,
-      value
-    )
+    return createVariable(this, () => this.generateEntityId(), name, type, collectionId, value)
   }
 
   createCollection(name: string): VariableCollection {
     // The collection and its default mode are both created before either is registered.
     const issued = new Set<string>()
-    return Variables.createCollection(this, () => this.generateEntityId(issued), name)
+    return createCollection(this, () => this.generateEntityId(issued), name)
   }
 
   createMode(collectionId: string, name: string, sourceModeId?: string): string | undefined {
-    return Variables.createMode(
-      this,
-      () => this.generateEntityId(),
-      collectionId,
-      name,
-      sourceModeId
-    )
+    return createMode(this, () => this.generateEntityId(), collectionId, name, sourceModeId)
   }
 
   removeCollection(id: string): void {
-    Variables.removeCollection(this, id)
+    removeCollection(this, id)
   }
 
   deleteCollection(id: string): void {
-    Variables.deleteCollection(this, id)
+    deleteCollection(this, id)
   }
 
   getNodeVariableModeId(nodeId: string, collectionId: string): string {
-    return Variables.getNodeVariableModeId(this, nodeId, collectionId)
+    return getNodeVariableModeId(this, nodeId, collectionId)
   }
 
   addMode(collectionId: string, modeId: string, name: string, sourceMode?: string): void {
-    Variables.addMode(this, collectionId, modeId, name, sourceMode)
+    addMode(this, collectionId, modeId, name, sourceMode)
   }
 
   removeMode(collectionId: string, modeId: string): void {
-    Variables.removeMode(this, collectionId, modeId)
+    removeMode(this, collectionId, modeId)
   }
 
   renameMode(collectionId: string, modeId: string, name: string): void {
-    Variables.renameMode(this, collectionId, modeId, name)
+    renameMode(this, collectionId, modeId, name)
   }
 
   setDefaultMode(collectionId: string, modeId: string): void {
-    Variables.setDefaultMode(this, collectionId, modeId)
+    setDefaultMode(this, collectionId, modeId)
   }
 
   resolveVariable(
@@ -338,57 +365,57 @@ export class SceneGraph {
     modeId?: string,
     visited?: Set<string>
   ): VariableLiteral | undefined {
-    return Variables.resolveVariable(this, variableId, modeId, visited)
+    return resolveVariable(this, variableId, modeId, visited)
   }
 
   resolveColorVariable(variableId: string): Color | undefined {
-    return Variables.resolveColorVariable(this, variableId)
+    return resolveColorVariable(this, variableId)
   }
 
   resolveNumberVariable(variableId: string): number | undefined {
-    return Variables.resolveNumberVariable(this, variableId)
+    return resolveNumberVariable(this, variableId)
   }
 
   resolveColorVariableForNode(nodeId: string, variableId: string): Color | undefined {
-    return Variables.resolveColorVariableForNode(this, nodeId, variableId)
+    return resolveColorVariableForNode(this, nodeId, variableId)
   }
 
   resolveNumberVariableForNode(nodeId: string, variableId: string): number | undefined {
-    return Variables.resolveNumberVariableForNode(this, nodeId, variableId)
+    return resolveNumberVariableForNode(this, nodeId, variableId)
   }
 
   resolveVariableForNode(nodeId: string, variableId: string): VariableLiteral | undefined {
-    return Variables.resolveVariableForNode(this, nodeId, variableId)
+    return resolveVariableForNode(this, nodeId, variableId)
   }
 
   resolveStringVariableForNode(nodeId: string, variableId: string): string | undefined {
-    return Variables.resolveStringVariableForNode(this, nodeId, variableId)
+    return resolveStringVariableForNode(this, nodeId, variableId)
   }
 
   getVariablesForCollection(collectionId: string): Variable[] {
-    return Variables.getVariablesForCollection(this, collectionId)
+    return getVariablesForCollection(this, collectionId)
   }
 
   getVariablesByType(type: VariableType): Variable[] {
-    return Variables.getVariablesByType(this, type)
+    return getVariablesByType(this, type)
   }
 
   /** Every variable but the deleted ones, which only their bindings still reach. */
   getLiveVariables(): Variable[] {
-    return Variables.liveVariables(this)
+    return liveVariables(this)
   }
 
   /** Every collection but the deleted ones. */
   getLiveCollections(): VariableCollection[] {
-    return Variables.liveCollections(this)
+    return liveCollections(this)
   }
 
   bindVariable(nodeId: string, field: string, variableId: string): void {
-    Variables.bindVariable(this, nodeId, field, variableId)
+    bindVariable(this, nodeId, field, variableId)
   }
 
   unbindVariable(nodeId: string, field: string): void {
-    Variables.unbindVariable(this, nodeId, field)
+    unbindVariable(this, nodeId, field)
   }
 
   getChildren(id: string): SceneNode[] {
@@ -512,12 +539,16 @@ export class SceneGraph {
       this.indexInstance(indexedAfter, node.id)
     }
   }
-  private registerNode(node: SceneNode, parentId: string | null): SceneNode {
+  private registerNode(
+    node: SceneNode,
+    parentId: string | null,
+    keys?: readonly (keyof SceneNode)[]
+  ): SceneNode {
     node.parentId = parentId
     this.nodes.set(node.id, node)
     if (node.type === 'CONNECTOR') this.connectorIds.add(node.id)
     this.sharedStyleIndex.added(node)
-    for (const observer of this.changeObservers) observer.created(node)
+    for (const observer of this.changeObservers) observer.created(node, keys)
     if (node.type === 'INSTANCE' && node.componentId) this.indexInstance(node.componentId, node.id)
     this.emitter.emit('node:created', node)
     return node
@@ -529,15 +560,28 @@ export class SceneGraph {
 
   createNode(type: NodeType, parentId: string, overrides: Partial<SceneNode> = {}): SceneNode {
     const node = createDefaultNode(() => this.generateEntityId(), type, overrides)
-    Object.assign(
-      node,
-      strokeLineChanges(node, overrides),
-      this.textName(newTextNameChanges(node, overrides), parentId)
-    )
+    let implied: Partial<SceneNode> | null = null
+    if (overrides.strokes !== undefined && overrides.strokes.length > 0) {
+      implied = strokeLineChanges(node, overrides)
+    }
+    if (node.type === 'TEXT') {
+      const named = this.textName(newTextNameChanges(node, overrides), parentId)
+      if (!isEmptyObject(named)) implied = implied ? { ...implied, ...named } : named
+    }
+    if (implied && !isEmptyObject(implied)) Object.assign(node, implied)
+    let keys: (keyof SceneNode)[] | undefined
+    if (this.changeObservers.size > 0) {
+      keys = Object.keys(overrides) as (keyof SceneNode)[]
+      if (implied) {
+        for (const key of Object.keys(implied) as (keyof SceneNode)[]) {
+          if (!keys.includes(key)) keys.push(key)
+        }
+      }
+    }
     const parent = this.nodes.get(parentId)
     this.willChangeNode(parent)
     if (parent) appendChildId(parent, node.id)
-    return this.registerNode(node, parentId)
+    return this.registerNode(node, parentId, keys)
   }
   createNodeWithId(
     id: string,
@@ -702,12 +746,13 @@ export class SceneGraph {
    */
   private impliedChanges(node: SceneNode, changes: Partial<SceneNode>): Partial<SceneNode> {
     const sized = this.isApplyingLayout ? changes : withGeneratedFrameSize(node, changes)
-    const implied = {
-      ...strokeLineChanges(node, sized),
-      ...layoutVersionChanges(node, sized),
-      ...this.textName(textNameChanges(node, sized), node.parentId)
-    }
-    return isEmptyObject(implied) ? sized : { ...sized, ...implied }
+    const stroke =
+      sized.strokes !== undefined || node.strokes.length > 0 ? strokeLineChanges(node, sized) : {}
+    const version = sized.layoutMode !== undefined ? layoutVersionChanges(node, sized) : {}
+    const named =
+      node.type === 'TEXT' ? this.textName(textNameChanges(node, sized), node.parentId) : {}
+    if (isEmptyObject(stroke) && isEmptyObject(version) && isEmptyObject(named)) return sized
+    return { ...sized, ...stroke, ...version, ...named }
   }
 
   /**
@@ -738,30 +783,45 @@ export class SceneGraph {
     absent: readonly (keyof SceneNode)[] = []
   ): void {
     const { id } = node
-    this.willChangeNode(node)
     // Include removed keys in cache invalidation and update notifications.
     if (absent.length) {
       changes = { ...changes }
       for (const key of absent) Reflect.set(changes, key, undefined)
     }
-
-    // Only clear absPosCache when layout-affecting properties change.
-    // Fills, strokes, effects, plugin data changes do NOT affect absolute position.
-    const affectsLayout = Object.keys(changes).some((k) => LAYOUT_AFFECTING_KEYS.has(k))
-    if (affectsLayout) this.absPosCache.clear()
-    const indexedBefore = indexedComponentId(node)
-    this.markEdited(node, Object.keys(changes))
+    const keys = Object.keys(changes) as (keyof SceneNode)[]
+    let normalized = false
     // Cache resets that change the node travel with the change, under the caller's own values,
     // so a layout put-back cannot drop their event.
     if (node.type === 'TEXT') {
       const resets = omitBy(textCacheInvalidationChanges(node, changes), (value, key) =>
         Object.is(node[key], value)
       )
-      changes = { ...resets, ...changes }
+      if (!isEmptyObject(resets)) {
+        changes = { ...resets, ...changes }
+        normalized = true
+      }
     }
     if (changes.vectorNetwork) {
       changes = { ...changes, vectorNetwork: normalizeVectorNetwork(changes.vectorNetwork) }
+      normalized = true
     }
+    let changedKeys = normalized ? (Object.keys(changes) as (keyof SceneNode)[]) : keys
+    if (
+      (changes.fills || changes.strokes || changes.effects) &&
+      Object.keys(node.boundVariables).length > 0 &&
+      !changedKeys.includes('boundVariables')
+    ) {
+      changedKeys = [...changedKeys, 'boundVariables']
+    }
+    this.willChangeNode(node, changedKeys)
+
+    // Only clear absPosCache when layout-affecting properties change.
+    // Fills, strokes, effects, plugin data changes do NOT affect absolute position.
+    const affectsLayout = keys.some((k) => LAYOUT_AFFECTING_KEYS.has(k))
+    if (affectsLayout) this.absPosCache.clear()
+    const indexedBefore = indexedComponentId(node)
+    // A write that supplies source metadata replaces it whole; editing the old one has no effect.
+    if (changes.source === undefined) this.markEdited(node, keys)
     this.layoutWrites?.record(
       node,
       changes,
@@ -783,7 +843,7 @@ export class SceneGraph {
     if (changes.effects) removeStaleBindings(node, 'effects', changes)
     // A bound paint written keeps what it was given until its variable's color changes.
     if ((changes.fills || changes.strokes) && !this.isApplyingImportedState)
-      Variables.recordWrittenBoundPaints(this, node, changes)
+      recordWrittenBoundPaints(this, node, changes)
   }
 
   /** Marks fields an edit changed, unless metadata is being restored or layout is writing them. */
@@ -847,7 +907,7 @@ export class SceneGraph {
 
     this.emitter.emit('node:reparented', nodeId, oldParentId, newParentId)
     // Bound paints show their variables in the modes the layer now sits in.
-    Variables.refreshMovedBoundPaints(this, nodeId, oldParentId)
+    refreshMovedBoundPaints(this, nodeId, oldParentId)
   }
 
   /**
@@ -873,8 +933,78 @@ export class SceneGraph {
     node.parentId = parentId
     this.absPosCache.clear()
     this.emitter.emit('node:reordered', childId, parentId, at, previousParentId)
-    if (previousParentId !== parentId)
-      Variables.refreshMovedBoundPaints(this, childId, previousParentId)
+    if (previousParentId !== parentId) refreshMovedBoundPaints(this, childId, previousParentId)
+  }
+
+  /**
+   * Reorders `parentId`'s children so `orderedIds` lead the list in that order, moving in any
+   * valid child from elsewhere and leaving unlisted children after them, in one pass with the
+   * events and parent updates `insertChildAt` emits, so a restored child list is not O(n²).
+   */
+  // eslint-disable-next-line complexity -- one pass verifies targets, simulates moves, and updates parents
+  reorderChildren(parentId: string, orderedIds: readonly string[]): void {
+    const parent = this.nodes.get(parentId)
+    if (!parent || orderedIds.length === 0) return
+    const targetSet = new Set<string>()
+    let valid = true
+    for (const childId of orderedIds) {
+      if (targetSet.has(childId) || !this.nodes.has(childId)) {
+        valid = false
+        break
+      }
+      targetSet.add(childId)
+    }
+    if (!valid) {
+      for (const [index, childId] of orderedIds.entries()) {
+        if (this.nodes.get(parentId)?.childIds[index] !== childId) {
+          this.insertChildAt(childId, parentId, index)
+        }
+      }
+      return
+    }
+    const original = parent.childIds.slice()
+    const placed = new Set<string>()
+    let next = 0
+    const currentChild = (): string | undefined => {
+      while (next < original.length && placed.has(original[next] ?? '')) next++
+      return original[next]
+    }
+    const moves: Array<{ node: SceneNode; at: number; previousParentId: string | null }> = []
+    for (const [index, childId] of orderedIds.entries()) {
+      if (childId !== currentChild()) {
+        const node = this.nodes.get(childId)
+        if (node) moves.push({ node, at: index, previousParentId: node.parentId })
+      }
+      placed.add(childId)
+    }
+    if (moves.length === 0) return
+    const oldParents = new Set<string>()
+    for (const move of moves) {
+      this.willChangeNode(move.node)
+      if (move.previousParentId) {
+        this.willChangeNode(this.nodes.get(move.previousParentId))
+        if (move.previousParentId !== parentId) oldParents.add(move.previousParentId)
+      }
+      this.willChangeNode(parent)
+    }
+    const movedIds = new Set<string>()
+    for (const move of moves) movedIds.add(move.node.id)
+    for (const oldParentId of oldParents) {
+      const oldParent = this.nodes.get(oldParentId)
+      if (oldParent) oldParent.childIds = oldParent.childIds.filter((id) => !movedIds.has(id))
+    }
+    const finalIds = [...orderedIds]
+    for (const id of original) if (!placed.has(id)) finalIds.push(id)
+    parent.childIds = finalIds
+    for (const move of moves) move.node.parentId = parentId
+    this.absPosCache.clear()
+    for (const move of moves) {
+      const { id } = move.node
+      this.emitter.emit('node:reordered', id, parentId, move.at, move.previousParentId)
+      if (move.previousParentId !== parentId) {
+        refreshMovedBoundPaints(this, id, move.previousParentId)
+      }
+    }
   }
 
   deleteNode(id: string): void {
@@ -899,6 +1029,45 @@ export class SceneGraph {
     this.sharedStyleIndex.removed(node)
     this.nodes.delete(id)
     this.emitter.emit('node:deleted', id, node.parentId)
+  }
+
+  /**
+   * Deletes `ids` and every layer under them in one pass, as `deleteNode` does one by one but
+   * filtering each surviving parent's child list once so a batch removal stays linear.
+   */
+  deleteNodes(ids: Iterable<string>): void {
+    const seen = new Set<string>()
+    const doomed: SceneNode[] = []
+    const collect = (id: string): void => {
+      if (seen.has(id) || id === this.rootId) return
+      const node = this.nodes.get(id)
+      if (!node) return
+      seen.add(id)
+      for (const childId of node.childIds) collect(childId)
+      doomed.push(node)
+    }
+    for (const id of ids) collect(id)
+    if (doomed.length === 0) return
+
+    const parents = new Set<SceneNode>()
+    for (const node of doomed) {
+      this.willChangeNode(node)
+      if (!node.parentId) continue
+      const parent = this.nodes.get(node.parentId)
+      this.willChangeNode(parent)
+      if (parent && !seen.has(parent.id)) parents.add(parent)
+    }
+    for (const parent of parents) {
+      parent.childIds = parent.childIds.filter((childId) => !seen.has(childId))
+    }
+    for (const node of doomed) {
+      const { id, parentId } = node
+      if (node.type === 'INSTANCE' && node.componentId) this.unindexInstance(node.componentId, id)
+      this.connectorIds.delete(id)
+      this.sharedStyleIndex.removed(node)
+      this.nodes.delete(id)
+      this.emitter.emit('node:deleted', id, parentId)
+    }
   }
 
   hitTest(px: number, py: number, scopeId?: string): SceneNode | null {
@@ -959,7 +1128,7 @@ export class SceneGraph {
     // as Figma's clone does (desktop 126), and its override records at its copies' new ids.
     remapCopiedReferences(this, ids)
     // A copy placed in other modes than its source shows its bound paints there, as a move does.
-    if (clone) Variables.refreshMovedBoundPaints(this, clone.id, this.nodes.get(sourceId)?.parentId)
+    if (clone) refreshMovedBoundPaints(this, clone.id, this.nodes.get(sourceId)?.parentId)
     return clone
   }
 
@@ -977,8 +1146,17 @@ export class SceneGraph {
     if (props.source) props.source = { ...props.source, id: null, orderKey: null }
     // A copy is a new design nobody has reviewed: Figma's duplicate and clone() drop the status.
     props.status = null
-    const clone = this.createNode(src.type, parentId, { ...props, ...overrides })
-    Variables.copyAppliedBoundPaints(src, clone)
+    Object.assign(props, overrides)
+    const clone = createNodeFromClonedProps(this.generateEntityId(), src.type, props)
+    if (clone.strokes.length > 0) {
+      const strokes = strokeLineChanges(clone, props)
+      if (!isEmptyObject(strokes)) Object.assign(clone, strokes)
+    }
+    const parent = this.nodes.get(parentId)
+    this.willChangeNode(parent)
+    if (parent) appendChildId(parent, clone.id)
+    this.registerNode(clone, parentId)
+    copyAppliedBoundPaints(src, clone)
     if (src.status) markSourceFieldsEdited(clone, ['status'])
     ids.set(src.id, clone.id)
 

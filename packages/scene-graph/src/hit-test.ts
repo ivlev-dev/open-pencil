@@ -1,9 +1,9 @@
 import { hitsConnectorLine } from './connectors/hit'
-import { getWorldMatrix, isTransformed } from './coordinate'
+import { isTransformed } from './coordinate'
 import type { SceneGraph } from './graph'
+import { containsInBox, containsPoint, hasTransformedAncestor } from './hit-test-geometry'
 import { paintOrder } from './layout/stacking'
 import { asMaskShape, isVisibleMask, maskRuns, type MaskRun } from './masks'
-import Matrix from './matrix'
 import { clipsChildren } from './node-defaults'
 import { hitsShape, strokeReach } from './outline/hit'
 import { paintShows } from './paints/shows'
@@ -46,50 +46,6 @@ function isTopLevel(graph: SceneGraph, node: SceneNode): boolean {
  */
 function ownsItsEmptyArea(graph: SceneGraph, node: SceneNode): boolean {
   return node.type === 'FRAME' && node.layoutMode !== 'NONE' && isTopLevel(graph, node)
-}
-
-function hasTransformedAncestor(
-  node: SceneNode,
-  graph: SceneGraph,
-  cache: Map<string, boolean>
-): boolean {
-  const cached = cache.get(node.id)
-  if (cached !== undefined) return cached
-  const parent = node.parentId ? graph.getNode(node.parentId) : undefined
-  const transformed =
-    isTransformed(node) || (parent ? hasTransformedAncestor(parent, graph, cache) : false)
-  cache.set(node.id, transformed)
-  return transformed
-}
-
-/** Whether the point lies in the node's box, grown by `pad` canvas units on every side. */
-function containsPoint(
-  px: number,
-  py: number,
-  node: SceneNode,
-  graph: SceneGraph,
-  transformCache: Map<string, boolean>,
-  pad = 0
-): boolean {
-  if (!hasTransformedAncestor(node, graph, transformCache)) {
-    const absolute = graph.getAbsolutePosition(node.id)
-    return (
-      px >= absolute.x - pad &&
-      px <= absolute.x + node.width + pad &&
-      py >= absolute.y - pad &&
-      py <= absolute.y + node.height + pad
-    )
-  }
-
-  const m = getWorldMatrix(node, graph)
-
-  const inv = Matrix.invert(m)
-  if (!inv) return false
-
-  const [localX, localY] = Matrix.mapPoints(inv, [px, py])
-  return (
-    localX >= -pad && localX <= node.width + pad && localY >= -pad && localY <= node.height + pad
-  )
 }
 
 /**
@@ -156,8 +112,7 @@ function hitTestTransparentContainer(
   if (child.type === 'GROUP') {
     // A group fits its layers, so a padded click on one at its edge falls just outside it. Its
     // resting box says nothing of where a timeline draws its layers, so those are asked each.
-    const at = on(walk, child, px, py)
-    if (!walk.drawn && !containsPoint(at.x, at.y, child, graph, walk.transformCache, walk.pad))
+    if (!walk.drawn && !containsPoint(px, py, child, graph, walk.transformCache, walk.pad))
       return null
     // A group has no area of its own, as in Figma: between its layers the click falls through to
     // whatever lies under the group.
@@ -168,9 +123,17 @@ function hitTestTransparentContainer(
   const childHit = hitTestChildren(graph, px, py, child.id, walk)
   if (childHit) return standIn(child, childHit, true)
 
-  const at = on(walk, child, px, py)
+  if (walk.drawn) {
+    const at = walk.drawn(child, { x: px, y: py })
+    if (
+      containsPoint(at.x, at.y, child, graph, walk.transformCache) &&
+      takesEmptyArea(graph, child, walk)
+    )
+      return child
+    return null
+  }
   if (
-    containsPoint(at.x, at.y, child, graph, walk.transformCache) &&
+    containsPoint(px, py, child, graph, walk.transformCache) &&
     takesEmptyArea(graph, child, walk)
   )
     return child
@@ -213,17 +176,20 @@ function insideMasks(
   return childIds.slice(run.start, run.maskedStart).some((id) => {
     const mask = graph.nodes.get(id)
     if (!mask) return false
-    const at = on(walk, mask, px, py)
+    const at = walk.drawn ? walk.drawn(mask, { x: px, y: py }) : null
+    const x = at ? at.x : px
+    const y = at ? at.y : py
     if (!CONTAINER_TYPES.has(mask.type)) {
-      return hitsLeaf(graph, at.x, at.y, asMaskShape(mask), walk.transformCache, 0)
+      return hitsLeaf(graph, x, y, asMaskShape(mask), walk.transformCache, 0)
     }
-    if (showsPaint(mask) && containsPoint(at.x, at.y, mask, graph, walk.transformCache)) return true
+    if (showsPaint(mask) && containsPoint(x, y, mask, graph, walk.transformCache)) return true
     const drawn: HitWalk = { ...walk, deep: true, pad: 0, locked: true }
     return hitTestChildren(graph, px, py, mask.id, drawn) !== null
   })
 }
 
 /** The topmost layer under the point among a container's children. */
+// eslint-disable-next-line complexity -- one hit walk handles masks, containers, connectors, and leaves
 function hitTestChildren(
   graph: SceneGraph,
   px: number,
@@ -234,6 +200,10 @@ function hitTestChildren(
   const parent = graph.nodes.get(parentId)
   if (!parent) return null
   const { transformCache, pad } = walk
+  // An untransformed child's absolute origin is its parent's plus its own x and y; computing it
+  // once per container keeps a hit walk over many siblings from looking up every child's chain.
+  const parentTransformed = hasTransformedAncestor(parent, graph, transformCache)
+  const parentAbsolute = parentTransformed ? null : graph.getAbsolutePosition(parent.id)
 
   if (clipsChildren(parent)) {
     const at = on(walk, parent, px, py)
@@ -241,32 +211,43 @@ function hitTestChildren(
   }
 
   const order = paintOrder(parent)
-  const runAt = maskRunCursor(graph, order)
-  // Each run's masks are tested once per query, however many siblings they mask.
-  const covered = new Map<MaskRun, boolean>()
-  const inside = (run: MaskRun | undefined) => {
-    if (!run) return true
-    let hit = covered.get(run)
-    if (hit === undefined) {
-      hit = insideMasks(graph, px, py, order, run, walk)
-      covered.set(run, hit)
+  let hasMask = false
+  for (const id of order) {
+    const child = graph.nodes.get(id)
+    if (child && isVisibleMask(child)) {
+      hasMask = true
+      break
     }
-    return hit
   }
+  const runAt = hasMask ? maskRunCursor(graph, order) : null
+  // Each run's masks are tested once per query, however many siblings they mask.
+  let covered: Map<MaskRun, boolean> | null = null
   for (let i = order.length - 1; i >= 0; i--) {
-    const run = runAt(i)
+    if (runAt) {
+      const run = runAt(i)
+      if (run) {
+        let hit = covered?.get(run)
+        if (hit === undefined) {
+          hit = insideMasks(graph, px, py, order, run, walk)
+          if (covered === null) covered = new Map()
+          covered.set(run, hit)
+        }
+        // Where its masks cut a layer away, a click falls through to what lies under it (Figma, live).
+        if (!hit) continue
+      }
+    }
     const child = graph.nodes.get(order[i])
     // A locked layer and everything in it are invisible to a press and to hover, as in Figma: a
     // click falls through to what lies under it, and a drag from it draws a marquee.
     if (!child || child.internalOnly || !child.visible || (child.locked && !walk.locked)) continue
-    // Where its masks cut a layer away, a click falls through to what lies under it (Figma, live).
-    if (!inside(run)) continue
-    const at = on(walk, child, px, py)
+    const at = walk.drawn ? walk.drawn(child, { x: px, y: py }) : null
+    const x = at ? at.x : px
+    const y = at ? at.y : py
     if (CONTAINER_TYPES.has(child.type)) {
       if (OPAQUE_CONTAINER_TYPES.has(child.type) && !walk.deep) {
         // A plain click takes an instance or component anywhere in its box, with a fill or
         // without, as in Figma.
-        if (containsPoint(at.x, at.y, child, graph, transformCache)) return child
+        if (containsPoint(x, y, child, graph, transformCache)) return child
         continue
       }
       const hit = hitTestTransparentContainer(graph, px, py, child, walk)
@@ -275,10 +256,16 @@ function hitTestChildren(
     }
 
     if (child.type === 'CONNECTOR') {
-      if (hitsConnectorLine(graph, child, at.x, at.y, pad)) return child
+      if (hitsConnectorLine(graph, child, x, y, pad)) return child
       continue
     }
-    if (hitsLeaf(graph, at.x, at.y, child, transformCache, pad)) return child
+    let absoluteX: number | undefined
+    let absoluteY: number | undefined
+    if (parentAbsolute !== null && !isTransformed(child)) {
+      absoluteX = parentAbsolute.x + child.x
+      absoluteY = parentAbsolute.y + child.y
+    }
+    if (hitsLeaf(graph, x, y, child, transformCache, pad, absoluteX, absoluteY)) return child
   }
 
   return null
@@ -294,12 +281,19 @@ function hitsLeaf(
   py: number,
   node: SceneNode,
   transformCache: Map<string, boolean>,
-  pad: number
+  pad: number,
+  absoluteX?: number,
+  absoluteY?: number
 ): boolean {
-  if (!containsPoint(px, py, node, graph, transformCache, pad + strokeReach(node))) return false
-  return (
-    hitsShape(graph, node, px, py, pad) ?? containsPoint(px, py, node, graph, transformCache, pad)
-  )
+  const reach = pad + strokeReach(node)
+  if (absoluteX !== undefined && absoluteY !== undefined) {
+    if (!containsInBox(px, py, node, absoluteX, absoluteY, reach)) return false
+  } else if (!containsPoint(px, py, node, graph, transformCache, reach)) return false
+  const hit = hitsShape(graph, node, px, py, pad)
+  if (hit !== null) return hit
+  return absoluteX !== undefined && absoluteY !== undefined
+    ? containsInBox(px, py, node, absoluteX, absoluteY, pad)
+    : containsPoint(px, py, node, graph, transformCache, pad)
 }
 
 export function hitTest(
@@ -357,8 +351,10 @@ function frameChildAt(
     if (child.locked && !locked) continue
     // A board, such as a top-level frame in a section, keeps its empty area as background.
     if (opensByItself(graph, child, framesOpen) && !ownsItsEmptyArea(graph, child)) continue
-    const at = on({ drawn }, child, px, py)
-    if (containsPoint(at.x, at.y, child, graph, transformCache)) return child
+    const at = drawn ? drawn(child, { x: px, y: py }) : null
+    const x = at ? at.x : px
+    const y = at ? at.y : py
+    if (containsPoint(x, y, child, graph, transformCache)) return child
   }
   return null
 }

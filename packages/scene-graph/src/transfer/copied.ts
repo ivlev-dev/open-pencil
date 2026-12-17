@@ -34,14 +34,22 @@ export interface CopiedReferenceOptions {
 }
 
 function swapPropertyIds(definitions: readonly ComponentPropertyDefinition[]): string[] {
-  return definitions
-    .filter((definition) => definition.type === 'INSTANCE_SWAP')
-    .map((definition) => definition.id)
+  const ids: string[] = []
+  for (const definition of definitions) {
+    if (definition.type === 'INSTANCE_SWAP') ids.push(definition.id)
+  }
+  return ids
 }
 
 /** The instance-swap properties `nodes` define, whose values name components. */
 export function instanceSwapPropertyIds(nodes: Iterable<SceneNode>): Set<string> {
-  return new Set([...nodes].flatMap((node) => swapPropertyIds(node.componentPropertyDefinitions)))
+  const ids = new Set<string>()
+  for (const node of nodes) {
+    for (const definition of node.componentPropertyDefinitions) {
+      if (definition.type === 'INSTANCE_SWAP') ids.add(definition.id)
+    }
+  }
+  return ids
 }
 
 /**
@@ -51,6 +59,7 @@ export function instanceSwapPropertyIds(nodes: Iterable<SceneNode>): Set<string>
  * whose references these replace, so a resolver can keep what it already pointed at. Only the
  * fields whose references change are returned: every write is an update collaboration sends.
  */
+// eslint-disable-next-line complexity -- resolves every reference kind a copied layer can hold
 export function resolvedReferences(
   node: SceneNode,
   previous: SceneNode,
@@ -62,43 +71,51 @@ export function resolvedReferences(
     ? resolve.component(node.componentId, previous.componentId)
     : null
   if (componentId !== node.componentId) changes.componentId = componentId
-  const overrides = remapInstanceOverrideState(node.instanceOverrides, {
-    node: (id) => resolve.layer(id, componentId),
-    variable: resolve.variable
-  })
-  if (!isEqual(overrides, node.instanceOverrides)) changes.instanceOverrides = overrides
-  const previousDefaults = new Map(
-    previous.componentPropertyDefinitions.map((definition) => [
-      definition.id,
-      definition.defaultValue
-    ])
-  )
-  const definitions = node.componentPropertyDefinitions.map((definition) =>
-    definition.type === 'INSTANCE_SWAP' && definition.defaultValue
-      ? {
-          ...definition,
-          defaultValue: resolve.component(
-            definition.defaultValue,
-            previousDefaults.get(definition.id) ?? null
-          )
-        }
-      : definition
-  )
-  if (!isEqual(definitions, node.componentPropertyDefinitions))
-    changes.componentPropertyDefinitions = definitions
-  const assignments = mapValues(node.componentPropertyAssignments, (value, id) =>
-    swapProperties.has(id)
-      ? resolve.component(value, previous.componentPropertyAssignments[id] ?? null)
-      : value
-  )
-  if (!isEqual(assignments, node.componentPropertyAssignments))
-    changes.componentPropertyAssignments = assignments
-  for (const field of ['connectorStart', 'connectorEnd'] as const) {
-    const endpoint = node[field]
-    const nodeId = endpoint?.nodeId ? resolve.endpoint(endpoint.nodeId) : null
-    if (endpoint && nodeId && nodeId !== endpoint.nodeId) changes[field] = { ...endpoint, nodeId }
+  if (node.instanceOverrides.self.size > 0 || node.instanceOverrides.descendants.size > 0) {
+    const overrides = remapInstanceOverrideState(node.instanceOverrides, {
+      node: (id) => resolve.layer(id, componentId),
+      variable: resolve.variable
+    })
+    if (!isEqual(overrides, node.instanceOverrides)) changes.instanceOverrides = overrides
   }
-  if (resolve.link) {
+  if (node.componentPropertyDefinitions.length > 0) {
+    const previousDefaults = new Map(
+      previous.componentPropertyDefinitions.map((definition) => [
+        definition.id,
+        definition.defaultValue
+      ])
+    )
+    const definitions = node.componentPropertyDefinitions.map((definition) =>
+      definition.type === 'INSTANCE_SWAP' && definition.defaultValue
+        ? {
+            ...definition,
+            defaultValue: resolve.component(
+              definition.defaultValue,
+              previousDefaults.get(definition.id) ?? null
+            )
+          }
+        : definition
+    )
+    if (!isEqual(definitions, node.componentPropertyDefinitions))
+      changes.componentPropertyDefinitions = definitions
+  }
+  if (swapProperties.size > 0 && Object.keys(node.componentPropertyAssignments).length > 0) {
+    const assignments = mapValues(node.componentPropertyAssignments, (value, id) =>
+      swapProperties.has(id)
+        ? resolve.component(value, previous.componentPropertyAssignments[id] ?? null)
+        : value
+    )
+    if (!isEqual(assignments, node.componentPropertyAssignments))
+      changes.componentPropertyAssignments = assignments
+  }
+  if (node.connectorStart || node.connectorEnd) {
+    for (const field of ['connectorStart', 'connectorEnd'] as const) {
+      const endpoint = node[field]
+      const nodeId = endpoint?.nodeId ? resolve.endpoint(endpoint.nodeId) : null
+      if (endpoint && nodeId && nodeId !== endpoint.nodeId) changes[field] = { ...endpoint, nodeId }
+    }
+  }
+  if (resolve.link && node.styleRuns.length > 0) {
     const styleRuns = remapStyleRunReferences(node.styleRuns, {
       variable: (id) => id,
       style: (id) => id,
@@ -133,13 +150,26 @@ export function remapCopiedReferences(
   }
   const copies = [...mappedIds.values()].flatMap((id) => graph.getNode(id) ?? [])
   const copiedSwaps = instanceSwapPropertyIds(copies)
+  const noSwaps: ReadonlySet<string> = new Set()
   for (const node of copies) {
     // An instance's swap property may be defined on a component the copy leaves behind.
-    const swapProperties = new Set([
-      ...copiedSwaps,
-      ...swapPropertyIds(componentPropertyDefinitions(graph, node))
-    ])
+    const ownDefinitions = node.type === 'INSTANCE' ? componentPropertyDefinitions(graph, node) : []
+    const ownSwaps = ownDefinitions.length > 0 ? swapPropertyIds(ownDefinitions) : []
+    let swapProperties: ReadonlySet<string> = copiedSwaps
+    if (ownSwaps.length > 0) {
+      swapProperties =
+        copiedSwaps.size > 0 ? new Set([...copiedSwaps, ...ownSwaps]) : new Set(ownSwaps)
+    } else if (swapProperties.size === 0) {
+      swapProperties = noSwaps
+    }
     const changes = resolvedReferences(node, node, resolve, swapProperties)
-    if (Object.keys(changes).length > 0) graph.updateNode(node.id, changes)
+    let hasChanges = false
+    for (const key in changes) {
+      if (Object.hasOwn(changes, key)) {
+        hasChanges = true
+        break
+      }
+    }
+    if (hasChanges) graph.updateNode(node.id, changes)
   }
 }

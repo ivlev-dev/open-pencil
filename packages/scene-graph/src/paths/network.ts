@@ -1,6 +1,6 @@
 import type { Vector } from '../primitives'
 import type { VectorNetwork, VectorRegion, VectorSegment, VectorVertex } from '../types'
-import { forEachChainStep, sideLeavingDirection, walkLoop } from './loop'
+import { sideLeavingDirection, walkLoop } from './loop'
 import type { PathSink } from './sink'
 
 export function addSegmentDirected(
@@ -32,10 +32,15 @@ function addChainFrom(
   segments: VectorSegment[],
   vertices: VectorVertex[]
 ): void {
-  path.moveTo(vertices[start].x, vertices[start].y)
-  forEachChainStep(start, chain, segments, (index, forward) =>
-    addSegmentDirected(path, segments[index], vertices, forward)
-  )
+  const startVertex = vertices[start]
+  path.moveTo(startVertex.x, startVertex.y)
+  let current = start
+  for (const index of chain) {
+    const seg = segments[index]
+    const forward = seg.start === current
+    current = forward ? seg.end : seg.start
+    addSegmentDirected(path, seg, vertices, forward)
+  }
 }
 
 /**
@@ -49,13 +54,47 @@ export function addLoopToPath(
   segments: VectorSegment[],
   vertices: VectorVertex[]
 ): void {
+  const length = loop.length
+  if (length === 0) return
+  const first = segments[loop[0]]
+  const second = length > 1 ? segments[loop[1]] : null
+  const secondMeetsStart =
+    second !== null && (second.start === first.start || second.end === first.start)
+  const secondMeetsEnd = second !== null && (second.start === first.end || second.end === first.end)
+  const start = second === null || secondMeetsEnd || !secondMeetsStart ? first.start : first.end
+
+  // A loop that runs unbroken from its start draws straight into the sink, without walking it
+  // into runs first.
+  let current = start
+  let continuous = true
+  for (let i = 0; i < length; i++) {
+    const seg = segments[loop[i]]
+    const forward = seg.start === current
+    if (!forward && seg.end !== current) {
+      continuous = false
+      break
+    }
+    current = forward ? seg.end : seg.start
+  }
+  if (continuous) {
+    const startVertex = vertices[start]
+    path.moveTo(startVertex.x, startVertex.y)
+    current = start
+    for (let i = 0; i < length; i++) {
+      const seg = segments[loop[i]]
+      const forward = seg.start === current
+      current = forward ? seg.end : seg.start
+      addSegmentDirected(path, seg, vertices, forward)
+    }
+    if (current === start) path.close()
+    return
+  }
+
   const { runs, closed } = walkLoop(loop, segments)
   for (const run of runs) {
     addChainFrom(path, run.start, run.segments, segments, vertices)
   }
-  if (closed) {
-    path.close()
-  }
+  if (closed) path.close()
 }
 
 /** A region's loops, one after another: the outline its fill rule fills. */
@@ -132,6 +171,40 @@ function drawCorner(path: PathSink, corner: RoundedCorner) {
  * `cornerRadius` when it has none, as Figma rounds a vector's corners. A chain that comes back to
  * where it started is closed, its last corner rounded too.
  */
+/**
+ * Draws a chain straight into the sink when no corner radius can round any of its vertices, so
+ * the common unrounded case builds no vertex order or corner closures. Returns whether it drew.
+ */
+function addChainWithoutCorners(
+  path: PathSink,
+  first: number,
+  chain: readonly number[],
+  segments: VectorSegment[],
+  vertices: VectorVertex[],
+  cornerRadius: number
+): boolean {
+  if (!(cornerRadius <= 0)) return false
+  const firstVertex = vertices[first]
+  if (!((firstVertex.cornerRadius ?? cornerRadius) <= 0)) return false
+  let current = first
+  for (const index of chain) {
+    const seg = segments[index]
+    current = seg.start === current ? seg.end : seg.start
+    if (!((vertices[current].cornerRadius ?? cornerRadius) <= 0)) return false
+  }
+  const closed = chain.length > 2 && current === first
+  path.moveTo(firstVertex.x, firstVertex.y)
+  current = first
+  for (const index of chain) {
+    const seg = segments[index]
+    const forward = seg.start === current
+    current = forward ? seg.end : seg.start
+    addSegmentDirected(path, seg, vertices, forward)
+  }
+  if (closed) path.close()
+  return true
+}
+
 function addChainToPath(
   path: PathSink,
   { start: first, segments: chain }: Chain,
@@ -139,6 +212,8 @@ function addChainToPath(
   vertices: VectorVertex[],
   cornerRadius: number
 ): void {
+  if (addChainWithoutCorners(path, first, chain, segments, vertices, cornerRadius)) return
+
   // The chain's vertices in drawing order; a closed chain ends where it started.
   const order = [first]
   for (const segIdx of chain) {
@@ -180,20 +255,117 @@ export function addOpenSegmentsToPath(
   vertices: VectorVertex[],
   cornerRadius = 0
 ): void {
-  const visited = new Set<number>()
-  const chains = buildChains(segments)
+  const { chains, visited, covered } = buildChainsWithGraph(segments)
 
   for (const chain of chains) {
-    for (const segIdx of chain.segments) visited.add(segIdx)
     addChainToPath(path, chain, segments, vertices, cornerRadius)
   }
 
-  for (let i = 0; i < segments.length; i++) {
-    if (visited.has(i)) continue
-    const seg = segments[i]
-    path.moveTo(vertices[seg.start].x, vertices[seg.start].y)
-    addSegmentDirected(path, seg, vertices, true)
+  if (covered < segments.length) {
+    for (let i = 0; i < segments.length; i++) {
+      if (visited[i] === 1) continue
+      const seg = segments[i]
+      path.moveTo(vertices[seg.start].x, vertices[seg.start].y)
+      addSegmentDirected(path, seg, vertices, true)
+    }
   }
+}
+
+interface BuiltChains {
+  chains: Chain[]
+  visited: Uint8Array
+  covered: number
+}
+
+function buildChainsWithGraph(segments: VectorSegment[]): BuiltChains {
+  const count = segments.length
+  const visited = new Uint8Array(count)
+  if (count === 0) return { chains: [], visited, covered: 0 }
+
+  let maxVertex = 0
+  for (let i = 0; i < count; i++) {
+    const seg = segments[i]
+    if (seg.start > maxVertex) maxVertex = seg.start
+    if (seg.end > maxVertex) maxVertex = seg.end
+  }
+  const vertexCount = maxVertex + 1
+  const counts = new Int32Array(vertexCount)
+  const order = new Int32Array(count * 2)
+  let orderLength = 0
+  for (let i = 0; i < count; i++) {
+    const seg = segments[i]
+    let vertex = seg.start
+    if (counts[vertex] === 0) order[orderLength++] = vertex
+    counts[vertex]++
+    vertex = seg.end
+    if (counts[vertex] === 0) order[orderLength++] = vertex
+    counts[vertex]++
+  }
+
+  const offsets = new Int32Array(vertexCount + 1)
+  let total = 0
+  for (let vertex = 0; vertex < vertexCount; vertex++) {
+    offsets[vertex] = total
+    total += counts[vertex]
+  }
+  offsets[vertexCount] = total
+
+  const degree1 = new Int32Array(orderLength)
+  let degree1Count = 0
+  for (let i = 0; i < orderLength; i++) {
+    const vertex = order[i]
+    if (counts[vertex] === 1) degree1[degree1Count++] = vertex
+  }
+
+  const indices = new Int32Array(total)
+  const fill = offsets.slice(0, vertexCount)
+  for (let i = 0; i < count; i++) {
+    const seg = segments[i]
+    indices[fill[seg.start]++] = i
+    indices[fill[seg.end]++] = i
+  }
+  // Reuse counts as the next-unvisited search position in each vertex's list.
+  for (let vertex = 0; vertex < vertexCount; vertex++) counts[vertex] = offsets[vertex]
+
+  const chains: Chain[] = []
+  let covered = 0
+  const appendFrom = (startVertex: number): void => {
+    let current = startVertex
+    let chain: number[] | null = null
+    for (;;) {
+      if (current > maxVertex) break
+      const end = offsets[current + 1]
+      let position = counts[current]
+      let nextSeg = -1
+      while (position < end) {
+        const candidate = indices[position++]
+        if (visited[candidate] === 0) {
+          nextSeg = candidate
+          break
+        }
+      }
+      counts[current] = position
+      if (nextSeg < 0) break
+      if (chain === null) chain = []
+      visited[nextSeg] = 1
+      covered++
+      chain.push(nextSeg)
+      const seg = segments[nextSeg]
+      current = seg.start === current ? seg.end : seg.start
+    }
+    if (chain !== null) {
+      // A lone segment keeps its stored direction, as a dash pattern runs from its start.
+      const start = chain.length === 1 ? segments[chain[0]].start : startVertex
+      chains.push({ start, segments: chain })
+    }
+  }
+  for (let i = 0; i < degree1Count; i++) appendFrom(degree1[i])
+  for (let i = 0; i < count; i++) {
+    if (covered === count) break
+    appendFrom(segments[i].start)
+  }
+
+  return { chains, visited, covered }
 }
 
 /**
@@ -207,51 +379,7 @@ export interface Chain {
 }
 
 export function buildChains(segments: VectorSegment[]): Chain[] {
-  if (segments.length === 0) return []
-
-  const adj = new Map<number, number[]>()
-  for (let i = 0; i < segments.length; i++) {
-    const s = segments[i]
-    const startList = adj.get(s.start) ?? []
-    startList.push(i)
-    adj.set(s.start, startList)
-
-    const endList = adj.get(s.end) ?? []
-    endList.push(i)
-    adj.set(s.end, endList)
-  }
-
-  const visited = new Set<number>()
-  const chains: Chain[] = []
-  // Open runs start at their ends; closed loops left over start wherever their first segment does,
-  // so every loop is one contour, not one per segment.
-  const degree1 = [...adj.entries()].filter(([, segs]) => segs.length === 1).map(([v]) => v)
-  const startVertices = [...degree1, ...segments.map((segment) => segment.start)]
-
-  for (const startVertex of startVertices) {
-    let current = startVertex
-    const chain: number[] = []
-
-    for (;;) {
-      const segs = adj.get(current)
-      if (!segs) break
-
-      const nextSeg = segs.find((s) => !visited.has(s))
-      if (nextSeg === undefined) break
-
-      visited.add(nextSeg)
-      chain.push(nextSeg)
-
-      const seg = segments[nextSeg]
-      current = seg.start === current ? seg.end : seg.start
-    }
-
-    // A lone segment keeps its stored direction, as a dash pattern runs from its start.
-    const start = chain.length === 1 ? segments[chain[0]].start : startVertex
-    if (chain.length > 0) chains.push({ start, segments: chain })
-  }
-
-  return chains
+  return buildChainsWithGraph(segments).chains
 }
 
 /** A stretch of a network's segments stroked as one contour, so its corners join. */

@@ -187,6 +187,99 @@ describe('cloneNodeProps fig import mode', () => {
   })
 })
 
+describe('cloneTree isolation', () => {
+  test('shares no mutable field between a clone and its source tree', () => {
+    const graph = new SceneGraph()
+    const page = pageId(graph)
+    const frame = graph.createNode('FRAME', page, { name: 'Frame', width: 200, height: 200 })
+    const rect = graph.createNode('RECTANGLE', frame.id, {
+      name: 'Child',
+      fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0, a: 1 }, visible: true, opacity: 1 }],
+      boundVariables: { 'fills/0/color': 'v1' },
+      source: {
+        format: 'fig',
+        id: 'source-id',
+        orderKey: 'a',
+        editedFields: ['fills'],
+        fig: {
+          rawSize: { x: 10, y: 10 },
+          rawTransform: null,
+          rawNodeFields: { nested: { deep: true } },
+          layout: null,
+          symbolOverrides: [],
+          componentPropAssignments: [],
+          hiddenSlotAssignments: [],
+          derivedSymbolData: [],
+          derivedSymbolDataLayoutVersion: null,
+          uniformScaleFactor: null
+        }
+      },
+      vectorNetwork: {
+        vertices: [
+          { x: 0, y: 0 },
+          { x: 10, y: 0 }
+        ],
+        segments: [{ start: 0, end: 1, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }],
+        regions: [{ windingRule: 'NONZERO', loops: [[0]] }]
+      },
+      textPathData: {
+        network: {
+          vertices: [{ x: 0, y: 0 }],
+          segments: [
+            { start: 0, end: 0, tangentStart: { x: 0, y: 0 }, tangentEnd: { x: 0, y: 0 } }
+          ],
+          regions: []
+        },
+        normalizedSize: { x: 1, y: 1 },
+        tValue: 0,
+        forward: true
+      },
+      instanceOverrides: {
+        self: new Map([['opacity', 0.5]]),
+        descendants: new Map([['child', new Map([['text', 'Hi']])]])
+      }
+    })
+    const clone = expectDefined(graph.cloneTree(frame.id, page), 'clone')
+    const clonedFrame = getNodeOrThrow(graph, clone.id)
+    const clonedRect = getNodeOrThrow(graph, clonedFrame.childIds[0] ?? '')
+
+    expect(clonedFrame.childIds).not.toBe(frame.childIds)
+    expect(clonedFrame.childIds[0]).not.toBe(rect.id)
+    expect(clonedRect).not.toBe(rect)
+    expect(clonedRect.fills).not.toBe(rect.fills)
+    expect(clonedRect.fills[0]).not.toBe(rect.fills[0])
+    expect(clonedRect.fills[0].color).not.toBe(rect.fills[0].color)
+    expect(clonedRect.fills[0].color.r).toBe(1)
+    expect(clonedRect.source).not.toBe(rect.source)
+    expect(clonedRect.source.fig).not.toBe(rect.source.fig)
+    expect(clonedRect.source.fig.rawNodeFields).not.toBe(rect.source.fig.rawNodeFields)
+    expect(clonedRect.source.editedFields).not.toBe(rect.source.editedFields)
+    expect(clonedRect.instanceOverrides).not.toBe(rect.instanceOverrides)
+    expect(clonedRect.instanceOverrides.self).not.toBe(rect.instanceOverrides.self)
+    expect(clonedRect.vectorNetwork).not.toBe(rect.vectorNetwork)
+    expect(clonedRect.vectorNetwork?.vertices).not.toBe(rect.vectorNetwork?.vertices)
+    expect(clonedRect.vectorNetwork?.segments[0].tangentStart).not.toBe(
+      rect.vectorNetwork?.segments[0].tangentStart
+    )
+    expect(clonedRect.vectorNetwork?.regions[0].loops).not.toBe(
+      rect.vectorNetwork?.regions[0].loops
+    )
+    expect(clonedRect.textPathData).not.toBe(rect.textPathData)
+    expect(clonedRect.textPathData?.network).not.toBe(rect.textPathData?.network)
+    expect(clonedRect.textPathData?.network.vertices[0]).not.toBe(
+      rect.textPathData?.network.vertices[0]
+    )
+    expect(clonedRect.textPathData?.normalizedSize).not.toBe(rect.textPathData?.normalizedSize)
+    expect(clonedRect.boundVariables).not.toBe(rect.boundVariables)
+
+    clonedRect.fills[0].color.r = 0
+    const clonedNested = clonedRect.source.fig.rawNodeFields.nested as { deep: boolean }
+    clonedNested.deep = false
+    expect(rect.fills[0].color.r).toBe(1)
+    expect((rect.source.fig.rawNodeFields.nested as { deep: boolean }).deep).toBe(true)
+  })
+})
+
 describe('cloneNodeProps coverage guard', () => {
   test('cloneNodeProps does not crash when array fields are undefined', () => {
     const graph = new SceneGraph()

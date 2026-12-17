@@ -10,11 +10,12 @@
 
 import { readGeometryBlob } from './geometry'
 import { cloneInstanceOverrideState } from './instances/overrides'
-import { createDefaultSourceMetadata } from './node-defaults'
+import { createDefaultSourceMetadata, sharedEmptyList, sharedEmptyRecord } from './node-defaults'
 import type { Color } from './primitives'
 import type {
   ArcData,
   ComponentPropertyDefinition,
+  ConnectorControlPoint,
   ConnectorEndpoint,
   Effect,
   DerivedTextGlyph,
@@ -25,8 +26,10 @@ import type {
   LayoutGrid,
   RelativeSize,
   SceneNode,
+  SourceMetadata,
   Stroke,
   StyleRun,
+  TextPathData,
   VectorNetwork,
   VectorRegion
 } from './types'
@@ -247,8 +250,16 @@ function copyGradientStop(gs: GradientStop): GradientStop {
   return { color: { ...gs.color }, position: gs.position }
 }
 
+function copyObjectItems<T extends object>(items: T[]): T[] {
+  return items.map((item) => ({ ...item }))
+}
+
+function copyNumberList(items: number[]): number[] {
+  return [...items]
+}
+
 function copySpread<T extends object>(arr: T[] | undefined): T[] {
-  return arr?.map((item) => ({ ...item })) ?? []
+  return arr?.length ? copyObjectItems(arr) : []
 }
 
 function copyPropertyDefs(
@@ -297,103 +308,204 @@ function copyArcData(a: ArcData): ArcData {
  */
 export type NodeCloneMode = 'deep' | 'fig-import'
 
-/** A text's line height and letter spacing, copied so a clone never shares them. */
-function copyTextLengths(src: SceneNode): Pick<SceneNode, 'lineHeight' | 'letterSpacing'> {
-  return {
-    lineHeight: src.lineHeight && { ...src.lineHeight },
-    letterSpacing: { ...src.letterSpacing }
-  }
-}
-
 /** A relative size, copied so a clone never shares it. */
 function copyRelativeSize(size: RelativeSize | null): RelativeSize | null {
   return size && { ...size }
 }
 
+function hasOwnKeys(record: object): boolean {
+  for (const key in record) if (Object.hasOwn(record, key)) return true
+  return false
+}
+
+function copyMarkedFills(value: Fill[]): Fill[] {
+  return markCopySource(value, copyFills(value))
+}
+
+function copyMarkedStrokes(value: Stroke[]): Stroke[] {
+  return markCopySource(value, copyStrokes(value))
+}
+
+function copyMarkedEffects(value: Effect[]): Effect[] {
+  return markCopySource(value, copyEffects(value))
+}
+
+function copyMarkedStyleRuns(value: StyleRun[]): StyleRun[] {
+  return markCopySource(value, copyStyleRuns(value))
+}
+
+function copySourceMetadataDeep(source: SourceMetadata): SourceMetadata {
+  const { fig } = source
+  return {
+    format: source.format,
+    id: source.id,
+    orderKey: source.orderKey,
+    editedFields:
+      source.editedFields.length > 0 ? [...source.editedFields] : sharedEmptyList<string>(),
+    fig: {
+      rawSize: fig.rawSize ? { ...fig.rawSize } : fig.rawSize,
+      rawTransform: fig.rawTransform ? { ...fig.rawTransform } : fig.rawTransform,
+      rawNodeFields: hasOwnKeys(fig.rawNodeFields)
+        ? structuredClone(fig.rawNodeFields)
+        : sharedEmptyRecord<unknown>(),
+      layout: fig.layout ? structuredClone(fig.layout) : fig.layout,
+      symbolOverrides:
+        fig.symbolOverrides.length > 0
+          ? structuredClone(fig.symbolOverrides)
+          : sharedEmptyList<unknown>(),
+      componentPropAssignments:
+        fig.componentPropAssignments.length > 0
+          ? structuredClone(fig.componentPropAssignments)
+          : sharedEmptyList<unknown>(),
+      hiddenSlotAssignments:
+        fig.hiddenSlotAssignments.length > 0
+          ? structuredClone(fig.hiddenSlotAssignments)
+          : sharedEmptyList<unknown>(),
+      derivedSymbolData:
+        fig.derivedSymbolData.length > 0
+          ? structuredClone(fig.derivedSymbolData)
+          : sharedEmptyList<unknown>(),
+      derivedSymbolDataLayoutVersion: fig.derivedSymbolDataLayoutVersion,
+      uniformScaleFactor: fig.uniformScaleFactor
+    }
+  }
+}
+
+function copyConnectorControlPoints(points: ConnectorControlPoint[]): ConnectorControlPoint[] {
+  return points.map((point) => ({ direction: point.direction, position: { ...point.position } }))
+}
+
+function copyTextPathData(data: TextPathData): TextPathData {
+  return {
+    network: cloneVectorNetwork(data.network),
+    normalizedSize: { ...data.normalizedSize },
+    tValue: data.tValue,
+    forward: data.forward,
+    ...(data.startSegment !== undefined ? { startSegment: data.startSegment } : {})
+  }
+}
+
+/** Copies `source`, sharing its frozen empty lists and records. */
+export function copySourceMetadataState(source: SourceMetadata): SourceMetadata {
+  const { fig } = source
+  return {
+    ...source,
+    editedFields:
+      source.editedFields.length > 0 ? [...source.editedFields] : sharedEmptyList<string>(),
+    fig: {
+      ...fig,
+      rawNodeFields: hasOwnKeys(fig.rawNodeFields)
+        ? { ...fig.rawNodeFields }
+        : sharedEmptyRecord<unknown>(),
+      symbolOverrides:
+        fig.symbolOverrides.length > 0 ? fig.symbolOverrides : sharedEmptyList<unknown>(),
+      componentPropAssignments:
+        fig.componentPropAssignments.length > 0
+          ? fig.componentPropAssignments
+          : sharedEmptyList<unknown>(),
+      hiddenSlotAssignments:
+        fig.hiddenSlotAssignments.length > 0
+          ? fig.hiddenSlotAssignments
+          : sharedEmptyList<unknown>(),
+      derivedSymbolData:
+        fig.derivedSymbolData.length > 0 ? fig.derivedSymbolData : sharedEmptyList<unknown>()
+    }
+  }
+}
+
+/**
+ * A snapshot of a layer's state: a shallow copy whose fields the graph edits in place — its child
+ * list, source metadata (with its raw payload record), and instance override maps — are copied,
+ * and whose empty lists and records are the shared frozen ones. Values the graph replaces whole
+ * are shared, as recording and rollback contract with scene values.
+ */
+export function copyNodeState(src: SceneNode): SceneNode {
+  return {
+    ...src,
+    childIds: src.childIds.length > 0 ? [...src.childIds] : sharedEmptyList<string>(),
+    source: copySourceMetadataState(src.source),
+    instanceOverrides: cloneInstanceOverrideState(src.instanceOverrides)
+  }
+}
+
+// eslint-disable-next-line complexity -- one copier covers every mutable node field
 export function cloneNodeProps(
   src: SceneNode,
   componentId: string | null,
   mode: NodeCloneMode = 'deep'
 ): Partial<SceneNode> {
-  const { id: _, parentId: _p, childIds: _c, ...rest } = src
+  const { id: _id, parentId: _parentId, childIds: _childIds, ...rest } = src
+  const props: Partial<SceneNode> = rest
+  if (componentId !== null) props.componentId = componentId
+  props.boundVariables = { ...src.boundVariables }
+  props.variableBindingScales = { ...src.variableBindingScales }
+  props.variableAssignmentScales = { ...src.variableAssignmentScales }
+  props.variableModes = { ...src.variableModes }
+  props.instanceOverrides = cloneInstanceOverrideState(src.instanceOverrides)
+  props.componentPropertyAssignments = { ...src.componentPropertyAssignments }
+  props.componentPropertyValues = { ...src.componentPropertyValues }
   if (mode === 'fig-import') {
-    return {
-      ...rest,
-      ...(componentId !== null ? { componentId } : {}),
-      source: createDefaultSourceMetadata(),
-      boundVariables: { ...src.boundVariables },
-      variableBindingScales: { ...src.variableBindingScales },
-      variableAssignmentScales: { ...src.variableAssignmentScales },
-      variableModes: { ...src.variableModes },
-      instanceOverrides: cloneInstanceOverrideState(src.instanceOverrides),
-      componentPropertyAssignments: { ...src.componentPropertyAssignments },
-
-      componentPropertyValues: { ...src.componentPropertyValues }
-    }
+    props.source = createDefaultSourceMetadata()
+    return props
   }
-  return {
-    ...rest,
-    ...(componentId !== null ? { componentId } : {}),
-    boundVariables: { ...src.boundVariables },
-    variableBindingScales: { ...src.variableBindingScales },
-    variableAssignmentScales: { ...src.variableAssignmentScales },
-    variableModes: { ...src.variableModes },
-    instanceOverrides: cloneInstanceOverrideState(src.instanceOverrides),
-    fills: copyOpt(src.fills, (value) => markCopySource(value, copyFills(value))),
-
-    strokes: copyOpt(src.strokes, (value) => markCopySource(value, copyStrokes(value))),
-    effects: copyOpt(src.effects, (value) => markCopySource(value, copyEffects(value))),
-    layoutGrids: copyOpt(src.layoutGrids, copyLayoutGrids),
-    guides: copyOpt(src.guides, (guides) => guides.map((guide) => ({ ...guide }))),
-    styleRuns: copyOpt(src.styleRuns, (value) => markCopySource(value, copyStyleRuns(value))),
-    // Generated instance descendants have no independent Figma provenance. Retaining the source
-    // component's opaque raw payload here duplicates megabytes of metadata per instance.
-    source: componentId === null ? structuredClone(src.source) : createDefaultSourceMetadata(),
-    dashPattern: copyOpt(src.dashPattern, (a) => [...a]),
-    fontVariations: copyOpt(src.fontVariations, (a) => a.map((v) => ({ ...v }))),
-    ...copyTextLengths(src),
-    fontFeatures: copyOpt(src.fontFeatures, (a) => a.map((v) => ({ ...v }))),
-    textParagraphs: copyOpt(src.textParagraphs, (a) => a.map((v) => ({ ...v }))),
-    textDecorationFills: copyOpt(src.textDecorationFills, copyFills),
-    fillGeometry: copyOpt(src.fillGeometry, copyGeometryPaths),
-    strokeGeometry: copyOpt(src.strokeGeometry, copyGeometryPaths),
-    gridTemplateColumns: copySpread(src.gridTemplateColumns),
-    gridTemplateRows: copySpread(src.gridTemplateRows),
-    componentPropertyDefinitions: copyPropertyDefs(src.componentPropertyDefinitions),
-    componentPropertyReferences: copySpread(src.componentPropertyReferences),
-    componentPropertyAssignments: { ...src.componentPropertyAssignments },
-    symbolLinks: copySpread(src.symbolLinks),
-    variantPropSpecs: copySpread(src.variantPropSpecs),
-    pluginData: copySpread(src.pluginData),
-    pluginRelaunchData: copySpread(src.pluginRelaunchData),
-    exportSettings: copySpread(src.exportSettings),
-    // A copy is a live layer, even of a main component kept for its instances.
-    deletedFrom: [],
-    // Generated instance descendants have no status of their own.
-    status: componentId === null ? src.status : null,
-    componentPropertyValues: { ...src.componentPropertyValues },
-    derivedLayout: src.derivedLayout ? { ...src.derivedLayout } : null,
-    arcData: src.arcData ? copyArcData(src.arcData) : null,
-    vectorNetwork: src.vectorNetwork ? cloneVectorNetwork(src.vectorNetwork) : null,
-    textPicture: src.textPicture ? new Uint8Array(src.textPicture) : null,
-    derivedTextGlyphs: src.derivedTextGlyphs
-      ? markCopySource(src.derivedTextGlyphs, copyDerivedGlyphs(src.derivedTextGlyphs) ?? [])
-      : null,
-    textPathData: src.textPathData ? structuredClone(src.textPathData) : null,
-    textPathBox: src.textPathBox ? { ...src.textPathBox } : null,
-    gridPosition: src.gridPosition ? { ...src.gridPosition } : null,
-    targetAspectRatio: src.targetAspectRatio ? { ...src.targetAspectRatio } : null,
-    relativeWidth: copyRelativeSize(src.relativeWidth),
-    relativeHeight: copyRelativeSize(src.relativeHeight),
-    slide: structuredClone(src.slide),
-    animation: structuredClone(src.animation),
-    keyframeTracks: structuredClone(src.keyframeTracks),
-    timeline: structuredClone(src.timeline),
-    motionPresets: structuredClone(src.motionPresets),
-    connectorStart: src.connectorStart ? copyConnectorEndpoint(src.connectorStart) : null,
-    connectorEnd: src.connectorEnd ? copyConnectorEndpoint(src.connectorEnd) : null,
-    connectorControlPoints: structuredClone(src.connectorControlPoints),
-    connectorCurveHandles: structuredClone(src.connectorCurveHandles),
-    connectorLabelPosition: src.connectorLabelPosition ? { ...src.connectorLabelPosition } : null
-  }
+  props.fills = copyOpt(src.fills, copyMarkedFills)
+  props.strokes = copyOpt(src.strokes, copyMarkedStrokes)
+  props.effects = copyOpt(src.effects, copyMarkedEffects)
+  props.layoutGrids = copyOpt(src.layoutGrids, copyLayoutGrids)
+  props.guides = copyOpt(src.guides, copyObjectItems)
+  props.styleRuns = copyOpt(src.styleRuns, copyMarkedStyleRuns)
+  // Generated instance descendants have no independent Figma provenance. Retaining the source
+  // component's opaque raw payload here duplicates megabytes of metadata per instance.
+  props.source =
+    componentId === null ? copySourceMetadataDeep(src.source) : createDefaultSourceMetadata()
+  props.dashPattern = copyOpt(src.dashPattern, copyNumberList)
+  props.fontVariations = copyOpt(src.fontVariations, copyObjectItems)
+  props.lineHeight = src.lineHeight && { ...src.lineHeight }
+  props.letterSpacing = { ...src.letterSpacing }
+  props.fontFeatures = copyOpt(src.fontFeatures, copyObjectItems)
+  props.textParagraphs = copyOpt(src.textParagraphs, copyObjectItems)
+  props.textDecorationFills = copyOpt(src.textDecorationFills, copyFills)
+  props.fillGeometry = copyOpt(src.fillGeometry, copyGeometryPaths)
+  props.strokeGeometry = copyOpt(src.strokeGeometry, copyGeometryPaths)
+  props.gridTemplateColumns = copySpread(src.gridTemplateColumns)
+  props.gridTemplateRows = copySpread(src.gridTemplateRows)
+  props.componentPropertyDefinitions = copyPropertyDefs(src.componentPropertyDefinitions)
+  props.componentPropertyReferences = copySpread(src.componentPropertyReferences)
+  props.symbolLinks = copySpread(src.symbolLinks)
+  props.variantPropSpecs = copySpread(src.variantPropSpecs)
+  props.pluginData = copySpread(src.pluginData)
+  props.pluginRelaunchData = copySpread(src.pluginRelaunchData)
+  props.exportSettings = copySpread(src.exportSettings)
+  // A copy is a live layer, even of a main component kept for its instances.
+  props.deletedFrom = []
+  // Generated instance descendants have no status of their own.
+  props.status = componentId === null ? src.status : null
+  props.derivedLayout = src.derivedLayout ? { ...src.derivedLayout } : null
+  props.arcData = src.arcData ? copyArcData(src.arcData) : null
+  props.vectorNetwork = src.vectorNetwork ? cloneVectorNetwork(src.vectorNetwork) : null
+  props.textPicture = src.textPicture ? new Uint8Array(src.textPicture) : null
+  props.derivedTextGlyphs = src.derivedTextGlyphs
+    ? markCopySource(src.derivedTextGlyphs, copyDerivedGlyphs(src.derivedTextGlyphs) ?? [])
+    : null
+  props.textPathData = src.textPathData ? copyTextPathData(src.textPathData) : null
+  props.textPathBox = src.textPathBox ? { ...src.textPathBox } : null
+  props.gridPosition = src.gridPosition ? { ...src.gridPosition } : null
+  props.targetAspectRatio = src.targetAspectRatio ? { ...src.targetAspectRatio } : null
+  props.relativeWidth = copyRelativeSize(src.relativeWidth)
+  props.relativeHeight = copyRelativeSize(src.relativeHeight)
+  props.slide = src.slide ? structuredClone(src.slide) : null
+  props.animation = src.animation ? structuredClone(src.animation) : null
+  props.keyframeTracks = hasOwnKeys(src.keyframeTracks) ? structuredClone(src.keyframeTracks) : {}
+  props.timeline = src.timeline ? structuredClone(src.timeline) : null
+  props.motionPresets = src.motionPresets.length > 0 ? structuredClone(src.motionPresets) : []
+  props.connectorStart = src.connectorStart ? copyConnectorEndpoint(src.connectorStart) : null
+  props.connectorEnd = src.connectorEnd ? copyConnectorEndpoint(src.connectorEnd) : null
+  props.connectorControlPoints = copyConnectorControlPoints(src.connectorControlPoints)
+  props.connectorCurveHandles = src.connectorCurveHandles
+    ? structuredClone(src.connectorCurveHandles)
+    : null
+  props.connectorLabelPosition = src.connectorLabelPosition
+    ? { ...src.connectorLabelPosition }
+    : null
+  return props
 }

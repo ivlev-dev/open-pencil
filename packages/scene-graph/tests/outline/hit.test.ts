@@ -2,8 +2,9 @@ import { describe, expect, test } from 'bun:test'
 
 import type { SceneNode } from '@open-pencil/scene-graph'
 import { getAxisAlignedWorldBounds } from '@open-pencil/scene-graph/coordinate'
+import { strokeReach } from '@open-pencil/scene-graph/outline'
 
-import { curve, fill, PAD, setup, straight, stroke } from '../helpers/outline'
+import { contoursBlob, curve, fill, PAD, setup, straight, stroke } from '../helpers/outline'
 
 describe('a stroked shape without a fill', () => {
   test('is hit on its curve and within 3.5 px of the stroke band, not inside its box', () => {
@@ -273,4 +274,171 @@ test('text is left to its box', () => {
   const { add, hits } = setup()
   const text = add('TEXT', { width: 100, height: 20, text: 'Label' })
   expect(hits(text, 50, 10)).toBeNull()
+})
+
+describe('analytic fills on rectangles and ellipses', () => {
+  test('hit a rounded rectangle inside, on its edge, and within the pad, not outside its corners', () => {
+    const { add, hits } = setup()
+    const box = add('RECTANGLE', {
+      width: 100,
+      height: 80,
+      cornerRadius: 20,
+      fills: [fill()]
+    })
+    expect(hits(box, 50, 40, 0)).toBe(true)
+    expect(hits(box, 0, 40, 0)).toBe(true)
+    expect(hits(box, 1, 1, 0)).toBe(false)
+    expect(hits(box, 1, 1)).toBe(false)
+    expect(hits(box, 4, 4)).toBe(true)
+    expect(hits(box, -1, 40, 0)).toBe(false)
+    expect(hits(box, -1, 40, 2)).toBe(true)
+    expect(hits(box, -4, 40, 2)).toBe(false)
+  })
+
+  test('respect independent corners and fitted radii', () => {
+    const { add, hits } = setup()
+    const sharp = add('RECTANGLE', {
+      width: 100,
+      height: 80,
+      independentCorners: true,
+      topLeftRadius: 0,
+      topRightRadius: 20,
+      fills: [fill()]
+    })
+    expect(hits(sharp, 1, 1, 0)).toBe(true)
+    expect(hits(sharp, 99, 1, 0)).toBe(false)
+
+    const pill = add('RECTANGLE', {
+      width: 100,
+      height: 100,
+      cornerRadius: 100,
+      fills: [fill()]
+    })
+    // Fitted to a 50 px circle: its corner is far from the box corner, the middle of its top edge is on it.
+    expect(hits(pill, 50, 1, 0)).toBe(true)
+    expect(hits(pill, 1, 1, 0)).toBe(false)
+    expect(hits(pill, 50, 50, 0)).toBe(true)
+  })
+
+  test('test a rotated and flipped rounded rectangle where it draws', () => {
+    const { add, hits } = setup()
+    const box = add('RECTANGLE', {
+      x: 100,
+      y: 100,
+      width: 100,
+      height: 20,
+      rotation: 90,
+      cornerRadius: 4,
+      fills: [fill()]
+    })
+    expect(hits(box, 150, 70, 0)).toBe(true)
+    expect(hits(box, 110, 110, 0)).toBe(false)
+
+    const sharpCorner = add('RECTANGLE', {
+      x: 300,
+      y: 200,
+      width: 60,
+      height: 40,
+      independentCorners: true,
+      topLeftRadius: 0,
+      topRightRadius: 12,
+      fills: [fill()]
+    })
+    expect(hits(sharpCorner, 330, 220, 0)).toBe(true)
+    expect(hits(sharpCorner, 301, 201, 0)).toBe(true)
+    expect(hits(sharpCorner, 359, 201, 0)).toBe(false)
+  })
+
+  test('hit a whole ellipse by its curve, not its box corners', () => {
+    const { add, hits } = setup()
+    const ellipse = add('ELLIPSE', { width: 200, height: 100, fills: [fill()] })
+    expect(hits(ellipse, 100, 50, 0)).toBe(true)
+    expect(hits(ellipse, 100, 0, 0)).toBe(true)
+    expect(hits(ellipse, 100, 0, 2)).toBe(true)
+    expect(hits(ellipse, 0, 0, 0)).toBe(false)
+    expect(hits(ellipse, 100, -2, 0)).toBe(false)
+    expect(hits(ellipse, 100, -2, 3)).toBe(true)
+    expect(hits(ellipse, 100, -6, 3)).toBe(false)
+  })
+
+  test('falls back to an outline for a partial ellipse and a shape with saved geometry', () => {
+    const { add, hits } = setup()
+    const arc = add('ELLIPSE', {
+      width: 100,
+      height: 100,
+      fills: [fill()],
+      arcData: { startingAngle: 0, endingAngle: Math.PI * 2, innerRadius: 0 }
+    })
+    expect(hits(arc, 50, 50, 0)).toBe(true)
+    const saved = add('ELLIPSE', {
+      width: 100,
+      height: 100,
+      fills: [fill()],
+      fillGeometry: [
+        {
+          windingRule: 'NONZERO',
+          commandsBlob: contoursBlob([
+            [
+              [0, 0],
+              [100, 0],
+              [100, 100],
+              [0, 100]
+            ]
+          ])
+        }
+      ]
+    })
+    expect(hits(saved, 50, 50, 0)).toBe(true)
+  })
+})
+
+describe('empty shapes and stroke reach', () => {
+  test('shapes without showing paints never hit, while text stays box-tested', () => {
+    const { add, hits } = setup()
+    for (const type of [
+      'RECTANGLE',
+      'ROUNDED_RECTANGLE',
+      'ELLIPSE',
+      'POLYGON',
+      'STAR',
+      'LINE'
+    ] as const) {
+      const shape = add(type, { width: 100, height: 100 })
+      expect(hits(shape, 50, 50), type).toBe(false)
+    }
+    const hidden = add('RECTANGLE', {
+      width: 100,
+      height: 100,
+      fills: [fill({ visible: false })],
+      strokes: [stroke(4, 'CENTER', { opacity: 0 })]
+    })
+    expect(hits(hidden, 50, 50)).toBe(false)
+  })
+
+  test('a layer with no strokes reaches nowhere', () => {
+    const { add } = setup()
+    const box = add('RECTANGLE', { width: 100, height: 100, fills: [fill()] })
+    expect(strokeReach(box)).toBe(0)
+    const hidden = add('RECTANGLE', {
+      width: 100,
+      height: 100,
+      strokes: [stroke(10, 'OUTSIDE', { visible: false })]
+    })
+    expect(strokeReach(hidden)).toBe(0)
+    const stroked = add('RECTANGLE', { width: 100, height: 100, strokes: [stroke(10, 'OUTSIDE')] })
+    expect(strokeReach(stroked)).toBe(10)
+  })
+
+  test('a filled shape with a stroke still takes the outline path for both', () => {
+    const { add, hits } = setup()
+    const box = add('RECTANGLE', {
+      width: 100,
+      height: 100,
+      fills: [fill()],
+      strokes: [stroke(4, 'INSIDE')]
+    })
+    expect(hits(box, 50, 50, 0)).toBe(true)
+    expect(hits(box, 1, 50, 0)).toBe(true)
+    expect(hits(box, 101, 50, 0)).toBe(false)
+  })
 })

@@ -94,16 +94,24 @@ export function deserializeInstanceOverrideState(state: unknown): InstanceOverri
   return { self, descendants }
 }
 
+/** Copies an override value, leaving primitives as they are (they need no isolation). */
+function cloneOverrideValue(value: unknown): unknown {
+  return value !== null && typeof value === 'object' ? structuredClone(value) : value
+}
+
 export function cloneInstanceOverrideState(state: InstanceOverrideState): InstanceOverrideState {
-  return {
-    self: new Map([...state.self].map(([field, value]) => [field, structuredClone(value)])),
-    descendants: new Map(
-      [...state.descendants].map(([id, fields]) => [
-        id,
-        new Map([...fields].map(([field, value]) => [field, structuredClone(value)]))
-      ])
-    )
+  if (state.self.size === 0 && state.descendants.size === 0) {
+    return { self: new Map(), descendants: new Map() }
   }
+  const self = new Map<InstanceOverrideField, unknown>()
+  for (const [field, value] of state.self) self.set(field, cloneOverrideValue(value))
+  const descendants = new Map<string, Map<InstanceOverrideField, unknown>>()
+  for (const [id, fields] of state.descendants) {
+    const copy = new Map<InstanceOverrideField, unknown>()
+    for (const [field, value] of fields) copy.set(field, cloneOverrideValue(value))
+    descendants.set(id, copy)
+  }
+  return { self, descendants }
 }
 
 export interface InstanceOverrideReferenceMapper {
@@ -147,7 +155,7 @@ export function remapInstanceOverrideState(
   references: InstanceOverrideReferenceMapper
 ): InstanceOverrideState {
   const remapValue = (field: string, value: unknown): unknown => {
-    if (typeof value !== 'string') return structuredClone(value)
+    if (typeof value !== 'string') return cloneOverrideValue(value)
     if (field === 'componentId' || field === 'sourceComponentId') return references.node(value)
     if (overriddenBindingField(field) !== null) return references.variable(value) ?? null
     return value

@@ -42,10 +42,13 @@ export type DocumentRecordKind = 'variable' | 'collection'
 
 /** Hears about nodes as an edit adds and changes them, synchronously and before each change. */
 export interface NodeChangeObserver {
-  /** A node is about to change and is still as it was. */
-  before: (node: SceneNode) => void
-  /** A node was just added. */
-  created: (node: SceneNode) => void
+  /**
+   * A node is about to change and is still as it was. `keys` names the fields the write sets
+   * where the graph knows them, so a recorder can compare those rather than every field.
+   */
+  before: (node: SceneNode, keys?: readonly (keyof SceneNode)[]) => void
+  /** A node was just added; `keys` names the fields its creation set, where known. */
+  created: (node: SceneNode, keys?: readonly (keyof SceneNode)[]) => void
   /** A node is about to take a preview's changes, which no history keeps. */
   previewed?: (node: SceneNode) => void
   /**

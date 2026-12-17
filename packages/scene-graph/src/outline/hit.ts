@@ -2,12 +2,13 @@ import { compact } from 'es-toolkit'
 
 import { arrowCapOverflow, isArrowCap, lineStrokeEnds } from '../arrow-caps'
 import { getWorldMatrix } from '../coordinate'
+import { nodeCornerRadii } from '../corners'
 import { strokeWeightOf } from '../geometry'
 import type { SceneGraph } from '../graph'
 import Matrix from '../matrix'
 import { paintShows } from '../paints/shows'
 import type { Vector } from '../primitives'
-import type { SceneNode, Stroke } from '../types'
+import type { Fill, SceneNode, Stroke } from '../types'
 import { hitsArrowHeads } from './heads'
 import { containsByWinding, distanceToLines, distanceToSegment } from './point'
 import { shapeOutline, type OutlineArea, type ShapeOutline } from './shapes'
@@ -28,18 +29,30 @@ function hitWeight(node: SceneNode, stroke: Stroke): number {
   return Number.isFinite(weight) ? weight : node.strokeWeight
 }
 
+/** Whether any paint in the list shows anything. */
+function hasShowingPaint(paints: readonly Fill[]): boolean {
+  for (const paint of paints) {
+    if (paintShows(paint)) return true
+  }
+  return false
+}
+
 /** The farthest a layer's clickable strokes reach outside its box, in its own units. */
 export function strokeReach(node: SceneNode): number {
+  if (node.strokes.length === 0) return 0
   let reach = 0
+  let hitStrokes: Stroke[] | null = null
   for (const stroke of node.strokes) {
     if (!paintShows(stroke)) continue
+    if (hitStrokes === null) hitStrokes = []
+    hitStrokes.push(stroke)
     const weight = hitWeight(node, stroke)
     // A line's stroke lies a full weight to one side of it.
     const side = node.type === 'LINE' || stroke.align === 'OUTSIDE'
     reach = Math.max(reach, side ? weight : weight / 2)
   }
+  if (hitStrokes === null) return 0
   // Arrow heads reach past the stroke.
-  const hitStrokes = node.strokes.filter(paintShows)
   return Math.max(reach, arrowCapOverflow(hitStrokes, node.strokeCap, node.vectorNetwork))
 }
 
@@ -330,6 +343,161 @@ function strokeHits(node: SceneNode, stroke: Stroke, probe: Probe, pad: number):
   })
 }
 
+/** Squared distance from a point to a segment. */
+function distanceSquaredToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const lengthSquared = dx * dx + dy * dy
+  const t =
+    lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared))
+  const qx = px - (ax + t * dx)
+  const qy = py - (ay + t * dy)
+  return qx * qx + qy * qy
+}
+
+/**
+ * Whether a point within a rounded rectangle's own coordinates lies inside it or within `pad` of
+ * its edge, the same fill area `rectangleContour` outlines (quarters of the fitted corner radii).
+ */
+// eslint-disable-next-line complexity -- four corners and four sides of a rounded rectangle
+function hitsRoundedRect(node: SceneNode, x: number, y: number, pad: number): boolean {
+  const w = node.width
+  const h = node.height
+  if (x < -pad || x > w + pad || y < -pad || y > h + pad) return false
+  const [tl, tr, br, bl] = nodeCornerRadii(node)
+  if (x >= 0 && x <= w && y >= 0 && y <= h) {
+    const outsideCorner =
+      (tl > 0 && x < tl && y < tl && (x - tl) * (x - tl) + (y - tl) * (y - tl) > tl * tl) ||
+      (tr > 0 &&
+        x > w - tr &&
+        y < tr &&
+        (x - (w - tr)) * (x - (w - tr)) + (y - tr) * (y - tr) > tr * tr) ||
+      (br > 0 &&
+        x > w - br &&
+        y > h - br &&
+        (x - (w - br)) * (x - (w - br)) + (y - (h - br)) * (y - (h - br)) > br * br) ||
+      (bl > 0 &&
+        x < bl &&
+        y > h - bl &&
+        (x - bl) * (x - bl) + (y - (h - bl)) * (y - (h - bl)) > bl * bl)
+    if (!outsideCorner) return true
+  }
+  const padSquared = pad * pad
+  if (
+    distanceSquaredToSegment(x, y, tl, 0, w - tr, 0) <= padSquared ||
+    distanceSquaredToSegment(x, y, w, tr, w, h - br) <= padSquared ||
+    distanceSquaredToSegment(x, y, w - br, h, bl, h) <= padSquared ||
+    distanceSquaredToSegment(x, y, 0, h - bl, 0, tl) <= padSquared
+  )
+    return true
+  const inCorner = (
+    cx: number,
+    cy: number,
+    radius: number,
+    left: boolean,
+    top: boolean
+  ): boolean => {
+    if (radius <= 0) return false
+    if (left ? x > cx : x < cx) return false
+    if (top ? y > cy : y < cy) return false
+    const dx = x - cx
+    const dy = y - cy
+    const reach = radius + pad
+    return dx * dx + dy * dy <= reach * reach
+  }
+  return (
+    inCorner(tl, tl, tl, true, true) ||
+    inCorner(w - tr, tr, tr, false, true) ||
+    inCorner(w - br, h - br, br, false, false) ||
+    inCorner(bl, h - bl, bl, true, false)
+  )
+}
+
+/**
+ * Squared distance from a point outside an axis-aligned ellipse centred on the origin to the
+ * ellipse's edge, solved from the closest point's Lagrange multiplier.
+ */
+function distanceSquaredToEllipse(px: number, py: number, rx: number, ry: number): number {
+  const a2 = rx * rx
+  const b2 = ry * ry
+  const equation = (t: number): number => {
+    const tx = (rx * px) / (t + a2)
+    const ty = (ry * py) / (t + b2)
+    return tx * tx + ty * ty - 1
+  }
+  let low = 0
+  let high = Math.max(rx * Math.abs(px), ry * Math.abs(py), Math.max(a2, b2))
+  while (equation(high) > 0) high *= 2
+  // f is decreasing on (0, ∞): bisect to the multiplier whose closest point is on the curve.
+  for (let step = 0; step < 24; step++) {
+    const mid = (low + high) / 2
+    if (equation(mid) > 0) low = mid
+    else high = mid
+  }
+  const t = (low + high) / 2
+  const dx = (px * t) / (a2 + t)
+  const dy = (py * t) / (b2 + t)
+  return dx * dx + dy * dy
+}
+
+/** Whether a point within a whole ellipse's own coordinates lies inside it or within `pad` of it. */
+function hitsWholeEllipse(node: SceneNode, x: number, y: number, pad: number): boolean {
+  const rx = node.width / 2
+  const ry = node.height / 2
+  const dx = x - rx
+  const dy = y - ry
+  const nx = dx / rx
+  const ny = dy / ry
+  if (nx * nx + ny * ny <= 1) return true
+  if (rx === ry) {
+    const reach = rx + pad
+    return dx * dx + dy * dy <= reach * reach
+  }
+  if (Math.abs(dx) > rx + pad || Math.abs(dy) > ry + pad) return false
+  return distanceSquaredToEllipse(dx, dy, rx, ry) <= pad * pad
+}
+
+/** Whether a shape with no outline can report a miss without building its outline. */
+function hasFixedOutline(type: SceneNode['type']): boolean {
+  return (
+    type === 'RECTANGLE' ||
+    type === 'ROUNDED_RECTANGLE' ||
+    type === 'ELLIPSE' ||
+    type === 'POLYGON' ||
+    type === 'STAR' ||
+    type === 'LINE'
+  )
+}
+
+/** The analytic hit test for a filled rectangle or whole ellipse, or null for the outline path. */
+function hitsAnalyticFill(
+  graph: SceneGraph,
+  node: SceneNode,
+  px: number,
+  py: number,
+  pad: number
+): boolean | null {
+  if (node.width <= 0 || node.height <= 0) return null
+  if (node.type === 'RECTANGLE' || node.type === 'ROUNDED_RECTANGLE') {
+    const point = localPoint(graph, node, px, py)
+    return point ? hitsRoundedRect(node, point.x, point.y, pad) : false
+  }
+  if (node.type === 'ELLIPSE' && node.arcData === null && node.fillGeometry.length === 0) {
+    const point = localPoint(graph, node, px, py)
+    return point ? hitsWholeEllipse(node, point.x, point.y, pad) : false
+  }
+  return null
+}
+
 /**
  * Whether a click at the canvas point lands on the shape, as in Figma: inside the area a
  * clickable fill covers, or on the band a clickable stroke draws, either grown by `pad` canvas
@@ -343,10 +511,20 @@ export function hitsShape(
   py: number,
   pad = 0
 ): boolean | null {
+  const showingFill = hasShowingPaint(node.fills)
+  const showingStroke = hasShowingPaint(node.strokes)
+  if (!showingFill && !showingStroke) {
+    return hasFixedOutline(node.type) ? false : null
+  }
+  // Rectangles and whole ellipses have exact analytic fills, so a click on one needs no flattened
+  // outline; strokes, arcs, and saved geometry still take the outline path below.
+  if (showingFill && !showingStroke) {
+    const analytic = hitsAnalyticFill(graph, node, px, py, pad)
+    if (analytic !== null) return analytic
+  }
   const tolerance = pad > 0 ? Math.min(DEFAULT_TOLERANCE, pad / 4) : DEFAULT_TOLERANCE
   const probe = probeNode(graph, node, px, py, tolerance)
   if (!probe) return null
-  const fills = node.fills.filter(paintShows)
-  if (fills.length > 0 && probe.closed && (probe.inside || probe.edgeWithin(pad))) return true
+  if (showingFill && probe.closed && (probe.inside || probe.edgeWithin(pad))) return true
   return node.strokes.some((stroke) => paintShows(stroke) && strokeHits(node, stroke, probe, pad))
 }

@@ -33,6 +33,16 @@ export function isSharedEmpty(value: unknown): boolean {
   return value === EMPTY_LIST || value === EMPTY_RECORD
 }
 
+/** The shared frozen empty list a layer uses for an empty list field. */
+export function sharedEmptyList<T>(): T[] {
+  return EMPTY_LIST
+}
+
+/** The shared frozen empty record a layer uses for an empty record field. */
+export function sharedEmptyRecord<V>(): Record<string, V> {
+  return EMPTY_RECORD
+}
+
 /**
  * `source` with its empty lists and records swapped for the shared ones, as a new metadata object
  * when any is swapped, so the caller's is left as it was. The metadata object and its `fig`
@@ -357,12 +367,16 @@ export function createDefaultNode(
   const defaults = sharedDefaultFields(type)
   const node: SceneNode = { ...defaults, id: generateId(), ...overrides }
   for (const field of LIST_FIELDS) {
-    Reflect.set(node, field, sharedList<unknown>(overrides[field]))
+    if (field in overrides) Reflect.set(node, field, sharedList<unknown>(overrides[field]))
   }
   for (const field of RECORD_FIELDS) {
-    Reflect.set(node, field, sharedRecord<unknown>(overrides[field]))
+    if (field in overrides) Reflect.set(node, field, sharedRecord<unknown>(overrides[field]))
   }
-  node.fills = overrides.fills ? sharedList(overrides.fills) : defaultFills(type)
+  if ('fills' in overrides) {
+    node.fills = overrides.fills ? sharedList(overrides.fills) : defaultFills(type)
+  } else if (type === 'TEXT') {
+    node.fills = defaultFills(type)
+  }
   node.source = overrides.source
     ? withSharedEmpties(overrides.source)
     : createDefaultSourceMetadata()
@@ -375,6 +389,47 @@ export function createDefaultNode(
   if (node.motionPresets === defaults.motionPresets) {
     node.motionPresets = []
   }
+  return node
+}
+
+function hasAnyKey(record: object): boolean {
+  for (const key in record) if (Object.hasOwn(record, key)) return true
+  return false
+}
+
+/**
+ * Turns a complete set of cloned node props (from `cloneNodeProps`) into a node without
+ * copying the defaults over it: the props already hold every field, and only the shared empty
+ * collections and metadata normalization a new node gets are applied.
+ */
+export function createNodeFromClonedProps(
+  id: string,
+  type: NodeType,
+  props: Partial<SceneNode>
+): SceneNode {
+  const node = props as SceneNode
+  node.id = id
+  node.type = type
+  node.parentId = null
+  node.childIds = sharedEmptyList()
+  for (const field of LIST_FIELDS) {
+    if (field === 'childIds') continue
+    const value: unknown = node[field]
+    if (value === undefined || (Array.isArray(value) && value.length === 0)) {
+      Reflect.set(node, field, sharedEmptyList())
+    }
+  }
+  for (const field of RECORD_FIELDS) {
+    const value: unknown = node[field]
+    if (value === undefined || (typeof value === 'object' && value !== null && !hasAnyKey(value))) {
+      Reflect.set(node, field, sharedEmptyRecord())
+    }
+  }
+  const fills: unknown = node.fills
+  if (fills === undefined || (Array.isArray(fills) && fills.length === 0)) {
+    node.fills = node.type === 'TEXT' ? defaultFills(node.type) : sharedEmptyList()
+  }
+  node.source = withSharedEmpties(node.source)
   return node
 }
 

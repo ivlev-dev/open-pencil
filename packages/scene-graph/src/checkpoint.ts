@@ -1,5 +1,6 @@
 import { isEqual } from 'es-toolkit'
 
+import { copyNodeState } from './copy'
 import type { SceneGraph } from './graph'
 import { createSceneMutationImpact, recordSceneMutations } from './mutation-impact'
 import type { SceneNode, Variable, VariableCollection } from './types'
@@ -34,7 +35,7 @@ export function captureGraphCheckpoint(graph: SceneGraph) {
   const variableRefs = new Map(graph.variables)
   const collectionRefs = new Map(graph.variableCollections)
   const snapshot = structuredClone({
-    nodes: graph.nodes,
+    nodes: new Map<string, SceneNode>(),
     variables: graph.variables,
     variableCollections: graph.variableCollections,
     instanceIndex: graph.instanceIndex,
@@ -44,6 +45,7 @@ export function captureGraphCheckpoint(graph: SceneGraph) {
     figSchemaDeflated: graph.figSchemaDeflated,
     documentColorSpace: graph.documentColorSpace
   })
+  for (const [id, node] of graph.nodes) snapshot.nodes.set(id, copyNodeState(node))
   // Atomic property tools cannot edit assets. Retain existing buffers, not copies of every bitmap.
   const images = new Map(graph.images)
 
@@ -89,7 +91,7 @@ export function captureGraphCheckpoint(graph: SceneGraph) {
 
   function restore() {
     const failedNodes = new Map(graph.nodes)
-    restoreObjects(graph.nodes, snapshot.nodes, nodeRefs)
+    restoreObjects(graph.nodes, snapshot.nodes, nodeRefs, copyNodeState)
     restoreObjects(graph.variables, snapshot.variables, variableRefs)
     restoreObjects(graph.variableCollections, snapshot.variableCollections, collectionRefs)
     restoreMap(graph.instanceIndex, structuredClone(snapshot.instanceIndex))
@@ -120,7 +122,8 @@ export function captureGraphCheckpoint(graph: SceneGraph) {
 function restoreObjects<T extends object>(
   target: Map<string, T>,
   snapshot: Map<string, T>,
-  refs: Map<string, T>
+  refs: Map<string, T>,
+  copy: (saved: T) => T = (saved) => structuredClone(saved)
 ) {
   target.clear()
   for (const [id, saved] of snapshot) {
@@ -129,7 +132,7 @@ function restoreObjects<T extends object>(
     for (const key of Object.keys(original) as (keyof T)[]) {
       if (!(key in saved)) Reflect.deleteProperty(original, key)
     }
-    Object.assign(original, structuredClone(saved))
+    Object.assign(original, copy(saved))
     target.set(id, original)
   }
 }
@@ -226,7 +229,7 @@ export function captureTouchedCheckpoint(graph: SceneGraph): TouchedCheckpoint {
 
   /** Copies a node as the edit found it: the original object, should the edit have replaced it. */
   function copy(node: SceneNode) {
-    nodes.set(node.id, structuredClone(nodeRefs.get(node.id) ?? node))
+    nodes.set(node.id, copyNodeState(nodeRefs.get(node.id) ?? node))
   }
 
   const skipped = (node: SceneNode) => nodes.has(node.id) || created.has(node.id)
@@ -370,13 +373,13 @@ export function captureTouchedCheckpoint(graph: SceneGraph): TouchedCheckpoint {
   function restore() {
     stop()
     const { removed, readded } = restoreNodeMap()
-    for (const [id, copy] of nodes) {
+    for (const [id, saved] of nodes) {
       const original = nodeRefs.get(id)
       if (!original) continue
       for (const key of Object.keys(original)) {
-        if (!Object.hasOwn(copy, key)) Reflect.deleteProperty(original, key)
+        if (!Object.hasOwn(saved, key)) Reflect.deleteProperty(original, key)
       }
-      Object.assign(original, structuredClone(copy))
+      Object.assign(original, copyNodeState(saved))
     }
     restoreCopied(graph.variables, variables, variableRefs)
     restoreCopied(graph.variableCollections, variableCollections, collectionRefs)
