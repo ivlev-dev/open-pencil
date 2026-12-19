@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import { groupBy } from 'es-toolkit'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 /**
  * The whole records of the slot content Figma keeps on the internal canvas: each content frame
@@ -15,17 +15,17 @@ export function savedSlotContent(
   const internal = new Set(
     headers.flatMap((header) =>
       header.type === 'CANVAS' && header.internalOnly && header.guid
-        ? [guidToString(header.guid)]
+        ? [guidString(header.guid)]
         : []
     )
   )
   // Records without a parent group under '', which no record's GUID spells.
   const children = groupBy(headers, (header) =>
-    header.parentIndex ? guidToString(header.parentIndex.guid) : ''
+    header.parentIndex ? guidString(header.parentIndex.guid) : ''
   )
   const subtree = (header: NodeChange): NodeChange[] => [
     whole(header),
-    ...(header.guid ? (children[guidToString(header.guid)] ?? []) : []).flatMap(subtree)
+    ...(header.guid ? (children[guidString(header.guid)] ?? []) : []).flatMap(subtree)
   ]
   return [...internal].flatMap((canvas) =>
     (children[canvas] ?? [])

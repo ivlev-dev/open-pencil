@@ -21,7 +21,10 @@ export function stringToFigmaAxisTag(axis: string): number | undefined {
   )
 }
 
+const EMPTY_VARIATIONS: FontVariation[] = []
+
 export function convertFontVariations(nc: NodeChange): FontVariation[] {
+  if (!nc.fontVariations?.length) return EMPTY_VARIATIONS
   const result: FontVariation[] = []
   for (const variation of nc.fontVariations ?? []) {
     if (typeof variation.value !== 'number') continue

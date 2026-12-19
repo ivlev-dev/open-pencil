@@ -1,3 +1,4 @@
+import { guidString } from '#fig/document/guid'
 import { mapValues, omit, pickBy } from 'es-toolkit/object'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
@@ -6,7 +7,6 @@ import type {
   VariableAliasValue,
   VariableDataEntry
 } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import {
   EFFECT_BINDING_PROPERTIES,
   effectBindableProperties,
@@ -94,10 +94,19 @@ function modeledEffectBindings(effects: readonly KiwiEffect[]): ModeledEffectBin
   })
 }
 
+const EFFECT_VARIABLE_KEYS = Object.values(EFFECT_VARIABLE_FIELDS)
+
+/** Whether any effect sets a variable on one of the properties a model keeps. */
+export function hasEffectVariableBindings(effects: readonly KiwiEffect[]): boolean {
+  for (const effect of effects)
+    for (const key of EFFECT_VARIABLE_KEYS) if (effect[key] != null) return true
+  return false
+}
+
 export function effectBindingsFromKiwi(effects: readonly KiwiEffect[]): Record<string, string> {
-  if (effects.length === 0) return {}
+  if (!hasEffectVariableBindings(effects)) return {}
   return Object.fromEntries(
-    modeledEffectBindings(effects).map(({ field, guid }) => [field, guidToString(guid)])
+    modeledEffectBindings(effects).map(({ field, guid }) => [field, guidString(guid)])
   )
 }
 
@@ -110,7 +119,7 @@ function isUnitMultiplier(multiplier: number): boolean {
 export function effectBindingScalesFromKiwi(
   effects: readonly KiwiEffect[] = []
 ): Record<string, number> {
-  if (effects.length === 0) return {}
+  if (!hasEffectVariableBindings(effects)) return {}
   return Object.fromEntries(
     modeledEffectBindings(effects)
       .filter(({ multiplier }) => !isUnitMultiplier(multiplier))
@@ -126,6 +135,14 @@ export function effectBindingScales(
   scales: Readonly<Partial<Record<string, number>>> = {},
   savedInstanceScale = 1
 ): Partial<Record<string, number>> {
+  let hasEffect = false
+  for (const field in scales) {
+    if (Object.hasOwn(scales, field) && effectBindingTarget(field)) {
+      hasEffect = true
+      break
+    }
+  }
+  if (!hasEffect) return {}
   return pickBy(
     mapValues(
       pickBy(scales, (_, field) => !!effectBindingTarget(field)),

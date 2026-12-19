@@ -7,7 +7,12 @@ import { paintColor, solidPaintColor } from '../paints/solid'
 import type { Color } from '../primitives'
 import type { CharacterStyleOverride, Fill, SceneNode, Stroke } from '../types'
 import { paintBindingTarget, type PaintBindingList } from './fields'
-import { collectionsResolving, getNodeExplicitVariableModeId } from './resolution'
+import {
+  collectionsResolving,
+  createNodeVariableResolver,
+  getNodeExplicitVariableModeId,
+  type NodeBindingResolver
+} from './resolution'
 import { subtreeNodes } from './subtree'
 
 /**
@@ -70,14 +75,10 @@ function sameColor(a: Color, b: Color): boolean {
  * refreshes a bound paint whenever one of them changes, even to a mode giving the same color.
  */
 function explicitModes(
-  graph: SceneGraph,
-  node: SceneNode,
+  reader: NodeBindingResolver,
   variableId: string
 ): Record<string, string | null> {
-  const modes: Record<string, string | null> = {}
-  for (const collectionId of collectionsResolving(graph, [variableId]))
-    modes[collectionId] = getNodeExplicitVariableModeId(graph, node.id, collectionId)
-  return modes
+  return reader.explicitModes(variableId)
 }
 
 /** Whether the color a binding last applied is stale: another color, or set in other modes. */
@@ -208,18 +209,29 @@ function writePaints(graph: SceneGraph, node: SceneNode, changes: PaintLists): v
 /**
  * Writes into each bound paint the color its variable gives the layer now, where that differs
  * from the color last applied, or wherever `forced` says, and records what each binding gives.
+ * With `only`, only that paint field is looked at, as binding one field does.
  */
-function refresh(graph: SceneGraph, node: SceneNode, forced: (field: string) => boolean): void {
+function refresh(
+  graph: SceneGraph,
+  node: SceneNode,
+  forced: (field: string) => boolean,
+  only?: string
+): void {
   let fills: Fill[] | undefined
   let strokes: Stroke[] | undefined
+  const reader = createNodeVariableResolver(graph, node.id)
   for (const bound of boundPaints(node)) {
-    const color = graph.resolveColorVariableForNode(node.id, bound.variableId)
+    if (only !== undefined && bound.field !== only) continue
+    const color = reader.color(bound.variableId)
     const paint = node[bound.list].at(bound.index)
     if (!color || !paint) continue
-    const modes = explicitModes(graph, node, bound.variableId)
-    const stale = staleApplied(node, bound, paint, color, modes)
+    const modes = explicitModes(reader, bound.variableId)
+    if (!forced(bound.field) && !staleApplied(node, bound, paint, color, modes)) {
+      recordApplied(node, bound, color, modes)
+      continue
+    }
     recordApplied(node, bound, color, modes)
-    if ((!forced(bound.field) && !stale) || showsColor(paint, color)) continue
+    if (showsColor(paint, color)) continue
     if (bound.list === 'fills') {
       fills ??= copyFills(node.fills)
       applyVariableColor(fills[bound.index], color)
@@ -245,10 +257,11 @@ export function refreshedRunFills(
   style: CharacterStyleOverride
 ): Fill[] | null {
   let fills: Fill[] | undefined
+  const reader = createNodeVariableResolver(graph, nodeId)
   for (const [field, variableId] of Object.entries(style.boundVariables ?? {})) {
     const target = paintBindingTarget(field)
     const paint = target?.list === 'fills' ? style.fills?.at(target.index) : undefined
-    const color = paint && variableId && graph.resolveColorVariableForNode(nodeId, variableId)
+    const color = paint && variableId && reader.color(variableId)
     if (!target || !paint || !color || showsColor(paint, color)) continue
     fills ??= copyFills(style.fills ?? [])
     applyVariableColor(fills[target.index], color)
@@ -264,13 +277,13 @@ const ALL_FORCED = (): boolean => true
  * opacity, once that color differs from the one last applied, discarding edits made since, as
  * Figma refreshes them when a variable's value or a layer's mode changes.
  */
-export function refreshBoundPaints(graph: SceneGraph, node: SceneNode): void {
-  if (hasBoundPaints(node)) refresh(graph, node, NONE_FORCED)
+export function refreshBoundPaints(graph: SceneGraph, node: SceneNode, forced = false): void {
+  if (hasBoundPaints(node)) refresh(graph, node, forced ? ALL_FORCED : NONE_FORCED)
 }
 
 /** Gives one bound paint its variable's color for the layer, as binding it does in Figma. */
 export function applyBoundPaintColor(graph: SceneGraph, node: SceneNode, field: string): void {
-  if (paintBindingTarget(field)) refresh(graph, node, (bound) => bound === field)
+  if (paintBindingTarget(field)) refresh(graph, node, ALL_FORCED, field)
 }
 
 /**
@@ -297,10 +310,12 @@ export function recordWrittenBoundPaints(
   node: SceneNode,
   written: PaintLists
 ): void {
+  const reader = createNodeVariableResolver(graph, node.id)
   for (const bound of boundPaints(node)) {
     if (!written[bound.list]) continue
-    const color = graph.resolveColorVariableForNode(node.id, bound.variableId)
-    if (color) recordApplied(node, bound, color, explicitModes(graph, node, bound.variableId))
+    const color = reader.color(bound.variableId)
+    if (!color) continue
+    recordApplied(node, bound, color, explicitModes(reader, bound.variableId))
   }
 }
 
@@ -367,6 +382,7 @@ export function keepCopyBoundPaints(
   updates: Partial<SceneNode>
 ): void {
   const bindings = updates.boundVariables ?? target.boundVariables
+  const reader = createNodeVariableResolver(graph, target.id)
   for (const list of PAINT_LISTS) {
     // A paint the component binds anew keeps its own paint otherwise, but takes the new color.
     if (!updates[list] && reboundPaint(target, bindings, list))
@@ -384,9 +400,9 @@ export function keepCopyBoundPaints(
         paint.color = { ...own.color }
         paint.opacity = own.opacity
       }
-      const color = graph.resolveColorVariableForNode(target.id, variableId)
+      const color = reader.color(variableId)
       if (!color) return
-      const modes = explicitModes(graph, target, variableId)
+      const modes = explicitModes(reader, variableId)
       if (!keeps || staleApplied(target, bound, own, color, modes)) applyVariableColor(paint, color)
       recordApplied(target, bound, color, modes)
     })

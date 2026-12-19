@@ -1,6 +1,8 @@
+import { guidString } from '#fig/document/guid'
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { idOf, parentIdOf } from '../instance-overrides/source-index'
 
@@ -19,13 +21,13 @@ export function inheritFromAncestors(node: NodeChange, ancestors: readonly NodeC
   if (!definitions) return
   node.componentPropDefs = definitions.map((definition) => {
     if (!definition.parentPropDefId) return definition
-    const id = guidToString(definition.parentPropDefId)
+    const id = guidString(definition.parentPropDefId)
     for (const ancestor of ancestors) {
       const matches = (
         (ancestor.componentPropDefs as LinkedPropertyDefinition[] | undefined) ?? []
-      ).filter((candidate) => candidate.id && guidToString(candidate.id) === id)
+      ).filter((candidate) => candidate.id && guidString(candidate.id) === id)
       if (matches.length > 1) throw new Error(`Ambiguous parent property ${id}`)
-      if (matches.length === 1) return { ...structuredClone(matches[0]), ...definition }
+      if (matches.length === 1) return { ...cloneRecord(matches[0]), ...definition }
     }
     throw new Error(`Missing parent property ${id}`)
   })
@@ -39,7 +41,7 @@ export function linkedPropertyCopies(node: NodeChange): Map<string, string> {
   const copies = new Map<string, string>()
   for (const definition of (node.componentPropDefs as LinkedPropertyDefinition[] | undefined) ?? [])
     if (definition.id && definition.parentPropDefId)
-      copies.set(guidToString(definition.id), guidToString(definition.parentPropDefId))
+      copies.set(guidString(definition.id), guidString(definition.parentPropDefId))
   return copies
 }
 

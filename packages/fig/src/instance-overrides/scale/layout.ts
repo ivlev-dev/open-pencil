@@ -1,3 +1,5 @@
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 
 import { LAYOUT_DISTANCE_FIELDS } from '../fields'
@@ -96,6 +98,6 @@ export function applyInstanceLayoutScale(root: InstanceOccurrence, source: NodeC
   }
   for (const field of SCALED_FIELDS) {
     const value = source[field]
-    if (value !== undefined) Object.assign(root.properties, { [field]: structuredClone(value) })
+    if (value !== undefined) Object.assign(root.properties, { [field]: cloneRecord(value) })
   }
 }

@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import * as v from 'valibot'
 
 import type { NodeChange, PluginData, PluginRelaunchData } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type {
   ExportSetting,
   PluginDataEntry,
@@ -18,6 +18,7 @@ import {
   shapeTrackOfData,
   type KeyframeTrack
 } from '@open-pencil/scene-graph/motion'
+import { sharedEmptyRecord } from '@open-pencil/scene-graph/node-defaults'
 import {
   hasPluginData,
   OPEN_PENCIL_PLUGIN_DATA,
@@ -36,7 +37,7 @@ import {
   variableConsumptionEntries,
   referencesVariable
 } from './variable/bindings'
-import { effectBindingsFromKiwi } from './variable/effects'
+import { effectBindingsFromKiwi, hasEffectVariableBindings } from './variable/effects'
 import { staticVariableData } from './variable/expression'
 
 const { boundVariables, exportSettings, libraryLayer, librarySource, shapeTrack, textPathBox } =
@@ -51,16 +52,32 @@ const NATIVE_EXPORT_FORMATS: Record<string, ExportFormatId> = {
   DOTLOTTIE: 'dotlottie'
 }
 
+const entriesByArray = new WeakMap<object, Map<string, { value: string; pluginID: string }>>()
+
+/** OpenPencil's first entry for `key` in a record's plugin data, indexed once per entry list. */
+function pluginEntryFor(
+  entries: NodeChange['pluginData'] | undefined,
+  key: string
+): { value: string; pluginID: string } | undefined {
+  if (!entries?.length) return undefined
+  let byKey = entriesByArray.get(entries)
+  if (!byKey) {
+    byKey = new Map()
+    for (const entry of entries) {
+      if (entry.pluginID !== OPEN_PENCIL_PLUGIN_ID) continue
+      if (!byKey.has(entry.key)) byKey.set(entry.key, entry)
+    }
+    entriesByArray.set(entries, byKey)
+  }
+  return byKey.get(key)
+}
+
 /** An OpenPencil plugin-data value on a record read from a `.fig` file. */
 export function readNodeChangePluginData<T>(
   nc: Pick<NodeChange, 'pluginData'>,
   field: PluginDataField<T>
 ): T | undefined {
-  return field.decode(
-    nc.pluginData?.find(
-      (entry) => entry.pluginID === OPEN_PENCIL_PLUGIN_ID && entry.key === field.key
-    )?.value
-  )
+  return field.decode(pluginEntryFor(nc.pluginData, field.key)?.value)
 }
 
 export function applyExportSettingsPluginData(
@@ -113,7 +130,7 @@ export function applyShapeTrackPluginData(
   const track = node.keyframeTracks[SHAPE_ADDRESS] as KeyframeTrack | undefined
   const fileId = (id: string) => {
     const guid = varIdToGuid?.get(id)
-    return guid ? guidToString(guid) : id
+    return guid ? guidString(guid) : id
   }
   const data = track && shapeTrackData(track, fileId)
   if (data || hasPluginData(node.pluginData, shapeTrack))
@@ -130,21 +147,19 @@ export function extractTextPathBox(nc: NodeChange): Rect | null {
   return readNodeChangePluginData(nc, textPathBox) ?? null
 }
 
-const EMPTY_BOUND_VARIABLES: Record<string, string> = {}
+const EMPTY_BOUND_VARIABLES: Record<string, string> = sharedEmptyRecord<string>()
 
 /** The stored bindings, or undefined for none; an empty object decodes to none without valibot. */
 function readBoundVariablesPluginData(nc: NodeChange): Record<string, string> | undefined {
-  for (const entry of nc.pluginData ?? []) {
-    if (entry.pluginID !== OPEN_PENCIL_PLUGIN_ID || entry.key !== boundVariables.key) continue
-    const value: unknown = entry.value
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      let count = 0
-      for (const key in value) if (Object.hasOwn(value, key)) count++
-      if (count === 0) return undefined
-    }
-    return readNodeChangePluginData(nc, boundVariables)
+  const entry = pluginEntryFor(nc.pluginData, boundVariables.key)
+  if (!entry) return undefined
+  const value: unknown = entry.value
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    let count = 0
+    for (const key in value) if (Object.hasOwn(value, key)) count++
+    if (count === 0) return undefined
   }
-  return undefined
+  return boundVariables.decode(entry.value)
 }
 
 function hasEntries(record: Record<string, string>): boolean {
@@ -170,8 +185,12 @@ function addStoredBindings(
   }
 }
 
-function addConsumptionBindings(nc: NodeChange, bindings: Record<string, string>): void {
-  for (const entry of variableConsumptionEntries(nc)) {
+function addConsumptionBindings(
+  nc: NodeChange,
+  bindings: Record<string, string>,
+  entries: ReturnType<typeof variableConsumptionEntries>
+): void {
+  for (const entry of entries) {
     const binding =
       resolveVariableConsumptionEntry(entry) ??
       (nc.styleType === 'TEXT' ? resolveTextStyleConsumptionEntry(entry) : undefined)
@@ -195,20 +214,20 @@ function addPaintBindings(
   for (const [index, paint] of paints.entries()) {
     if (paint.colorVar === undefined) continue
     const variableGuid = staticVariableData(paint.colorVar)?.value?.alias?.guid
-    if (variableGuid) bindings[`${field}/${index}/color`] = guidToString(variableGuid)
+    if (variableGuid) bindings[`${field}/${index}/color`] = guidString(variableGuid)
   }
 }
 
 export function extractBoundVariables(nc: NodeChange): Record<string, string> {
   const stored = readBoundVariablesPluginData(nc)
-  const hasConsumption =
-    nc.variableConsumptionMap !== undefined || nc.parameterConsumptionMap !== undefined
+  const consumption = variableConsumptionEntries(nc)
+  const hasConsumption = consumption.length > 0
   const fillPaints = nc.fillPaints
   const strokePaints = nc.strokePaints
   const hasFillVars = hasPaintColorVariables(fillPaints)
   const hasStrokeVars = hasPaintColorVariables(strokePaints)
   const effects = nc.effects
-  const hasEffects = effects !== undefined && effects.length > 0
+  const hasEffects = effects !== undefined && hasEffectVariableBindings(effects)
   if (
     (stored === undefined || !hasEntries(stored)) &&
     !hasConsumption &&
@@ -225,7 +244,7 @@ export function extractBoundVariables(nc: NodeChange): Record<string, string> {
       fillPaints !== undefined || strokePaints !== undefined || effects !== undefined
     addStoredBindings(nc, bindings, stored, decidedByPaints)
   }
-  if (hasConsumption) addConsumptionBindings(nc, bindings)
+  if (hasConsumption) addConsumptionBindings(nc, bindings, consumption)
   if (hasFillVars && fillPaints) addPaintBindings(bindings, 'fills', fillPaints)
   if (hasStrokeVars && strokePaints) addPaintBindings(bindings, 'strokes', strokePaints)
   if (hasEffects) Object.assign(bindings, effectBindingsFromKiwi(effects))

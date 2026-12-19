@@ -25,21 +25,36 @@ export function findWithinBoundary<T>(
   shape: TreeShape<T>,
   matches: (node: T) => boolean
 ): BoundedMatch<T> {
-  const found: { match: T; top: T }[] = []
-  const visit = (node: T, top: T): void => {
+  let count = 0
+  let match: T | undefined
+  let top: T | undefined
+  const visit = (node: T, currentTop: T): void => {
     if (matches(node)) {
-      found.push({ match: node, top })
+      if (count === 0) {
+        match = node
+        top = currentTop
+      }
+      count++
       return
     }
     if (shape.isInstance(node)) return
-    for (const child of shape.childrenOf(node)) visit(child, top)
+    for (const child of shape.childrenOf(node)) visit(child, currentTop)
   }
   for (const root of roots) visit(root, root)
-  return found.length === 1 ? { count: 1, ...found[0] } : { count: found.length }
+  return count === 1 ? { count, match, top } : { count }
 }
 
 /** Every node below and including `root`, parents before children, in child order. */
 export function* descendants<T>(root: T, childrenOf: (node: T) => readonly T[]): Generator<T> {
-  yield root
-  for (const child of childrenOf(root)) yield* descendants(child, childrenOf)
+  const pending: T[] = [root]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (node === undefined) break
+    yield node
+    const children = childrenOf(node)
+    for (let index = children.length - 1; index >= 0; index--) {
+      const child = children[index]
+      if (child !== undefined) pending.push(child)
+    }
+  }
 }

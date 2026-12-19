@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import type * as v from 'valibot'
 
 import type { NodeChange, VariableAliasValue } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import { EASING_CURVES, type Easing, type EasingCurve } from '@open-pencil/scene-graph'
 import { easingPreset } from '@open-pencil/scene-graph/variables'
 
@@ -15,7 +15,7 @@ type VariableData = v.InferOutput<typeof variableDataSchema>
 /** The variable a record's field follows, if it names one. */
 export function variableOf(data: VariableData | undefined): string | undefined {
   const guid = data?.dataType === 'ALIAS' ? data.value?.alias?.guid : undefined
-  return guid && guidToString(guid)
+  return guid && guidString(guid)
 }
 
 /** A field following a variable, as Figma writes it, or undefined for none or one now gone. */

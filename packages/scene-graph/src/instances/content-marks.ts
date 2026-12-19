@@ -1,8 +1,8 @@
 // The content plugin data a copy takes from its component's layer when an instance syncs.
 import { isEqual } from 'es-toolkit/predicate'
 
-import { tintedPaintKind } from '../icons/model'
-import { imagePaintHashes } from '../images'
+import { tintedPaintKind } from '../icons/kind'
+import { imagePaintHashes } from '../paints/image-hashes'
 import {
   isPluginDataEntry,
   pluginDataEntry,
@@ -11,7 +11,7 @@ import {
   type PluginDataKey
 } from '../plugin-data/field'
 import { CONTENT_PLUGIN_DATA, OPEN_PENCIL_PLUGIN_DATA } from '../plugin-data/fields'
-import { shaderEffectImages } from '../shaders/model'
+import { shaderEffectImages } from '../shaders/effect-images'
 import type { PluginDataEntry, SceneNode } from '../types'
 
 interface MarkSync {

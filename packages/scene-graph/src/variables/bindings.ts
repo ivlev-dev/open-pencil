@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- resolved bindings and scaled values share one resolution contract */
 import { uniq } from 'es-toolkit/array'
 import { omit, pick } from 'es-toolkit/object'
 import { isEmptyObject, isEqual } from 'es-toolkit/predicate'
@@ -5,7 +6,11 @@ import { isEmptyObject, isEqual } from 'es-toolkit/predicate'
 import type { SceneGraph } from '../graph'
 import { hasInstanceOverride } from '../instances/enclosing-overrides'
 import type { Color } from '../primitives'
-import { instanceScaleFactors } from '../scaling/levels'
+import {
+  instanceScaleFactors,
+  instanceScaleLevels,
+  type InstanceScaleLevel
+} from '../scaling/levels'
 import { isTextStyleLength, textStyleLengthsThrough } from '../scaling/node'
 import { scaledThroughFloat32 } from '../scaling/precision'
 import { pixelLength } from '../text/lengths'
@@ -18,7 +23,7 @@ import {
   type EffectBindingProperty
 } from './fields'
 import { refreshBoundPaints, refreshedRunFills } from './paints'
-import { collectionsResolving } from './resolution'
+import { collectionsResolving, createNodeVariableResolver } from './resolution'
 import { boundNumberAtScale, layerBoundNumber } from './scale'
 import { boundSizeChanges, isSizeField } from './size'
 import {
@@ -116,14 +121,24 @@ function resolvedNumbers(
   styleBound: VariableBindings
 ): Partial<SceneNode> {
   const updates: Partial<SceneNode> = {}
+  const reader = createNodeVariableResolver(graph, node.id)
+  let levels: InstanceScaleLevel[] | undefined
+  const scaleLevels = () => (levels ??= instanceScaleLevels(graph, node))
   for (const [field, variableId] of Object.entries(bindings)) {
     if (!resolvesToNumber(field)) continue
     if (isSizeField(field) && hasInstanceOverride(graph, node.id, field)) {
       continue
     }
-    const value = graph.resolveNumberVariableForNode(node.id, variableId)
+    const value = reader.number(variableId)
     if (value === undefined || !Number.isFinite(value)) continue
-    const effective = layerBoundNumber(graph, node, field, value, field in styleBound)
+    const effective = layerBoundNumber(
+      graph,
+      node,
+      field,
+      value,
+      field in styleBound,
+      scaleLevels()
+    )
     if (!Number.isFinite(effective)) continue
     const next = boundNumberValue(
       field,
@@ -144,10 +159,11 @@ function resolvedNumbers(
  */
 export function resolvedValueBindings(graph: SceneGraph, node: SceneNode): Partial<SceneNode> {
   const updates: Partial<SceneNode> = {}
+  const reader = createNodeVariableResolver(graph, node.id)
   const resolve = (field: 'text' | 'visible') => {
     const variableId = node.boundVariables[field]
     if (!variableId || hasInstanceOverride(graph, node.id, field)) return undefined
-    return graph.resolveVariableForNode(node.id, variableId)
+    return reader.resolve(variableId)
   }
   const text = node.type === 'TEXT' ? variableText(resolve('text')) : undefined
   if (text !== undefined && text !== node.text) updates.text = text
@@ -195,13 +211,14 @@ function resolvedRuns(
       : [node.componentScale]
     return factors
   }
+  const reader = createNodeVariableResolver(graph, node.id)
   const styleRuns = node.styleRuns.map((run): StyleRun => {
     const bound = runBindings(run)
     let style = run.style
     for (const field of NUMERIC_RUN_FIELDS) {
       const variableId = bound[field]
       if (!variableId) continue
-      const value = graph.resolveNumberVariableForNode(node.id, variableId)
+      const value = reader.number(variableId)
       if (value === undefined || !Number.isFinite(value)) continue
       const scaled = isTextStyleLength(field) ? scaledThroughFloat32(value, levels()) : value
       const next = boundNumberValue(field, scaled)
@@ -255,12 +272,13 @@ function scaledLength(
   graph: SceneGraph,
   length: number | undefined,
   node: SceneNode,
-  field: string
+  field: string,
+  levels?: readonly InstanceScaleLevel[]
 ): number | undefined {
   if (length === undefined) {
     return undefined
   }
-  return boundNumberAtScale(graph, node, field, length, node.variableBindingScales[field])
+  return boundNumberAtScale(graph, node, field, length, node.variableBindingScales[field], levels)
 }
 
 /**
@@ -276,6 +294,8 @@ export function resolvedEffectBindings(
 ): Pick<Partial<SceneNode>, 'effects'> {
   // Most nodes bind nothing, so no copy is made until a value actually changes.
   let effects: Effect[] | undefined
+  const reader = createNodeVariableResolver(graph, node.id)
+  let levels: InstanceScaleLevel[] | undefined
   for (const [field, variableId] of Object.entries(node.boundVariables)) {
     const target = effectBindingTarget(field)
     if (!target) continue
@@ -283,8 +303,14 @@ export function resolvedEffectBindings(
     if (!effect || !effectBindableProperties(effect.type).includes(target.property)) continue
     const value =
       target.property === 'color'
-        ? graph.resolveColorVariableForNode(node.id, variableId)
-        : scaledLength(graph, graph.resolveNumberVariableForNode(node.id, variableId), node, field)
+        ? reader.color(variableId)
+        : scaledLength(
+            graph,
+            reader.number(variableId),
+            node,
+            field,
+            (levels ??= instanceScaleLevels(graph, node))
+          )
     if (value == null || (typeof value === 'number' && !Number.isFinite(value))) continue
     const next = withBoundEffectValue(effect, target.property, value)
     if (isEqual(next, effect)) continue

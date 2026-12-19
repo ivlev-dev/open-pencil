@@ -95,14 +95,13 @@ export function scanMessage(
     const definition = field.definition
     if (!definition) throw new Error(`Kiwi ${field.name} holds no messages`)
     const type = definition.name
-    const element = { ...field, isArray: false }
     for (let count = bb.readVarUint(); count > 0; count--) {
       const begin = bb.offset
       if (isRecords) {
         const head = scanRecord(codec, definition, bb, readSymbolData)
         scanned.records.push({ ...head, value: data.subarray(begin, bb.offset) })
       } else {
-        schema.skip(element, bb)
+        schema.skipValue(field, bb)
         scanned.blobs.push(data.subarray(begin, bb.offset))
       }
     }

@@ -42,12 +42,14 @@ export function emojiGlyphFields(glyph: {
   return fields
 }
 
+const NO_GLYPHS: DerivedTextGlyph[] = []
+
 export function convertFigmaDerivedTextGlyphs(
   derivedTextData: NodeChange['derivedTextData'],
   blobs: Uint8Array[],
   characters: string
 ): DerivedTextGlyph[] {
-  if (!derivedTextData || isUnshapedOpenPencilText(derivedTextData, characters)) return []
+  if (!derivedTextData || isUnshapedOpenPencilText(derivedTextData, characters)) return NO_GLYPHS
   const glyphs: DerivedTextGlyph[] = []
   // Truncated text is laid out whole, with an ellipsis glyph where it is cut; Figma hides the
   // glyphs from `truncationStartIndex` on, so they are not drawn here either.
@@ -56,7 +58,7 @@ export function convertFigmaDerivedTextGlyphs(
   for (const glyph of truncation >= 0 ? saved.slice(0, truncation) : saved) {
     const commandsBlob = glyph.commandsBlob === undefined ? undefined : blobs[glyph.commandsBlob]
     // Layout written without outlines, or with some missing, would draw text with gaps.
-    if (!commandsBlob) return []
+    if (!commandsBlob) return NO_GLYPHS
     // Kiwi stores the advance in ems; files that omit it leave decorations to the layer width.
     const advance = glyph.advance * glyph.fontSize
     glyphs.push({

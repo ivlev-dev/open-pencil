@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import * as v from 'valibot'
 
 import type { NodeChange, VariableDataEntry } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { CubicBezier, Easing } from '@open-pencil/scene-graph'
 import {
   DEFAULT_MOTION_TIMELINE,
@@ -50,7 +50,7 @@ export function keyframeTrackId(data: VariableDataEntry | undefined): string | u
   const guid = reference.output.value.keyframeTrackParameterValue.parameters.find(
     (parameter) => parameter.value?.manual
   )?.value?.manual?.keyframeTrackId.guid
-  return guid && guidToString(guid)
+  return guid && guidString(guid)
 }
 
 type Fields = Record<string, unknown>

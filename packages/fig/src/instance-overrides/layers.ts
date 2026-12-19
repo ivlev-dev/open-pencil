@@ -1,6 +1,7 @@
+import { guidString } from '#fig/document/guid'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import type { InstanceAssignmentDiagnostic } from './occurrence/types'
 import { symbolOverridesOf, type ComponentPropAssignment } from './types'
@@ -58,32 +59,50 @@ export function ownerAssignedProperties(
     .slice(1)
     .flatMap((group) => group.assignments)
     .filter(keeps)
-    .flatMap((assignment) => (assignment.defID ? [guidToString(assignment.defID)] : []))
+    .flatMap((assignment) => (assignment.defID ? [guidString(assignment.defID)] : []))
 }
+
+const NO_PROPERTY_LAYERS: PropertyLayer[] = []
 
 export function ownModeClaims(placed: NodeChange): PropertyLayer[] {
   const component = placed.symbolData?.symbolID
   if (placed.type !== 'INSTANCE' || !component || !placed.variableModeBySetMap) {
-    return []
+    return NO_PROPERTY_LAYERS
   }
   return [{ path: [component], props: { variableModeBySetMap: placed.variableModeBySetMap } }]
 }
 
 /** Split an owner's saved overrides into structural layers and property claims. */
+const NO_STRUCTURAL_LAYERS: StructuralLayer[] = []
+
 export function ownLayers(
   source: NodeChange,
   owner: Owner
 ): { structural: StructuralLayer[]; claims: PropertyLayer[] } {
+  const overrides = symbolOverridesOf(source)
+  if (overrides.length === 0)
+    return { structural: NO_STRUCTURAL_LAYERS, claims: NO_PROPERTY_LAYERS }
   const structural: StructuralLayer[] = []
   const claims: PropertyLayer[] = []
-  for (const override of symbolOverridesOf(source)) {
-    const { guidPath, overriddenSymbolID: swap, componentPropAssignments, ...props } = override
-    const path = guidPath?.guids ?? []
+  for (const override of overrides) {
+    const path = override.guidPath?.guids ?? []
     if (!path.length) continue
-    const assignments = componentPropAssignments ?? []
+    const swap = override.overriddenSymbolID
+    const assignments = override.componentPropAssignments ?? []
     if (swap || assignments.length)
       structural.push({ owner, declaredPath: path, path, swap, assignments })
-    if (Object.keys(props).length) claims.push({ path, props })
+    let props: Record<string, unknown> | undefined
+    for (const key in override) {
+      if (
+        !Object.hasOwn(override, key) ||
+        key === 'guidPath' ||
+        key === 'overriddenSymbolID' ||
+        key === 'componentPropAssignments'
+      )
+        continue
+      ;(props ??= {})[key] = override[key]
+    }
+    if (props) claims.push({ path, props })
   }
   return { structural, claims }
 }

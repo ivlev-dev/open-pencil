@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import { forEachOverrideRecord } from '#fig/instance-overrides/types'
 
 import type { AssetRef, CodeComponentId, NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { vectorStyleTable } from '../style-dependencies'
 
@@ -14,36 +14,40 @@ interface ShaderPaint {
  * Visit every shader paint and effect a record names: its own, its text decorations', its
  * overrides', and those its text ranges and vector regions name in their style tables.
  */
+function visitRecordShaderPaints(record: NodeChange, visit: (paint: ShaderPaint) => void): void {
+  for (const paints of [
+    record.fillPaints,
+    record.strokePaints,
+    record.textDecorationFillPaints,
+    record.effects
+  ])
+    for (const paint of (paints as ShaderPaint[] | undefined) ?? [])
+      if (paint.type === 'CUSTOM' && paint.customEffectId) visit(paint)
+}
+
 function forEachShaderPaint(node: NodeChange, visit: (paint: ShaderPaint) => void): void {
   forEachOverrideRecord(node, (source) => {
-    for (const record of [
-      source,
-      ...(source.textData?.styleOverrideTable ?? []),
-      ...vectorStyleTable(source)
-    ]) {
-      const paints: ShaderPaint[] = [
-        ...(record.fillPaints ?? []),
-        ...(record.strokePaints ?? []),
-        ...(record.textDecorationFillPaints ?? []),
-        ...(record.effects ?? [])
-      ]
-      for (const paint of paints) if (paint.type === 'CUSTOM' && paint.customEffectId) visit(paint)
-    }
+    visitRecordShaderPaints(source, visit)
+    for (const range of source.textData?.styleOverrideTable ?? [])
+      visitRecordShaderPaints(range, visit)
+    for (const region of vectorStyleTable(source)) visitRecordShaderPaints(region, visit)
   })
 }
+
+const NO_DEPENDENCIES: ReadonlySet<string> = new Set()
 
 /** Include the shader definitions a record's shader paints and effects name. */
 export function shaderDependencies(
   node: NodeChange,
   resolve: (reference: CodeComponentId) => string | undefined,
   available: ReadonlySet<string>
-): Set<string> {
-  const result = new Set<string>()
+): ReadonlySet<string> {
+  let result: Set<string> | undefined
   forEachShaderPaint(node, (paint) => {
     const id = paint.customEffectId ? resolve(paint.customEffectId) : undefined
-    if (id && available.has(id)) result.add(id)
+    if (id && available.has(id)) (result ??= new Set()).add(id)
   })
-  return result
+  return result ?? NO_DEPENDENCIES
 }
 
 /**
@@ -62,15 +66,15 @@ export function withoutHeldShaderDefinitions(
       key: change.key,
       ...(typeof change.version === 'string' ? { version: change.version } : {})
     }
-    if (holds(asset)) dropped.set(guidToString(change.guid), asset)
+    if (holds(asset)) dropped.set(guidString(change.guid), asset)
   }
   if (dropped.size === 0) return changes
   for (const change of changes) {
     forEachShaderPaint(change, (paint) => {
       const guid = paint.customEffectId?.guid
-      const asset = guid ? dropped.get(guidToString(guid)) : undefined
+      const asset = guid ? dropped.get(guidString(guid)) : undefined
       if (asset) paint.customEffectId = { assetRef: { ...asset } }
     })
   }
-  return changes.filter((change) => !change.guid || !dropped.has(guidToString(change.guid)))
+  return changes.filter((change) => !change.guid || !dropped.has(guidString(change.guid)))
 }

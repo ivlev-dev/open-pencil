@@ -4,11 +4,11 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { randomHex } from '@open-pencil/std/random'
 
 import { TRANSPARENT } from '../constants'
-import { imagePaintHashes } from '../images'
 import { readAllPluginData, withAllPluginData, type PluginDataField } from '../plugin-data/field'
 import { OPEN_PENCIL_PLUGIN_DATA } from '../plugin-data/fields'
 import type { Size } from '../primitives'
 import type { Fill, SceneNode } from '../types'
+import { imagePaintHashes } from './image-hashes'
 
 /**
  * Paints OpenPencil draws itself, such as shaders and mesh gradients, kept as an image fill of

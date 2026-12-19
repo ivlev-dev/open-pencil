@@ -1,3 +1,4 @@
+import { guidString } from '#fig/document/guid'
 import { symbolOverridesOf, type SymbolOverride } from '#fig/instance-overrides/types'
 import { motionVariableAliases } from '#fig/node-change/slides/motion'
 import { variableConsumptionEntries } from '#fig/node-change/variable/bindings'
@@ -6,7 +7,7 @@ import { visitVariableReferences } from '#fig/node-change/variable/expression'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
+import { stringToGuid } from '@open-pencil/kiwi/fig/guid'
 
 import { normalizeComponentPropertyRecords } from '../property-records'
 import { createResourceResolver } from '../resource-reference'
@@ -98,7 +99,7 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
 export function createBindingNormalizer(resources: readonly NodeChange[]) {
   const normalizeRecord = createRecordNormalizer(createResourceResolver(resources))
   return (record: NodeChange, report?: Report): void =>
-    normalizeRecord(record, record.guid ? guidToString(record.guid) : 'unknown', report)
+    normalizeRecord(record, record.guid ? guidString(record.guid) : 'unknown', report)
 }
 
 /** Normalize supported binding references without mutating archive records or effective values. */

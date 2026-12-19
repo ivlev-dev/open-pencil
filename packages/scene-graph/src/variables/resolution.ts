@@ -1,5 +1,3 @@
-import { appendAll } from '@open-pencil/std/arrays'
-
 import type { SceneGraph } from '../graph'
 import type { Color } from '../primitives'
 import type { Variable, VariableLiteral, VariableType, VariableValue } from '../types'
@@ -53,6 +51,24 @@ export function getNodeExplicitVariableModeId(
   return null
 }
 
+/** Collections resolving through one variable, reused while an import resolves many layers. */
+const importedCollections = new WeakMap<SceneGraph, Map<string, Set<string>>>()
+
+function collectionsOfVariable(graph: SceneGraph, variableId: string): Set<string> {
+  if (!graph.isApplyingImportedState) return collectionsResolving(graph, [variableId])
+  let cache = importedCollections.get(graph)
+  if (!cache) {
+    cache = new Map()
+    importedCollections.set(graph, cache)
+  }
+  let collections = cache.get(variableId)
+  if (!collections) {
+    collections = collectionsResolving(graph, [variableId])
+    cache.set(variableId, collections)
+  }
+  return collections
+}
+
 /**
  * The collections whose modes decide what these variables resolve to: their own, and those of the
  * variables they alias, at any depth and in any mode.
@@ -61,17 +77,38 @@ export function collectionsResolving(
   graph: SceneGraph,
   variableIds: Iterable<string>
 ): Set<string> {
-  const pending = [...variableIds]
+  const pending: string[] = []
   const seen = new Set<string>()
   const collections = new Set<string>()
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+  for (const id of variableIds) {
     if (seen.has(id)) continue
     seen.add(id)
+    pending.push(id)
+  }
+  while (pending.length > 0) {
+    const id = pending.pop() as string
     const variable = graph.variables.get(id)
     if (!variable) continue
     collections.add(variable.collectionId)
-    for (const value of Object.values(variable.valuesByMode))
-      appendAll(pending, variableValueReferences(value))
+    const values = variable.valuesByMode
+    for (const mode in values) {
+      if (!Object.hasOwn(values, mode)) continue
+      const value = values[mode]
+      if (typeof value !== 'object') continue
+      if ('aliasId' in value) {
+        if (!seen.has(value.aliasId)) {
+          seen.add(value.aliasId)
+          pending.push(value.aliasId)
+        }
+        continue
+      }
+      if (!('expression' in value)) continue
+      for (const reference of variableValueReferences(value)) {
+        if (seen.has(reference)) continue
+        seen.add(reference)
+        pending.push(reference)
+      }
+    }
   }
   return collections
 }
@@ -325,6 +362,70 @@ export function resolveVariableForNode(
   return resolveInModes(graph, variableId, (collectionId) =>
     getNodeVariableModeId(graph, nodeId, collectionId)
   )
+}
+
+/** Resolves variables for one node, sharing the modes its collections resolve in. */
+export interface NodeBindingResolver {
+  resolve(variableId: string): VariableLiteral | undefined
+  color(variableId: string): Color | undefined
+  number(variableId: string): number | undefined
+  string(variableId: string): string | undefined
+  /** The explicit modes of the collections a variable resolves through. */
+  explicitModes(variableId: string): Record<string, string | null>
+}
+
+/**
+ * A resolver for many reads on one layer in one pass, such as a layer's bound fields: its
+ * ancestor modes are looked up once per collection instead of per field, as is the walk that
+ * collects the collections a variable resolves through.
+ */
+export function createNodeVariableResolver(graph: SceneGraph, nodeId: string): NodeBindingResolver {
+  const modes = new Map<string, string>()
+  const explicit = new Map<string, string | null>()
+  const collections = new Map<string, Record<string, string | null>>()
+  const modeFor = (collectionId: string): string => {
+    let mode = modes.get(collectionId)
+    if (mode === undefined) {
+      mode = getNodeVariableModeId(graph, nodeId, collectionId)
+      modes.set(collectionId, mode)
+    }
+    return mode
+  }
+  const explicitMode = (collectionId: string): string | null => {
+    let mode = explicit.get(collectionId)
+    if (mode === undefined) {
+      mode = getNodeExplicitVariableModeId(graph, nodeId, collectionId)
+      explicit.set(collectionId, mode)
+    }
+    return mode
+  }
+  const resolve = (variableId: string): VariableLiteral | undefined =>
+    resolveInModes(graph, variableId, modeFor)
+  return {
+    resolve,
+    color(variableId) {
+      const value = resolve(variableId)
+      return value && typeof value === 'object' && 'r' in value ? value : undefined
+    },
+    number(variableId) {
+      const value = resolve(variableId)
+      return typeof value === 'number' ? value : undefined
+    },
+    string(variableId) {
+      const value = resolve(variableId)
+      return typeof value === 'string' ? value : undefined
+    },
+    explicitModes(variableId) {
+      let result = collections.get(variableId)
+      if (result === undefined) {
+        result = {}
+        for (const collectionId of collectionsOfVariable(graph, variableId))
+          result[collectionId] = explicitMode(collectionId)
+        collections.set(variableId, result)
+      }
+      return result
+    }
+  }
 }
 
 export function resolveStringVariableForNode(

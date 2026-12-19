@@ -1,8 +1,8 @@
+import { guidString } from '#fig/document/guid'
 import { sortBy } from 'es-toolkit/array'
 import * as v from 'valibot'
 
 import type { NodeChange, VariableDataEntry } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type {
   SceneGraph,
   VariableFormula,
@@ -152,7 +152,7 @@ function modeValues(
   if (!entries.length) throw new Error('Missing mode values')
   const values: Record<string, VariableValue> = {}
   for (const entry of entries) {
-    const modeId = guidToString(entry.modeID)
+    const modeId = guidString(entry.modeID)
     // A file can hold a value for a mode its collection no longer has; Figma ignores it. The record
     // keeps the entry; the graph has no mode to hold it.
     if (!modes.includes(modeId)) continue
@@ -178,7 +178,7 @@ function modeValues(
           return undefined
         },
         (guid) => {
-          modeKeys.push(guidToString(guid))
+          modeKeys.push(guidString(guid))
           return guid
         }
       )
@@ -190,7 +190,7 @@ function modeValues(
         modes: modeKeys
       }
       onUnsupportedExpression({
-        sourceId: resource.guid ? guidToString(resource.guid) : '',
+        sourceId: resource.guid ? guidString(resource.guid) : '',
         modeId,
         reason: 'unsupported-variable-expression'
       })
@@ -225,7 +225,7 @@ export function defaultModesByCollection(records: readonly NodeChange[]): Map<st
     }
     const first = modesInListedOrder(record).at(0)
     if (first) {
-      defaults.set(guidToString(record.guid), guidToString(first.id))
+      defaults.set(guidString(record.guid), guidString(first.id))
     }
   }
   return defaults
@@ -256,7 +256,7 @@ export function createDocumentVariables(
   const variables = new Map<string, NodeChange>()
   for (const resource of resources) {
     if (resource.type === 'VARIABLE' && resource.guid) {
-      variables.set(guidToString(resource.guid), resource)
+      variables.set(guidString(resource.guid), resource)
     }
   }
   const links = new Map<string, VariableLinks | undefined>()
@@ -295,7 +295,7 @@ export function collectionModeIds(
 ): (collectionId: string) => ReadonlySet<string> | undefined {
   const records = new Map(
     resources.flatMap((record) =>
-      record.type === 'VARIABLE_SET' && record.guid ? [[guidToString(record.guid), record]] : []
+      record.type === 'VARIABLE_SET' && record.guid ? [[guidString(record.guid), record]] : []
     )
   )
   const modes = new Map<string, ReadonlySet<string>>()
@@ -304,7 +304,7 @@ export function collectionModeIds(
     if (!record) return undefined
     let ids = modes.get(collectionId)
     if (!ids) {
-      ids = new Set(modesInListedOrder(whole(record)).map((mode) => guidToString(mode.id)))
+      ids = new Set(modesInListedOrder(whole(record)).map((mode) => guidString(mode.id)))
       modes.set(collectionId, ids)
     }
     return ids
@@ -325,13 +325,13 @@ export function variableCollectionId(
     const candidates = resolve.candidates(variable.variableSetID)
     if (candidates.length < 2) return candidates[0]
     const mode = variable.variableDataValues?.entries?.[0]?.modeID
-    const modeId = mode ? guidToString(mode) : undefined
+    const modeId = mode ? guidString(mode) : undefined
     return (
       candidates.find((id) => modeId !== undefined && modesOf(id)?.has(modeId)) ?? candidates[0]
     )
   }
   const parent = variable.parentIndex?.guid
-  return parent ? guidToString(parent) : undefined
+  return parent ? guidString(parent) : undefined
 }
 
 function variableLinks(
@@ -405,10 +405,10 @@ export function materializeVariableResources(
     const conditions = readModeConditions(resource)
     const sources = readLibraryModeIds(resource)
     graph.addCollection({
-      id: guidToString(resource.guid),
+      id: guidString(resource.guid),
       name: resource.name ?? 'Variables',
       modes: modes.map((mode) => {
-        const modeId = guidToString(mode.id)
+        const modeId = guidString(mode.id)
         return {
           modeId,
           name: mode.name,
@@ -417,7 +417,7 @@ export function materializeVariableResources(
           ...(mode.sortPosition ? { sortPosition: mode.sortPosition } : {})
         }
       }),
-      defaultModeId: guidToString(modes[0].id),
+      defaultModeId: guidString(modes[0].id),
       variableIds: [],
       modeAttribute: readModeAttribute(resource),
       pluginData: pluginData.length > 0 ? pluginData : undefined,
@@ -491,7 +491,7 @@ function addVariables(
     }
     const metadata = readVariableMetadata(resource)
     graph.addVariable({
-      id: guidToString(resource.guid),
+      id: guidString(resource.guid),
       name: resource.name ?? 'Variable',
       type,
       collectionId,

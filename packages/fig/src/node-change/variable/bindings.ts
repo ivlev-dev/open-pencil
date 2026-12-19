@@ -1,3 +1,5 @@
+/* eslint-disable max-lines -- record bindings, scales, and occurrence claims share one contract */
+import { guidString } from '#fig/document/guid'
 import { effectiveFigmaRawNodeFields } from '#fig/source-metadata'
 import { isPlainObject } from 'es-toolkit'
 import { uniqBy } from 'es-toolkit/array'
@@ -5,7 +7,7 @@ import { invert } from 'es-toolkit/object'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { Effect as KiwiEffect, VariableConsumptionEntry } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
+import { stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type {
   SceneNode,
   SceneGraph,
@@ -14,6 +16,7 @@ import type {
   Variable,
   VariableType
 } from '@open-pencil/scene-graph'
+import { sharedEmptyRecord } from '@open-pencil/scene-graph/node-defaults'
 import { boundNumberValue, isNumericVariableBindingField } from '@open-pencil/scene-graph/variables'
 
 import { cloneRecord } from '../clone'
@@ -101,13 +104,23 @@ export function consumptionEntryFields(
   return styleField ? [styleField] : []
 }
 
+const textStyleConsumptionCache = new WeakMap<
+  VariableConsumptionEntry,
+  { field: string; variableId: string } | null
+>()
+
 /** A text style record's binding that a layer's table does not read, by variable ID. */
 export function resolveTextStyleConsumptionEntry(
   entry: VariableConsumptionEntry
 ): { field: string; variableId: string } | undefined {
-  const field = textStyleBindingField(entry)
-  const guid = field ? linearVariableExpression(entry.variableData)?.reference?.guid : undefined
-  return field && guid ? { field, variableId: guidToString(guid) } : undefined
+  let cached = textStyleConsumptionCache.get(entry)
+  if (cached === undefined) {
+    const field = textStyleBindingField(entry)
+    const guid = field ? linearVariableExpression(entry.variableData)?.reference?.guid : undefined
+    cached = field && guid ? { field, variableId: guidString(guid) } : null
+    textStyleConsumptionCache.set(entry, cached)
+  }
+  return cached ?? undefined
 }
 
 export const VARIABLE_BINDING_FIELDS_INVERSE: Record<string, string> = Object.fromEntries(
@@ -121,7 +134,7 @@ export const VARIABLE_CONSUMPTION_MAPS = [
 
 export interface VariableConsumptionSource extends Record<string, unknown> {
   variableConsumptionMap?: { entries?: VariableConsumptionEntry[] }
-  parameterConsumptionMap?: unknown
+  parameterConsumptionMap?: { entries?: VariableConsumptionEntry[] }
 }
 
 /** Modern parameter entries follow legacy entries and can explicitly clear them. */
@@ -155,6 +168,8 @@ const consumptionEntries = new WeakMap<
 export function variableConsumptionEntries(
   node: VariableConsumptionSource
 ): readonly VariableConsumptionEntry[] {
+  if (!node.variableConsumptionMap && !node.parameterConsumptionMap)
+    return EMPTY_CONSUMPTION_ENTRIES
   const variables = cacheKey(node.variableConsumptionMap)
   const parameters = cacheKey(node.parameterConsumptionMap)
   let byParameters = consumptionEntries.get(variables)
@@ -166,44 +181,90 @@ export function variableConsumptionEntries(
   return entries
 }
 
-function readConsumptionEntries(node: VariableConsumptionSource): VariableConsumptionEntry[] {
-  const parameters = node.parameterConsumptionMap as
-    | { entries?: VariableConsumptionEntry[] }
-    | undefined
-  const fields = new Map<string, VariableConsumptionEntry>()
+function readConsumptionEntries(
+  node: VariableConsumptionSource
+): readonly VariableConsumptionEntry[] {
+  const incoming = node.parameterConsumptionMap?.entries
+  const legacy = node.variableConsumptionMap?.entries
+  if (!legacy?.length && !incoming?.length) return EMPTY_CONSUMPTION_ENTRIES
   const unkeyed: VariableConsumptionEntry[] = []
-  for (const entry of [
-    ...(node.variableConsumptionMap?.entries ?? []),
-    ...(parameters?.entries ?? [])
-  ]) {
-    if (entry.variableField) fields.set(entry.variableField, entry)
-    else unkeyed.push(entry)
+  let keyed: VariableConsumptionEntry[] | undefined
+  let fields: Partial<Record<string, number>> | undefined
+  const add = (entries: readonly VariableConsumptionEntry[] | undefined): void => {
+    if (!entries) return
+    for (const entry of entries) {
+      const field = entry.variableField
+      if (!field) {
+        unkeyed.push(entry)
+        continue
+      }
+      fields ??= Object.create(null) as Record<string, number>
+      keyed ??= []
+      const at = fields[field]
+      if (at === undefined) {
+        fields[field] = keyed.length
+        keyed.push(entry)
+      } else keyed[at] = entry
+    }
   }
-  return [...unkeyed, ...fields.values()]
+  add(legacy)
+  add(incoming)
+  if (!keyed) return unkeyed
+  if (unkeyed.length === 0) return keyed
+  for (const entry of keyed) unkeyed.push(entry)
+  return unkeyed
 }
-
 /**
  * `base`'s entries with `patch`'s laid over them, a field's later entry taking its earlier one's
  * place; `undefined` when `patch` has none.
  */
+const mergedEntryCache = new WeakMap<object, WeakMap<object, readonly VariableConsumptionEntry[]>>()
+
 function mergedVariableConsumptionEntries(
   base: VariableConsumptionSource,
   patch: VariableConsumptionSource
-): VariableConsumptionEntry[] | undefined {
+): readonly VariableConsumptionEntry[] | undefined {
   const incoming = variableConsumptionEntries(patch)
   if (incoming.length === 0) return undefined
+  const baseEntries = variableConsumptionEntries(base)
+  if (baseEntries.length === 0) return incoming
+  let byPatch = mergedEntryCache.get(baseEntries)
+  const cached = byPatch?.get(incoming)
+  if (cached) return cached
   const entries: VariableConsumptionEntry[] = []
   const byField = new Map<string, number>()
-  for (const entry of [...variableConsumptionEntries(base), ...incoming]) {
+  const add = (entry: VariableConsumptionEntry): void => {
     const at = entry.variableField ? byField.get(entry.variableField) : undefined
     if (at !== undefined) {
       entries[at] = entry
-      continue
+      return
     }
     if (entry.variableField) byField.set(entry.variableField, entries.length)
     entries.push(entry)
   }
+  for (const entry of baseEntries) add(entry)
+  for (const entry of incoming) add(entry)
+  if (!byPatch) {
+    byPatch = new WeakMap()
+    mergedEntryCache.set(baseEntries, byPatch)
+  }
+  byPatch.set(incoming, entries)
   return entries
+}
+
+const NO_CONSUMPTION_MAPS: Record<string, unknown> = Object.freeze({})
+const consumptionMapByEntries = new WeakMap<
+  object,
+  { entries: readonly VariableConsumptionEntry[] }
+>()
+
+function consumptionMapOf(entries: readonly VariableConsumptionEntry[]) {
+  let map = consumptionMapByEntries.get(entries)
+  if (!map) {
+    map = { entries }
+    consumptionMapByEntries.set(entries, map)
+  }
+  return map
 }
 
 /** `base`'s consumption map with `patch`'s entries laid over it, each entry a copy. */
@@ -214,8 +275,12 @@ export function mergeVariableConsumptionMaps(
   const entries = mergedVariableConsumptionEntries(base, patch)
   // VariableDataMap carries nothing but its entries, so the merged list is the whole map.
   return entries
-    ? { parameterConsumptionMap: { entries: entries.map((entry) => cloneRecord(entry)) } }
-    : {}
+    ? {
+        parameterConsumptionMap: {
+          entries: entries.map((entry) => cloneRecord(entry))
+        }
+      }
+    : NO_CONSUMPTION_MAPS
 }
 
 /**
@@ -227,7 +292,7 @@ export function shareVariableConsumptionMaps(
   patch: VariableConsumptionSource
 ): Record<string, unknown> {
   const entries = mergedVariableConsumptionEntries(base, patch)
-  return entries ? { parameterConsumptionMap: { entries } } : {}
+  return entries ? { parameterConsumptionMap: consumptionMapOf(entries) } : NO_CONSUMPTION_MAPS
 }
 
 export function claimedVariableMaps(
@@ -251,7 +316,7 @@ function isVariableType(type: string | undefined): type is VariableType {
 export function entryNamesVariable(entry: VariableConsumptionEntry, variableId: string): boolean {
   let named = false
   visitVariableReferences(entry.variableData, (reference) => {
-    named ||= reference.guid !== undefined && guidToString(reference.guid) === variableId
+    named ||= reference.guid !== undefined && guidString(reference.guid) === variableId
   })
   return named
 }
@@ -262,7 +327,7 @@ function archivedVariableType(
 ): VariableType | undefined {
   const types: Array<string | undefined> = []
   const collect = (reference: { guid?: GUID }, data: { resolvedDataType?: string }) => {
-    if (reference.guid !== undefined && guidToString(reference.guid) === variableId) {
+    if (reference.guid !== undefined && guidString(reference.guid) === variableId) {
       types.push(data.resolvedDataType)
     }
   }
@@ -388,7 +453,7 @@ export function textRunVariableBindings(override: VariableConsumptionSource): Te
   for (const entry of variableConsumptionEntries(override)) {
     const field = entry.variableField && TEXT_RUN_BINDING_FIELDS_INVERSE[entry.variableField]
     const guid = field ? linearVariableExpression(entry.variableData)?.reference?.guid : undefined
-    if (field && guid) bound[field] = guidToString(guid)
+    if (field && guid) bound[field] = guidString(guid)
   }
   return bound
 }
@@ -528,40 +593,55 @@ export interface ResolvedVariableConsumption {
   multiplier: number
 }
 
+const resolvedConsumptionCache = new WeakMap<
+  VariableConsumptionEntry,
+  ResolvedVariableConsumption | null
+>()
+
 export function resolveVariableConsumptionEntry(
   entry: VariableConsumptionEntry
 ): ResolvedVariableConsumption | undefined {
-  const field = entry.variableField
-    ? VARIABLE_BINDING_FIELDS_INVERSE[entry.variableField]
-    : undefined
-  if (!field) return undefined
-  const data = staticVariableData(entry.variableData)
-  const expression = linearVariableExpression(data)
-  if (data?.value?.expressionValue && !expression?.reference)
-    throw new Error('Variable expression must contain one alias')
-  const guid = expression?.reference?.guid
-  return guid
-    ? { field, variableId: guidToString(guid), multiplier: expression.multiplier }
-    : undefined
+  let resolved = resolvedConsumptionCache.get(entry)
+  if (resolved === undefined) {
+    const field = entry.variableField
+      ? VARIABLE_BINDING_FIELDS_INVERSE[entry.variableField]
+      : undefined
+    if (!field) {
+      resolvedConsumptionCache.set(entry, null)
+      return undefined
+    }
+    const data = staticVariableData(entry.variableData)
+    const expression = linearVariableExpression(data)
+    if (data?.value?.expressionValue && !expression?.reference)
+      throw new Error('Variable expression must contain one alias')
+    const guid = expression?.reference?.guid
+    resolved = guid
+      ? { field, variableId: guidString(guid), multiplier: expression.multiplier }
+      : null
+    resolvedConsumptionCache.set(entry, resolved)
+  }
+  return resolved ?? undefined
 }
 
-const EMPTY_SCALES: Record<string, number> = {}
+const EMPTY_SCALES: Record<string, number> = sharedEmptyRecord<number>()
 
 export function sourceVariableBindingScales(
   source: VariableConsumptionSource & { effects?: readonly KiwiEffect[] }
 ): Record<string, number> {
   const entries = variableConsumptionEntries(source)
-  if (entries.length === 0 && (source.effects === undefined || source.effects.length === 0))
-    return EMPTY_SCALES
-  const scales: Record<string, number> = {}
+  const hasEffects = source.effects !== undefined && source.effects.length > 0
+  if (entries.length === 0 && !hasEffects) return EMPTY_SCALES
+  let scales: Record<string, number> | undefined
   for (const entry of entries) {
     const binding = resolveVariableConsumptionEntry(entry)
     if (binding && isNumericVariableBindingField(binding.field)) {
-      scales[binding.field] =
+      ;(scales ??= {})[binding.field] =
         binding.multiplier * (binding.field === 'opacity' ? OPACITY_UNIT_PER_PERCENT : 1)
     }
   }
-  return { ...scales, ...effectBindingScalesFromKiwi(source.effects) }
+  const effectScales = hasEffects ? effectBindingScalesFromKiwi(source.effects) : undefined
+  if (!effectScales || Object.keys(effectScales).length === 0) return scales ?? EMPTY_SCALES
+  return scales ? { ...scales, ...effectScales } : effectScales
 }
 
 /** Omit identity conversions: most unscaled scopes need only percentage opacity units. */
@@ -580,12 +660,12 @@ export function numericVariableBindingScales(
   layoutScale: number,
   declarationScales: Partial<Record<string, number>> = {}
 ): Record<string, number> {
-  const scales: Record<string, number> = {}
-  for (const field of Object.keys(bindings)) {
-    if (!isNumericVariableBindingField(field)) continue
-    scales[field] = declarationScales[field] ?? numericBindingUnit(field, layoutScale)
+  let scales: Record<string, number> | undefined
+  for (const field in bindings) {
+    if (!Object.hasOwn(bindings, field) || !isNumericVariableBindingField(field)) continue
+    ;(scales ??= {})[field] = declarationScales[field] ?? numericBindingUnit(field, layoutScale)
   }
-  return scales
+  return scales ?? {}
 }
 
 export function resolvedNumericBindingUpdate(

@@ -9,15 +9,20 @@ import { isEmptyObject } from 'es-toolkit/predicate'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { fitPlacedBooleans } from '@open-pencil/scene-graph/group-bounds'
 import { forEachInstanceOverride } from '@open-pencil/scene-graph/instances/overrides'
+import { isSharedEmpty } from '@open-pencil/scene-graph/node-defaults'
 import {
   collectResizeDescendants,
   computeConstrainedResizeChanges,
   type KeptSizes
 } from '@open-pencil/scene-graph/resize'
+import { instanceScaleLevels } from '@open-pencil/scene-graph/scaling'
 import {
   boundNumberAtScale,
+  createNodeVariableResolver,
+  isNumericVariableBindingField,
   isSizeField,
   sizeFollowingLockedRatio,
+  type NodeBindingResolver,
   type SizeField
 } from '@open-pencil/scene-graph/variables'
 
@@ -139,13 +144,51 @@ function sizesOverriddenBy(materialized: readonly SceneNode[]): SizeFieldsById {
 function boundNumber(
   graph: SceneGraph,
   node: SceneNode,
+  reader: NodeBindingResolver,
   field: string,
-  scales: Readonly<Record<string, number | undefined>>
+  scales: Readonly<Record<string, number | undefined>>,
+  levels: ReturnType<typeof instanceScaleLevels>
 ): number | undefined {
   // Each collection an alias reaches resolves in the mode the node is in for it.
-  const value = graph.resolveNumberVariableForNode(node.id, node.boundVariables[field])
+  const value = reader.number(node.boundVariables[field])
   if (value === undefined) return undefined
-  return field === 'opacity' ? value : boundNumberAtScale(graph, node, field, value, scales[field])
+  return field === 'opacity'
+    ? value
+    : boundNumberAtScale(graph, node, field, value, scales[field], levels)
+}
+
+function hasOwnKeys(value: object): boolean {
+  for (const key in value) if (Object.hasOwn(value, key)) return true
+  return false
+}
+
+/**
+ * Updates a layer's binding scales for the layout it was placed in, when it binds any numeric
+ * field or already declares scales; returns the scales when numeric bindings need resolving.
+ */
+function updateBindingScales(
+  graph: SceneGraph,
+  node: SceneNode,
+  layoutScale: number
+): Readonly<Record<string, number | undefined>> | null {
+  // Most layers bind nothing and declare no scales, which share the empty record.
+  if (isSharedEmpty(node.boundVariables) && isSharedEmpty(node.variableBindingScales)) return null
+  let numeric = false
+  for (const field in node.boundVariables) {
+    if (!Object.hasOwn(node.boundVariables, field)) continue
+    if (isNumericVariableBindingField(field)) {
+      numeric = true
+      break
+    }
+  }
+  const hasScales = hasOwnKeys(node.variableBindingScales)
+  if (!numeric && !hasScales && layoutScale === 1) return null
+  const scales = {
+    ...numericVariableBindingScales(node.boundVariables, layoutScale, node.variableBindingScales),
+    ...effectBindingScales(node.variableBindingScales)
+  }
+  if (hasScales || hasOwnKeys(scales)) graph.updateNode(node.id, { variableBindingScales: scales })
+  return numeric ? scales : null
 }
 
 /** Apply resolved scalar layout values after hierarchy and explicit modes exist. */
@@ -159,21 +202,18 @@ export function applyDocumentLayoutBindings(
   const bindings: LayoutBinding[] = []
   const sizeBindings: SizeBindings = { leftToConstraints: new Map() }
   for (const node of materialized) {
-    const scales = {
-      ...numericVariableBindingScales(
-        node.boundVariables,
-        layoutScales.get(node.id) ?? 1,
-        node.variableBindingScales
-      ),
-      ...effectBindingScales(node.variableBindingScales)
-    }
-    graph.updateNode(node.id, { variableBindingScales: scales })
+    const scales = updateBindingScales(graph, node, layoutScales.get(node.id) ?? 1)
+    if (!scales) continue
     const sizes = sizesOverridden.get(node.id)
     const overridden = (field: SizeField) => sizes?.has(field) ?? false
+    const reader = createNodeVariableResolver(graph, node.id)
+    const levels = instanceScaleLevels(graph, node)
     for (const field in node.boundVariables) {
+      if (!Object.hasOwn(node.boundVariables, field)) continue
+      if (!isNumericVariableBindingField(field)) continue
       if (isSizeField(field) && saved.sizes.has(node.id)) continue
       if (isSizeField(field) && overridden(field)) continue
-      const effectiveValue = boundNumber(graph, node, field, scales)
+      const effectiveValue = boundNumber(graph, node, reader, field, scales, levels)
       if (effectiveValue === undefined) continue
       const updates = resolvedNumericBindingUpdate(field, effectiveValue)
       if (!updates) continue

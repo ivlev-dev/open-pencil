@@ -1,6 +1,7 @@
 import type { Color } from '../primitives'
 import type { Fill, SceneNode } from '../types'
-import { readIconTint, readIconTintPaints, tintedPaintKind, withIconTint } from './model'
+import { tintedPaintKind } from './kind'
+import { readIconTint, readIconTintPaints, withIconTint } from './model'
 import { ICON_PAINTS, type IconPaint, type IconTintPaint } from './schema'
 
 const PAINT_LISTS = { fill: 'fills', stroke: 'strokes' } as const

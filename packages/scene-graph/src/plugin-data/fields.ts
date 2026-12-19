@@ -11,6 +11,7 @@ import { clampExportScale } from '../export-scale'
 import { FIG_COMPRESSIONS } from '../fig-compression'
 import { iconSchema, iconTintSchema } from '../icons/schema'
 import { savedRelativeSizesSchema } from '../layout/schema'
+import { lazySchema } from '../lazy-schema'
 import { enabledLibraryBindingSchema } from '../libraries/schema'
 import { lottieSchema } from '../lottie/schema'
 import { meshPaintSchema } from '../mesh/schema'
@@ -44,105 +45,123 @@ const DIRECTIONS = ['AUTO', 'LTR', 'RTL'] as const satisfies readonly (
   | LayoutDirection
 )[]
 
-const textPathBoxSchema: v.GenericSchema<unknown, Rect> = v.pipe(
-  v.object({ x: v.number(), y: v.number(), width: v.number(), height: v.number() }),
-  v.check(
-    ({ x, y, width, height }) => Number.isFinite(x + y + width + height) && width > 0 && height > 0
+const textPathBoxSchema: v.GenericSchema<unknown, Rect> = lazySchema(() =>
+  v.pipe(
+    v.object({ x: v.number(), y: v.number(), width: v.number(), height: v.number() }),
+    v.check(
+      ({ x, y, width, height }) =>
+        Number.isFinite(x + y + width + height) && width > 0 && height > 0
+    )
   )
 )
 
 /** String-valued entries of a JSON object; other entries are dropped, not rejected. */
-const boundVariablesSchema = v.pipe(
-  v.custom<Record<string, unknown>>(
-    (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
-  ),
-  v.transform((value) =>
-    Object.fromEntries(
-      Object.entries(value).filter(
-        (entry): entry is [string, string] => typeof entry[1] === 'string'
+const boundVariablesSchema = lazySchema(() =>
+  v.pipe(
+    v.custom<Record<string, unknown>>(
+      (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
+    ),
+    v.transform((value) =>
+      Object.fromEntries(
+        Object.entries(value).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string'
+        )
       )
     )
   )
 )
 
 /** Bindings by the style ID of the range that has them; a malformed entry is dropped. */
-const textRunBindingsSchema = v.pipe(
-  v.record(v.string(), v.unknown()),
-  v.transform((value) =>
-    Object.fromEntries(
-      Object.entries(value).flatMap(([styleID, bound]) => {
-        const read = v.safeParse(boundVariablesSchema, bound)
-        return /^\d+$/.test(styleID) && read.success ? [[styleID, read.output]] : []
-      })
+const textRunBindingsSchema = lazySchema(() =>
+  v.pipe(
+    v.record(v.string(), v.unknown()),
+    v.transform((value) =>
+      Object.fromEntries(
+        Object.entries(value).flatMap(([styleID, bound]) => {
+          const read = v.safeParse(boundVariablesSchema, bound)
+          return /^\d+$/.test(styleID) && read.success ? [[styleID, read.output]] : []
+        })
+      )
     )
   )
 )
 
 /** Every entry must be valid, or the whole value is ignored in favour of native settings. */
-const exportSettingsSchema: v.GenericSchema<unknown, ExportSetting[]> = v.array(
-  v.pipe(
-    v.object({
-      scale: v.pipe(v.number(), v.finite()),
-      format: v.custom<ExportFormatId>(isExportFormatId),
-      suffix: v.optional(v.string()),
-      size: v.optional(
-        v.object({
-          type: v.picklist(['WIDTH', 'HEIGHT']),
-          value: v.pipe(v.number(), v.finite())
-        })
-      ),
-      contentsOnly: v.optional(v.boolean()),
-      useAbsoluteBounds: v.optional(v.boolean()),
-      colorProfile: v.optional(exportColorProfileSchema),
-      svgOutlineText: v.optional(v.boolean()),
-      svgIdAttribute: v.optional(v.boolean()),
-      svgSimplifyStroke: v.optional(v.boolean())
-    }),
-    // Clamp at the file boundary: imported plugin data may carry a scale the UI never produces.
-    v.transform((setting) => ({ ...setting, scale: clampExportScale(setting.scale) }))
+const exportSettingsSchema: v.GenericSchema<unknown, ExportSetting[]> = lazySchema(() =>
+  v.array(
+    v.pipe(
+      v.object({
+        scale: v.pipe(v.number(), v.finite()),
+        format: v.custom<ExportFormatId>(isExportFormatId),
+        suffix: v.optional(v.string()),
+        size: v.optional(
+          v.object({
+            type: v.picklist(['WIDTH', 'HEIGHT']),
+            value: v.pipe(v.number(), v.finite())
+          })
+        ),
+        contentsOnly: v.optional(v.boolean()),
+        useAbsoluteBounds: v.optional(v.boolean()),
+        colorProfile: v.optional(exportColorProfileSchema),
+        svgOutlineText: v.optional(v.boolean()),
+        svgIdAttribute: v.optional(v.boolean()),
+        svgSimplifyStroke: v.optional(v.boolean())
+      }),
+      // Clamp at the file boundary: imported plugin data may carry a scale the UI never produces.
+      v.transform((setting) => ({ ...setting, scale: clampExportScale(setting.scale) }))
+    )
   )
 )
 
-const librarySourceSchema: v.GenericSchema<unknown, LibraryAssetSource> = v.pipe(
-  v.object({
-    identity: v.object({ libraryId: v.string(), assetKey: v.string(), revisionId: v.string() }),
-    sourceNodeId: v.optional(v.unknown()),
-    readOnly: v.optional(v.unknown()),
-    contentHash: v.optional(v.unknown())
-  }),
-  v.transform(({ identity, sourceNodeId, readOnly, contentHash }) => ({
-    identity,
-    sourceNodeId: typeof sourceNodeId === 'string' ? sourceNodeId : null,
-    readOnly: readOnly === true,
-    ...(typeof contentHash === 'string' ? { contentHash } : {})
-  }))
+const librarySourceSchema: v.GenericSchema<unknown, LibraryAssetSource> = lazySchema(() =>
+  v.pipe(
+    v.object({
+      identity: v.object({ libraryId: v.string(), assetKey: v.string(), revisionId: v.string() }),
+      sourceNodeId: v.optional(v.unknown()),
+      readOnly: v.optional(v.unknown()),
+      contentHash: v.optional(v.unknown())
+    }),
+    v.transform(({ identity, sourceNodeId, readOnly, contentHash }) => ({
+      identity,
+      sourceNodeId: typeof sourceNodeId === 'string' ? sourceNodeId : null,
+      readOnly: readOnly === true,
+      ...(typeof contentHash === 'string' ? { contentHash } : {})
+    }))
+  )
 )
 
 /** Invalid entries are skipped one by one, so one bad binding keeps the others. */
-const enabledLibrariesSchema: v.GenericSchema<unknown, EnabledLibraryBinding[]> = v.pipe(
-  v.array(v.unknown()),
-  v.transform((items) =>
-    items.flatMap((item) => {
-      const parsed = v.safeParse(enabledLibraryBindingSchema, item)
-      return parsed.success ? [parsed.output] : []
-    })
+const enabledLibrariesSchema: v.GenericSchema<unknown, EnabledLibraryBinding[]> = lazySchema(() =>
+  v.pipe(
+    v.array(v.unknown()),
+    v.transform((items) =>
+      items.flatMap((item) => {
+        const parsed = v.safeParse(enabledLibraryBindingSchema, item)
+        return parsed.success ? [parsed.output] : []
+      })
+    )
   )
 )
 
 // Malformed and repeated rule ids are dropped one by one, so one bad entry keeps the others.
-const lintIgnoresSchema: v.GenericSchema<unknown, string[]> = v.pipe(
-  v.array(v.unknown()),
-  v.transform((items) =>
-    uniq(
-      items.filter(
-        (item): item is string => typeof item === 'string' && item.length > 0 && item.length <= 128
+const lintIgnoresSchema: v.GenericSchema<unknown, string[]> = lazySchema(() =>
+  v.pipe(
+    v.array(v.unknown()),
+    v.transform((items) =>
+      uniq(
+        items.filter(
+          (item): item is string =>
+            typeof item === 'string' && item.length > 0 && item.length <= 128
+        )
       )
     )
   )
 )
 
 // Shape only. Whether a string is valid CSS is checked where it is written into a stylesheet.
-const cssTextSchema = v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(1000))
+const cssTextSchema = lazySchema(() =>
+  v.pipe(v.string(), v.trim(), v.nonEmpty(), v.maxLength(1000))
+)
 
 /** Token fields Figma has no slot for, with mode ids as the file spells them. */
 export interface StoredToken {
@@ -150,36 +169,41 @@ export interface StoredToken {
   expressions?: Record<string, { css: string; resolved?: number }>
 }
 
-const tokenSchema: v.GenericSchema<unknown, StoredToken> = v.object({
-  unit: v.optional(v.picklist(TOKEN_UNITS)),
-  expressions: v.optional(
-    v.record(
-      v.string(),
-      v.object({ css: cssTextSchema, resolved: v.optional(v.pipe(v.number(), v.finite())) })
+const tokenSchema: v.GenericSchema<unknown, StoredToken> = lazySchema(() =>
+  v.object({
+    unit: v.optional(v.picklist(TOKEN_UNITS)),
+    expressions: v.optional(
+      v.record(
+        v.string(),
+        v.object({ css: cssTextSchema, resolved: v.optional(v.pipe(v.number(), v.finite())) })
+      )
     )
-  )
-})
-
-const okhclSchema: v.GenericSchema<unknown, OkHCLPayload> = v.object({
-  version: v.literal(1),
-  kind: v.picklist(['fill', 'stroke']),
-  index: v.number(),
-  color: v.object({
-    h: v.number(),
-    c: v.number(),
-    l: v.number(),
-    a: v.fallback(v.optional(v.number()), undefined)
   })
-})
-
-const sourceLibraryPublicationSchema: v.GenericSchema<unknown, SourceLibraryPublication> = v.object(
-  {
-    libraryId: v.string(),
-    revisionId: v.string(),
-    name: v.string(),
-    catalogSource: v.optional(v.string())
-  }
 )
+
+const okhclSchema: v.GenericSchema<unknown, OkHCLPayload> = lazySchema(() =>
+  v.object({
+    version: v.literal(1),
+    kind: v.picklist(['fill', 'stroke']),
+    index: v.number(),
+    color: v.object({
+      h: v.number(),
+      c: v.number(),
+      l: v.number(),
+      a: v.fallback(v.optional(v.number()), undefined)
+    })
+  })
+)
+
+const sourceLibraryPublicationSchema: v.GenericSchema<unknown, SourceLibraryPublication> =
+  lazySchema(() =>
+    v.object({
+      libraryId: v.string(),
+      revisionId: v.string(),
+      name: v.string(),
+      catalogSource: v.optional(v.string())
+    })
+  )
 
 /**
  * Every plugin-data entry OpenPencil writes under {@link OPEN_PENCIL_PLUGIN_ID}: state Figma's

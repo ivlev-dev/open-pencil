@@ -211,15 +211,7 @@ export function imageFillMatrix(
   )
 }
 
-/** The image a paint draws: an IMAGE paint's own, or the poster frame of a VIDEO paint. */
-export function drawnImageHash(paint: Pick<Fill, 'type' | 'imageHash'>): string | undefined {
-  return paint.type === 'IMAGE' || paint.type === 'VIDEO' ? paint.imageHash : undefined
-}
-
-/** The images `paints` show, by their hashes: a VIDEO paint shows its poster frame. */
-export function imagePaintHashes(paints: Iterable<Fill>): string[] {
-  return [...paints].flatMap((paint) => drawnImageHash(paint) ?? [])
-}
+export { drawnImageHash, imagePaintHashes } from './paints/image-hashes'
 
 /**
  * Copies the images `hashes` name from `from` into `to`, each as bytes of its own. An image is

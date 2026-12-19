@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import type { ComponentPropDef } from '#fig/instance-overrides/types'
 import { effectiveFigmaRawNodeFields, effectiveFigmaSourcePayload } from '#fig/source-metadata'
 
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneNode } from '@open-pencil/scene-graph'
 
 import { materializeFigmaPayload, WHOLE_FIGMA_PAYLOAD } from '../payload'
@@ -67,7 +67,7 @@ const replayPropertyDefinitions: SavedFieldReplay = (context, node, fields, loca
   if (node.type !== 'COMPONENT_SET' || !Array.isArray(saved)) return saved
   return saved.map((def: ComponentPropDef) =>
     def.id
-      ? { ...def, id: getOrCreatePropertyGuid(context, guidToString(def.id), localIdCounter) }
+      ? { ...def, id: getOrCreatePropertyGuid(context, guidString(def.id), localIdCounter) }
       : def
   )
 }

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- schema compiler and decoder share one interpreter */
 import { ByteBuffer } from './bb'
 import type { Definition, DefinitionKind, Field, Schema } from './schema'
 import { error, quote } from './util'
@@ -85,6 +86,8 @@ export interface CompiledField {
   readonly definition: CompiledDefinition | null
   /** Whether a header of the owning message keeps this field. */
   readonly kept: boolean
+  /** Advances past this field's value, specialized at schema compile time. */
+  skip: (bb: ByteBuffer) => void
 }
 
 export interface CompiledDefinition {
@@ -117,6 +120,8 @@ export interface CompiledSchema {
   read(field: CompiledField, bb: ByteBuffer): unknown
   /** Past one field's value, its array included. */
   skip(field: CompiledField, bb: ByteBuffer): void
+  /** Past one value of a field's element type, ignoring the field's array flag. */
+  skipValue(field: CompiledField, bb: ByteBuffer): void
   /** One field's value, its array included; a message field writes its own end marker. */
   write(field: CompiledField, value: RuntimeValue, bb: ByteBuffer): void
   /** A struct or message read in full, or as a header where the definition is one. */
@@ -127,30 +132,45 @@ export interface CompiledSchema {
 
 /**
  * What a header needs to be read whole: the bytes it came from, where it starts in them, and
- * the decoder that reads every field. They are hidden properties of the header, so each costs a
- * slot on the object; neither spread nor `structuredClone` copies them.
+ * the decoder that reads every field. One hidden property keeps all three off the enumerable
+ * object, so neither spread nor `structuredClone` copies them.
  */
-const HEADER_BYTES = Symbol('header bytes')
-const HEADER_START = Symbol('header start')
-const HEADER_WHOLE = Symbol('header whole decoder')
+const HEADER = Symbol('header')
+
+interface HeaderMeta {
+  readonly bytes: Uint8Array
+  readonly start: number
+  readonly whole: (bb: ByteBuffer) => RuntimeMessage
+}
 
 /**
  * A header read again in full from the bytes it came from, as a new message the caller owns,
  * or undefined for a message that was decoded whole.
  */
 export function decodeWhole(message: object): RuntimeMessage | undefined {
-  const bytes: unknown = Reflect.get(message, HEADER_BYTES)
-  const start: unknown = Reflect.get(message, HEADER_START)
-  const whole: unknown = Reflect.get(message, HEADER_WHOLE)
-  if (!(bytes instanceof Uint8Array) || typeof start !== 'number' || typeof whole !== 'function')
+  const meta = Reflect.get(message, HEADER) as HeaderMeta | undefined
+  if (
+    meta === undefined ||
+    !(meta.bytes instanceof Uint8Array) ||
+    typeof meta.start !== 'number' ||
+    typeof meta.whole !== 'function'
+  )
     return undefined
-  const buffer = new ByteBuffer(bytes)
-  buffer.offset = start
-  return (whole as (bb: ByteBuffer) => RuntimeMessage)(buffer)
+  const buffer = new ByteBuffer(meta.bytes)
+  buffer.offset = meta.start
+  return meta.whole(buffer)
 }
 
-function hide(message: RuntimeMessage, key: symbol, value: unknown): void {
-  Reflect.defineProperty(message, key, { value, enumerable: false })
+function hideHeader(
+  message: RuntimeMessage,
+  bytes: Uint8Array,
+  start: number,
+  whole: (bb: ByteBuffer) => RuntimeMessage
+): void {
+  Reflect.defineProperty(message, HEADER, {
+    value: { bytes, start, whole } satisfies HeaderMeta,
+    enumerable: false
+  })
 }
 
 function invalidMessage(): never {
@@ -237,8 +257,13 @@ function compileField(
     isDeprecated: field.isDeprecated,
     type: native ?? KIND_TYPES[(definition as Definition).kind],
     definition: definition ? (compiled.get(definition.name) ?? null) : null,
-    kept: kept === undefined || kept.includes(field.name)
+    kept: kept === undefined || kept.includes(field.name),
+    skip: invalidSkip
   }
+}
+
+function invalidSkip(): never {
+  invalidMessage()
 }
 
 export function compileSchemaTables(
@@ -319,54 +344,119 @@ export function compileSchemaTables(
     return values
   }
 
+  const valueSkips = new WeakMap<CompiledField, (bb: ByteBuffer) => void>()
+  const skip = (field: CompiledField, bb: ByteBuffer): void => {
+    field.skip(bb)
+  }
   const skipValue = (field: CompiledField, bb: ByteBuffer): void => {
-    switch (field.type) {
-      case TYPE.BOOL:
-      case TYPE.BYTE:
-        bb.readByte()
-        return
-      case TYPE.INT:
-      case TYPE.UINT:
-      case TYPE.ENUM:
-        bb.readVarUint()
-        return
-      case TYPE.FLOAT:
-        bb.readVarFloat()
-        return
-      case TYPE.STRING:
-        bb.skipString()
-        return
-      case TYPE.INT64:
-      case TYPE.UINT64:
-        bb.readVarUint64()
-        return
-      case TYPE.STRUCT: {
-        const fields = (field.definition as CompiledDefinition).fields
-        for (let i = 0; i < fields.length; i++) skip(fields[i], bb)
+    const skipOne = valueSkips.get(field)
+    if (!skipOne) invalidMessage()
+    skipOne(bb)
+  }
+
+  /** Builds one closure per field so skipping a value has no type switch or schema lookups. */
+  const installSkips = (): void => {
+    const install = (field: CompiledField): void => {
+      const type = field.type
+      const definition = field.definition as CompiledDefinition
+      let one: (bb: ByteBuffer) => void
+      switch (type) {
+        case TYPE.BOOL:
+        case TYPE.BYTE:
+          one = (bb) => void bb.readByte()
+          break
+        case TYPE.INT:
+        case TYPE.UINT:
+        case TYPE.ENUM:
+          one = (bb) => bb.skipVarUint()
+          break
+        case TYPE.FLOAT:
+          one = (bb) => bb.skipVarFloat()
+          break
+        case TYPE.STRING:
+          one = (bb) => bb.skipString()
+          break
+        case TYPE.INT64:
+        case TYPE.UINT64:
+          one = (bb) => bb.skipVarUint64()
+          break
+        case TYPE.STRUCT: {
+          const fields = definition.fields
+          one = (bb) => {
+            for (let i = 0; i < fields.length; i++) fields[i].skip(bb)
+          }
+          break
+        }
+        default: {
+          const byId = definition.byId
+          one = (bb) => {
+            let id = bb.readVarUint()
+            while (id !== 0) {
+              const inner = byId[id]
+              if (!inner) invalidMessage()
+              inner.skip(bb)
+              id = bb.readVarUint()
+            }
+          }
+        }
+      }
+      valueSkips.set(field, one)
+      if (!field.isArray) {
+        field.skip = one
         return
       }
-      default: {
-        const byId = (field.definition as CompiledDefinition).byId
-        let id = bb.readVarUint()
-        while (id !== 0) {
-          skip(byId[id] ?? invalidMessage(), bb)
-          id = bb.readVarUint()
+      if (type === TYPE.BYTE) {
+        field.skip = (bb) => bb.skipByteArray()
+        return
+      }
+      switch (type) {
+        case TYPE.BOOL:
+          field.skip = (bb) => bb.skipBytes(readArrayLength(field, bb))
+          return
+        case TYPE.INT:
+        case TYPE.UINT:
+        case TYPE.ENUM:
+          field.skip = (bb) => bb.skipVarUints(readArrayLength(field, bb))
+          return
+        case TYPE.FLOAT:
+          field.skip = (bb) => bb.skipVarFloats(readArrayLength(field, bb))
+          return
+        case TYPE.STRING:
+          field.skip = (bb) => bb.skipStrings(readArrayLength(field, bb))
+          return
+        case TYPE.INT64:
+        case TYPE.UINT64:
+          field.skip = (bb) => bb.skipVarUint64s(readArrayLength(field, bb))
+          return
+        case TYPE.STRUCT: {
+          const fields = definition.fields
+          field.skip = (bb) => {
+            for (let n = readArrayLength(field, bb); n > 0; n--)
+              for (let i = 0; i < fields.length; i++) fields[i].skip(bb)
+          }
+          return
+        }
+        default: {
+          const byId = definition.byId
+          field.skip = (bb) => {
+            for (let n = readArrayLength(field, bb); n > 0; n--) {
+              let id = bb.readVarUint()
+              while (id !== 0) {
+                const inner = byId[id]
+                if (!inner) invalidMessage()
+                inner.skip(bb)
+                id = bb.readVarUint()
+              }
+            }
+          }
         }
       }
     }
-  }
-
-  const skip = (field: CompiledField, bb: ByteBuffer): void => {
-    if (!field.isArray) {
-      skipValue(field, bb)
-      return
+    for (const definition of definitions) {
+      for (const field of definition.fields) install(field)
     }
-    if (field.type === TYPE.BYTE) {
-      bb.skipByteArray()
-      return
-    }
-    for (let length = readArrayLength(field, bb); length > 0; length--) skipValue(field, bb)
   }
+  installSkips()
 
   const readInto = (field: CompiledField, bb: ByteBuffer, result: RuntimeMessage): void => {
     if (field.isDeprecated) skip(field, bb)
@@ -381,17 +471,14 @@ export function compileSchemaTables(
       return result
     }
     const asHeader = target.header && wholeDepth === 0
-    if (asHeader) {
-      hide(result, HEADER_BYTES, bb.bytes)
-      hide(result, HEADER_START, bb.offset)
-      hide(result, HEADER_WHOLE, wholeDecoder(target))
-    }
+    if (asHeader) hideHeader(result, bb.bytes, bb.offset, wholeDecoder(target))
     const byId = target.byId
     let id = bb.readVarUint()
     while (id !== 0) {
       const field = byId[id] ?? invalidMessage()
-      if (asHeader && !field.kept) skip(field, bb)
-      else readInto(field, bb, result)
+      if (asHeader && !field.kept) field.skip(bb)
+      else if (field.isDeprecated) field.skip(bb)
+      else result[field.name] = read(field, bb)
       id = bb.readVarUint()
     }
     return result
@@ -521,7 +608,7 @@ export function compileSchemaTables(
     }
   }
 
-  return { definitions, definition, read, skip, write, decode, encode }
+  return { definitions, definition, read, skip, skipValue, write, decode, encode }
 }
 
 /**

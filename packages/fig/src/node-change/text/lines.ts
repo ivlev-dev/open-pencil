@@ -35,11 +35,13 @@ function listTypeOf(line: TextLineData): TextListType {
  * The paragraph styles a `.fig` text stores in `textData.lines`, one line per paragraph. A line's
  * `styleId` names an entry of the style override table that holds the paragraph's own spacing.
  */
+const EMPTY_PARAGRAPH_STYLES: TextParagraphStyle[] = []
+
 export function importParagraphStyles(
   lines: readonly TextLineData[] | undefined,
   overrides: readonly NodeChange[] = []
 ): TextParagraphStyle[] {
-  if (!lines) return []
+  if (!lines) return EMPTY_PARAGRAPH_STYLES
   const byId = new Map(overrides.map((override) => [override.styleID, override]))
   const styles = lines.map((line) => {
     const listType = listTypeOf(line)

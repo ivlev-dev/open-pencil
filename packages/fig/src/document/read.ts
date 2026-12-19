@@ -1,5 +1,7 @@
+/* eslint-disable max-lines -- lazy archive reader and page index share one reading contract */
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import { deduplicateNodeChangePluginData } from '@open-pencil/kiwi/fig/parse'
 import { decodeWhole } from '@open-pencil/kiwi/schema-runtime'
 
@@ -51,6 +53,7 @@ import { DecodedMap } from './decoded-map'
 import {
   collectSceneDependencies,
   createSceneDocument,
+  type SceneDependencyClosure,
   type SceneDocument
 } from './dependency-closure'
 import {
@@ -91,7 +94,12 @@ export const RECORD_HEADER_FIELDS = [
   // A variant's copies of its set's properties are read for every variant a page links, which
   // would otherwise keep each variant's whole record decoded for the session.
   'componentPropDefs',
-  'variantPropSpecs'
+  'variantPropSpecs',
+  // Component loops are found from headers at opening, before any record is decoded whole:
+  // the instance's component, its overrides' targets and assigned values, and property defaults.
+  'symbolData',
+  'componentPropAssignments',
+  'overriddenSymbolID'
 ] as const
 
 /** Parse into exclusively owned records; callers never receive the mutable source index. */
@@ -121,7 +129,7 @@ export function createArchiveDocumentReader(
  */
 function liveStyleIds(records: readonly NodeChange[]): string[] {
   return records.flatMap((record) =>
-    record.styleType && !record.isSoftDeleted && record.guid ? [guidToString(record.guid)] : []
+    record.styleType && !record.isSoftDeleted && record.guid ? [guidString(record.guid)] : []
   )
 }
 
@@ -263,28 +271,50 @@ function decodeRecord(header: NodeChange): NodeChange {
  * record is then prepared as that read prepares it: bindings resolved, property definitions
  * inherited from its ancestors, and style references applied.
  */
-function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderRecords {
+function archiveRecords(headers: readonly NodeChange[], _eager: boolean): ReaderRecords {
   const records = headers.filter(isActiveRecord)
   const index = createSourceIndex(records)
   const normalize = createBindingNormalizer(records)
   const assets = assetIdsByKey(records)
   const bindingDiagnostics: BindingReferenceDiagnostic[] = []
-  // Every record is decoded once here, so the document's component loops are found with it.
-  const references = createReferenceGraph((id) => {
-    const header = index.sources.get(id)
-    return header && parentIdOf(header)
-  })
-  /** Whole records decoded for validation, kept for the preparation that reads them now. */
-  const eagerRecords = eager ? new Map<NodeChange, NodeChange>() : null
-  for (const header of records) {
-    const record = decodeRecord(header)
-    normalize(record, (diagnostic) => bindingDiagnostics.push(diagnostic))
-    references.add(record)
-    eagerRecords?.set(header, record)
+  /** Headers whose binding diagnostics were already collected from a decoded copy. */
+  const normalizedHeaders = new WeakSet<NodeChange>()
+  /** The record index without resources, built once for interpreters that decode on demand. */
+  let recordIndex: SourceIndex | undefined
+  const recordsIndex = (): SourceIndex => {
+    if (recordIndex) return recordIndex
+    const sources = new Map<string, NodeChange>()
+    for (const [id, record] of index.sources) if (!isResource(record)) sources.set(id, record)
+    const children = new Map<string, readonly NodeChange[]>()
+    for (const [parentId, siblings] of index.children) {
+      let kept: readonly NodeChange[] = siblings
+      for (const sibling of siblings)
+        if (isResource(sibling)) {
+          kept = siblings.filter((child) => !isResource(child))
+          break
+        }
+      if (kept.length > 0) children.set(parentId, kept)
+    }
+    recordIndex = { sources, children }
+    return recordIndex
   }
-  const found: LoopReferences = {
-    reaching: references.reaching(),
-    slotAssigners: references.slotAssigners()
+
+  // Component loops are found from headers alone, and only when a read first reaches a
+  // component: a document without loops pays nothing at opening, and no record is decoded just
+  // to discover one.
+  let found: LoopReferences | undefined
+  const loopReferences = (): LoopReferences => {
+    if (found) return found
+    const references = createReferenceGraph((id) => {
+      const header = index.sources.get(id)
+      return header && parentIdOf(header)
+    })
+    for (const record of records) references.add(record)
+    found = {
+      reaching: references.reaching(),
+      slotAssigners: references.slotAssigners()
+    }
+    return found
   }
 
   const kept = new Map<NodeChange, NodeChange>()
@@ -294,22 +324,53 @@ function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderR
   )
   /** Records whose preparation is running: preparing an ancestor reaches them only in a cycle. */
   const preparing = new Set<NodeChange>()
+  /** Records whose parent chain was walked and found acyclic. */
+  const acyclic = new WeakSet<NodeChange>()
+  // eslint-disable-next-line complexity -- preparation decodes, normalizes, and resolves one record's context
   const prepare = (header: NodeChange, whole: WholeRecord): NodeChange => {
     if (preparing.has(header)) throw cyclicHierarchy(header)
     preparing.add(header)
     try {
-      const eager = eagerRecords?.get(header)
-      if (eager) eagerRecords?.delete(header)
-      const record = eager ?? decodeRecord(header)
-      if (!eager) normalize(record)
-      const ancestors: NodeChange[] = []
-      for (
-        let parent = index.sources.get(parentIdOf(header) ?? '');
-        parent;
-        parent = index.sources.get(parentIdOf(parent) ?? '')
-      )
-        ancestors.push(whole(parent))
-      inheritFromAncestors(record, ancestors)
+      const record = decodeRecord(header)
+      const first = !normalizedHeaders.has(header)
+      normalize(record, first ? (diagnostic) => bindingDiagnostics.push(diagnostic) : undefined)
+      if (first) normalizedHeaders.add(header)
+      const definitions = record.componentPropDefs as
+        | ReadonlyArray<{ parentPropDefId?: unknown }>
+        | undefined
+      if (definitions?.some((definition) => definition.parentPropDefId)) {
+        const chain: NodeChange[] = []
+        let parent = index.sources.get(parentIdOf(header) ?? '')
+        if (parent) {
+          const seen = new Set<NodeChange>([header])
+          while (parent) {
+            if (seen.has(parent)) throw cyclicHierarchy(parent)
+            seen.add(parent)
+            chain.push(parent)
+            parent = index.sources.get(parentIdOf(parent) ?? '')
+          }
+        }
+        acyclic.add(header)
+        for (const ancestor of chain) acyclic.add(ancestor)
+        if (chain.length > 0) inheritFromAncestors(record, chain.map(whole))
+      } else if (!acyclic.has(header)) {
+        let parentId = parentIdOf(header)
+        let parent = parentId === undefined ? undefined : index.sources.get(parentId)
+        if (parent && !acyclic.has(parent)) {
+          const path: NodeChange[] = []
+          const seen = new Set<NodeChange>([header])
+          while (parent) {
+            if (seen.has(parent)) throw cyclicHierarchy(parent)
+            if (acyclic.has(parent)) break
+            seen.add(parent)
+            path.push(parent)
+            parentId = parentIdOf(parent)
+            parent = parentId === undefined ? undefined : index.sources.get(parentId)
+          }
+          for (const node of path) acyclic.add(node)
+        }
+        acyclic.add(header)
+      }
       resolveStyleFields(styles, record, assets)
       return record
     } finally {
@@ -327,7 +388,7 @@ function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderR
   const variables = createDocumentVariables(records, decodeRecord)
   const textStyle = createTextStyleLookup(styles, assets)
   const interpreterIndex = (decode: WholeRecord = shared): InterpreterIndex => {
-    const { sources, children } = createSourceIndex(records.filter((record) => !isResource(record)))
+    const { sources, children } = recordsIndex()
     const lists = new WeakMap<readonly NodeChange[], NodeChange[]>()
     return {
       variables,
@@ -347,7 +408,7 @@ function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderR
     records,
     index,
     bindingDiagnostics,
-    loopReferences: () => found,
+    loopReferences,
     scope: () => {
       const decoded = new Map<NodeChange, NodeChange>()
       const whole: WholeRecord = (header) => {
@@ -363,7 +424,7 @@ function archiveRecords(headers: readonly NodeChange[], eager: boolean): ReaderR
     interpreterIndex,
     variables,
     textStyle,
-    releaseEagerRecords: () => eagerRecords?.clear()
+    releaseEagerRecords: () => undefined
   }
 }
 
@@ -388,7 +449,7 @@ interface DocumentIndex {
   scene: SceneDocument
   resources: readonly NodeChange[]
   /** Each record's GUID, by the record's position. */
-  recordIds: readonly (string | undefined)[]
+  idAt: readonly (string | undefined)[]
   pages: readonly FigDocumentPage[]
   pageIds: ReadonlySet<string>
 }
@@ -406,7 +467,7 @@ function indexDocument(records: ReaderRecords): DocumentIndex {
   const pages = scene.pages.toSorted(bySavedPosition).map((page): FigDocumentPage => {
     if (!page.guid) throw new Error('Page has no GUID')
     return {
-      id: guidToString(page.guid),
+      id: guidString(page.guid),
       name: page.name ?? '',
       position: page.parentIndex?.position ?? null,
       internalOnly: page.internalOnly === true
@@ -415,7 +476,7 @@ function indexDocument(records: ReaderRecords): DocumentIndex {
   return {
     scene,
     resources: records.records.filter(isResource),
-    recordIds: records.records.map((record) => record.guid && guidToString(record.guid)),
+    idAt: records.records.map((record) => record.guid && guidString(record.guid)),
     pages,
     pageIds: new Set(pages.map((page) => page.id))
   }
@@ -469,6 +530,50 @@ function createSharedReaderState(records: ReaderRecords): SharedReaderState {
   }
 }
 
+/**
+ * The selected records' source index, built from the document's already sorted index: every
+ * page load would otherwise convert each selected record's GUID again and sort its siblings.
+ */
+function selectedSourceIndex(
+  index: SourceIndex,
+  changes: readonly NodeChange[],
+  idAt: readonly (string | undefined)[],
+  closure: SceneDependencyClosure,
+  whole: WholeRecord
+): SourceIndex {
+  const sources = new Map<string, NodeChange>()
+  const decoded = new WeakMap<NodeChange, NodeChange>()
+  const parentIds = new Set<string>()
+  for (let position = 0; position < changes.length; position++) {
+    const change = changes[position]
+    if (isResource(change)) continue
+    if (change.type !== 'CANVAS') {
+      const id = idAt[position]
+      if (id === undefined || (!closure.contentIds.has(id) && !closure.ancestorIds.has(id)))
+        continue
+    }
+    const record = whole(change)
+    const recordId = idAt[position] ?? idOf(record)
+    if (recordId === undefined) continue
+    sources.set(recordId, record)
+    decoded.set(change, record)
+    const parentId = parentIdOf(change)
+    if (parentId !== undefined) parentIds.add(parentId)
+  }
+  const children = new Map<string, NodeChange[]>()
+  for (const parentId of parentIds) {
+    const siblings = index.children.get(parentId)
+    if (!siblings) continue
+    let kept: NodeChange[] | undefined
+    for (const sibling of siblings) {
+      const record = decoded.get(sibling)
+      if (record) (kept ??= []).push(record)
+    }
+    if (kept) children.set(parentId, kept)
+  }
+  return { sources, children }
+}
+
 function createScopedReader(
   source: ReaderRecords | SharedReaderState,
   pageIds: ReadonlySet<string> | undefined,
@@ -478,27 +583,25 @@ function createScopedReader(
   const { records, index, bindingDiagnostics } = shared.records
   const changes = records
   const whole = shared.records.scope()
-  const { scene, resources, recordIds: idAt, pages, pageIds: knownPageIds } = shared.document
+  const { scene, resources, idAt, pages, pageIds: knownPageIds } = shared.document
   const closure = collectSceneDependencies(scene, pageIds, whole, rootIds)
   // Deleted components are interpreted per instance; broken hierarchy is not recoverable.
   if (closure.missingIds.size)
     throw new Error(`Missing reachable sources: ${[...closure.missingIds].join(', ')}`)
-  const sceneChanges = changes
-    .filter((change, position) => {
-      if (isResource(change)) return false
-      if (change.type === 'CANVAS') return true
-      const id = idAt[position]
-      return id !== undefined && (closure.contentIds.has(id) || closure.ancestorIds.has(id))
-    })
-    .map(whole)
-  const sourceInterpreter = shared.sourceInterpreter
+  const selected = selectedSourceIndex(index, changes, idAt, closure, whole)
   const interpreter = createIndexedOccurrenceInterpreter({
-    ...createSourceIndex(sceneChanges),
+    ...selected,
     variables: shared.records.variables,
     textStyle: shared.records.textStyle,
     // The page's records lack the definitions elsewhere that decide which instance a loop loses.
     componentLoops: shared.componentLoops
   })
+  // Components the selected closure holds are already decoded whole for this read; reading them
+  // through this scope keeps the decoding and preparation instead of doing it again from shared.
+  const readComponent = (id: string, options?: InterpretInstanceOptions) =>
+    selected.sources.has(id)
+      ? interpreter.component(id, options)
+      : shared.sourceInterpreter.component(id, options)
   let recordIds: ReadonlySet<string> | undefined
   let presetDefinitions: NodeChange[] | undefined
   return {
@@ -529,7 +632,7 @@ function createScopedReader(
     },
     /** Every live record's GUID, on every page, read or not. */
     get recordIds(): ReadonlySet<string> {
-      recordIds ??= new Set(idAt.filter((id) => id !== undefined))
+      recordIds ??= sourceIdSet(shared.records.index.sources)
       return recordIds
     },
     get documentRecord() {
@@ -585,12 +688,44 @@ function createScopedReader(
     ) {
       return planComponentConstruction(
         roots,
-        (id) => sourceInterpreter.component(id, options),
+        (id) => readComponent(id, options),
         index.sources,
         isBuilt,
         (id) => closure.contentIds.has(id)
       )
     },
-    readComponent: sourceInterpreter.component
+    readComponent
+  }
+}
+
+/** A read-only set view over source-index keys, without materializing one string per record. */
+function sourceIdSet(sources: ReadonlyMap<string, NodeChange>): ReadonlySet<string> {
+  return {
+    get size() {
+      return sources.size
+    },
+    has(id: string) {
+      return sources.has(id)
+    },
+    keys() {
+      return sources.keys()
+    },
+    values() {
+      return sources.keys()
+    },
+    entries() {
+      const entries: [string, string][] = []
+      for (const id of sources.keys()) entries.push([id, id])
+      return entries[Symbol.iterator]()
+    },
+    [Symbol.iterator]() {
+      return sources.keys()
+    },
+    forEach(
+      callback: (value: string, key: string, set: ReadonlySet<string>) => void,
+      thisArg?: unknown
+    ) {
+      for (const id of sources.keys()) callback.call(thisArg, id, id, this)
+    }
   }
 }

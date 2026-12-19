@@ -184,6 +184,19 @@ describe('compiled schema tables', () => {
     expect(reading.offset).toBe(bytes.length)
   })
 
+  test('skips one element value of an array field without reading its count', () => {
+    const tables = compileSchemaTables(parseSchema('message Tags { string[] values = 1; }'))
+    const field = tables.definition('Tags').fields[0]
+    const bytes = new ByteBuffer()
+    tables.write(field, ['first', 'second'], bytes)
+    const skipping = new ByteBuffer(bytes.toUint8Array())
+
+    expect(skipping.readVarUint()).toBe(2)
+    tables.skipValue(field, skipping)
+    expect(skipping.readString()).toBe('second')
+    expect(skipping.offset).toBe(bytes.length)
+  })
+
   test('decodes through the tables what the codec encoded', () => {
     const tables = compileSchemaTables(schema)
     const decoded = tables.decode(tables.definition('Document'), new ByteBuffer(encodedDocument()))

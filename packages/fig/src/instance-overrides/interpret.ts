@@ -1,6 +1,8 @@
+import { guidString } from '#fig/document/guid'
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import {
   bindSourceProperties,
@@ -30,7 +32,7 @@ import { createOccurrence, type Subtree } from './occurrence/create'
 import { createFitQueue } from './occurrence/fit'
 import { createModeScopes, type ModeScope, type SavedSizeUse } from './occurrence/modes'
 import { isRootGuid, pathError, SegmentError } from './occurrence/path'
-import { resolveRoot, type RootResolution } from './occurrence/root'
+import { NO_GUIDS, resolveRoot, type RootResolution } from './occurrence/root'
 import {
   expandedComponentOf,
   laidOutAround,
@@ -224,15 +226,17 @@ function interpretRoot(
     if (cause.count !== 0 || !options.onUnresolvedAssignment) throw error
     layer.owner.unresolved.push({
       ...error.diagnostic,
-      assignments: structuredClone(layer.assignments)
+      assignments: cloneRecord(layer.assignments)
     })
   }
 
   /** Dispatch structural layers to the direct child whose static subtree holds their first segment. */
+  const NO_ROUTED: Map<string, StructuralLayer[]> = new Map()
   const routeToChildren = (
     id: string,
     layers: readonly StructuralLayer[]
   ): Map<string, StructuralLayer[]> => {
+    if (layers.length === 0) return NO_ROUTED
     const routed = new Map<string, StructuralLayer[]>()
     for (const layer of layers) {
       const [segment] = layer.path
@@ -241,7 +245,7 @@ function interpretRoot(
         unresolvedStructural(layer, new SegmentError(count, segment))
         continue
       }
-      const childId = guidToString(topChild.guid)
+      const childId = guidString(topChild.guid)
       const direct = recordMatches(topChild, segment)
       const next = { ...layer, path: direct ? layer.path.slice(1) : layer.path }
       const bucket = routed.get(childId)
@@ -252,6 +256,8 @@ function interpretRoot(
   }
 
   /** Bind the record's fields from the enclosing component scope, recording provenance. */
+  const NO_BOUND_FIELDS: Map<string, number> = new Map()
+  const NO_BOUND_CLAIMS: BoundPropertyClaim[] = []
   const bindRecord = (
     raw: NodeChange,
     bindings: readonly PropertyBinding[]
@@ -267,6 +273,17 @@ function interpretRoot(
     /** The content frame an assignment put in this slot frame. */
     slotContent: string | undefined
   } => {
+    const refs = raw.componentPropRefs as (unknown[] & { length: number }) | undefined
+    if (bindings.length === 0 || !refs?.length) {
+      return {
+        source: raw,
+        claims: NO_BOUND_CLAIMS,
+        bound: NO_BOUND_FIELDS,
+        symbolOwner: undefined,
+        superseded: NO_GUIDS,
+        slotContent: undefined
+      }
+    }
     const claims: BoundPropertyClaim[] = []
     const bound = new Map<string, number>()
     const superseded: GUID[] = []
@@ -283,7 +300,7 @@ function interpretRoot(
           if (value.guidValue) superseded.push(value.guidValue)
       if (claim.field === 'slotContent') {
         const content = assignedSlotContent(binding.value)
-        slotContent = content ? guidToString(content) : undefined
+        slotContent = content ? guidString(content) : undefined
       }
     })
     if (slotContent && !sources.has(slotContent)) {
@@ -322,7 +339,7 @@ function interpretRoot(
     rank: number
   ): Choice | null | undefined => {
     if (!effective) return undefined
-    const componentId = guidToString(effective)
+    const componentId = guidString(effective)
     const choice = swappedBy
       ? { ownerId: swappedBy.id, rank: swappedBy.rank }
       : (symbolOwner ?? { ownerId: id, rank })
@@ -339,6 +356,7 @@ function interpretRoot(
    * expansion: an empty path configures this record itself, a longer path a descendant.
    * Returns null for an instance left out because its component would contain itself.
    */
+  // eslint-disable-next-line complexity -- one record's expansion, bindings, modes and placement
   const expand = (
     id: string,
     bindings: readonly PropertyBinding[],
@@ -354,7 +372,11 @@ function interpretRoot(
     // A component reached by a choice was checked by the instance that chose it. Any other record
     // is checked as it is entered: an instance read on its own can reach a loop through the slot
     // content it assigns, whose layers are listed before any choice inside them is made.
-    if (chosenAt === undefined) handling.loops?.ensure(id, reportLeftOut)
+    // A page with no records under it cannot hold or reach a component loop, so opening a
+    // file for its manifest never builds the document's loop graph.
+    // A page is not a named record, so a loop never reaches it: each instance inside it is
+    // checked as it is chosen, and opening a document for its manifest builds no loop graph.
+    if (chosenAt === undefined && raw.type !== 'CANVAS') handling.loops?.ensure(id, reportLeftOut)
     const fitsFrom = fits.mark()
     const record = bindRecord(raw, bindings)
     const { source } = record
@@ -434,7 +456,7 @@ function interpretRoot(
     chosenAt: number,
     modes: ModeScope
   ): Subtree => {
-    const componentId = guidToString(effective)
+    const componentId = guidString(effective)
     // An instance standing in for a component that a repair left out reads as gone, as it is
     // once the repair is saved.
     if (!sources.has(componentId) || handling.dropped().has(componentId)) {
@@ -503,12 +525,14 @@ function interpretRoot(
     modes: ModeScope
   ): Subtree => {
     const routed = routeToChildren(parentId, descendant)
-    const expanded = (children.get(parentId) ?? []).flatMap((child) => {
+    const expanded: InstanceOccurrence[] = []
+    for (const child of children.get(parentId) ?? []) {
       if (!child.guid) throw new Error('Indexed child has no GUID')
-      const childId = guidToString(child.guid)
-      if (handling.dropped().has(childId)) return []
-      return expand(childId, bindings, routed.get(childId) ?? [], rank + 1, modes) ?? []
-    })
+      const childId = guidString(child.guid)
+      if (handling.dropped().has(childId)) continue
+      const occurrence = expand(childId, bindings, routed.get(childId) ?? [], rank + 1, modes)
+      if (occurrence) expanded.push(occurrence)
+    }
     return { base: null, children: expanded }
   }
 

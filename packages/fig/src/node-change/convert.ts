@@ -1,6 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import { clamp, omitBy } from 'es-toolkit'
 
-import { guidToString, isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
 import {
   DEFAULT_FONT_FAMILY,
   DEFAULT_STROKE_MITER_LIMIT,
@@ -10,7 +11,7 @@ import {
 import { localTransformFromWorld } from '@open-pencil/scene-graph/coordinate'
 import { enforcedAspectRatio, hasLayoutGridAlignment } from '@open-pencil/scene-graph/layout'
 import Matrix, { type Mat3 } from '@open-pencil/scene-graph/matrix'
-import { createDefaultSourceMetadata } from '@open-pencil/scene-graph/node-defaults'
+import { sharedEmptyList, sharedEmptyRecord } from '@open-pencil/scene-graph/node-defaults'
 import { OPEN_PENCIL_PLUGIN_DATA } from '@open-pencil/scene-graph/plugin-data'
 import { POINT_COUNT_RANGE } from '@open-pencil/scene-graph/polygon'
 import { isShapeWithTextType } from '@open-pencil/scene-graph/shape-with-text'
@@ -115,7 +116,7 @@ export function extractVariableModes(nc: NodeChange): VariableModeMap {
     const collectionGuid = entry.variableSetID?.guid
     const modeGuid = entry.variableModeID
     if (!collectionGuid || !modeGuid) continue
-    result[guidToString(collectionGuid)] = guidToString(modeGuid)
+    result[guidString(collectionGuid)] = guidString(modeGuid)
   }
   return result
 }
@@ -291,7 +292,8 @@ function assignFigmaTransformProps(nc: NodeChange, target: TransformProps): void
   let skew = 0
   let flipX = false
   const type = mapNodeType(nc.type)
-  // Documents and variables are not placed; every layer type is.
+  // Documents and variables are not placed; every layer type is. Most layers are untransformed,
+  // whose matrix needs no inversion, rotation extraction, or skew.
   if (
     transform &&
     Number.isFinite(transform.m00) &&
@@ -302,11 +304,24 @@ function assignFigmaTransformProps(nc: NodeChange, target: TransformProps): void
     type !== 'VARIABLE'
   ) {
     const { m00, m01, m10, m11 } = transform
-    // A `.fig` transform says only whether a layer is mirrored, which reads as a horizontal flip.
-    flipX = m00 * m11 - m01 * m10 < 0
-    const matrix: Mat3 = [m00, m01, x, m10, m11, y, 0, 0, 1]
-    const local = localTransformFromWorld({ type, width, height, flipX }, matrix, Matrix.identity())
-    if (local) ({ x, y, rotation, skew } = local)
+    if (!(
+      m00 === 1 &&
+      m01 === 0 &&
+      m10 === 0 &&
+      m11 === 1 &&
+      Number.isFinite(x) &&
+      Number.isFinite(y)
+    )) {
+      // A `.fig` transform says only whether a layer is mirrored, which reads as a horizontal flip.
+      flipX = m00 * m11 - m01 * m10 < 0
+      const matrix: Mat3 = [m00, m01, x, m10, m11, y, 0, 0, 1]
+      const local = localTransformFromWorld(
+        { type, width, height, flipX },
+        matrix,
+        Matrix.identity()
+      )
+      if (local) ({ x, y, rotation, skew } = local)
+    }
   }
 
   target.x = x
@@ -397,6 +412,8 @@ type TextProps = Pick<
   | 'textDecorationStyle'
   | 'textDecorationThickness'
   | 'textDecorationFills'
+  | 'textDecorationSkipInk'
+  | 'textUnderlineOffset'
   | 'leadingTrim'
   | 'lineHeight'
   | 'letterSpacing'
@@ -413,44 +430,9 @@ type TextProps = Pick<
   | 'textTruncation'
   | 'textDirection'
   | 'derivedLayout'
+  | 'derivedTextHeight'
   | 'derivedTextGlyphs'
 >
-
-function convertTextDecorationProps(
-  nc: NodeChange
-): Pick<
-  SceneNode,
-  | 'textDecoration'
-  | 'textDecorationStyle'
-  | 'textDecorationThickness'
-  | 'textDecorationFills'
-  | 'textDecorationSkipInk'
-  | 'textUnderlineOffset'
-> {
-  return {
-    textDecoration: mapTextDecoration(nc.textDecoration),
-    textDecorationStyle: (nc.textDecorationStyle ?? 'SOLID') as SceneNode['textDecorationStyle'],
-    textDecorationThickness: nc.textDecorationThickness?.value ?? null,
-    textDecorationFills: convertFills(nc.textDecorationFillPaints),
-    textDecorationSkipInk: nc.textDecorationSkipInk ?? true,
-    textUnderlineOffset: nc.textUnderlineOffset?.value ?? null
-  }
-}
-
-function convertParagraphProps(
-  nc: NodeChange
-): Pick<
-  SceneNode,
-  'textParagraphs' | 'listSpacing' | 'paragraphSpacing' | 'paragraphIndent' | 'hangingList'
-> {
-  return {
-    textParagraphs: importParagraphStyles(nc.textData?.lines, nc.textData?.styleOverrideTable),
-    listSpacing: nc.listSpacing ?? 0,
-    paragraphSpacing: nc.paragraphSpacing ?? 0,
-    paragraphIndent: nc.paragraphIndent ?? 0,
-    hangingList: nc.hangingList ?? false
-  }
-}
 
 /** A size a record gives, or 0 (unset) when it is missing, negative or not a finite number. */
 function givenSize(value: unknown): number {
@@ -513,10 +495,15 @@ function hasTextRecordFields(nc: NodeChange): boolean {
   return false
 }
 
+const DEFAULT_FACE = { fontWeight: 400, italic: false }
+
+// eslint-disable-next-line complexity -- every text property is mapped from its record field
 function convertTextProps(nc: NodeChange, blobs: Uint8Array[]): TextProps {
-  const face = nc.fontName ? savedFace(nc, nc.fontName) : { fontWeight: 400, italic: false }
+  const face = nc.fontName ? savedFace(nc, nc.fontName) : DEFAULT_FACE
+  const layoutSize = nc.derivedTextData?.layoutSize
+  const characters = nc.textData?.characters ?? ''
   return {
-    text: nc.textData?.characters ?? '',
+    text: characters,
     fontSize: nc.fontSize ?? 14,
     fontFamily: nc.fontName?.family ?? DEFAULT_FONT_FAMILY,
     fontWeight: face.fontWeight,
@@ -531,35 +518,30 @@ function convertTextProps(nc: NodeChange, blobs: Uint8Array[]): TextProps {
     textAlignVertical: (nc.textAlignVertical ?? 'TOP') as TextAlignVertical,
     textAutoResize: mapTextAutoResize(nc),
     textCase: (nc.textCase ?? 'ORIGINAL') as TextCase,
-    ...convertTextDecorationProps(nc),
+    textDecoration: mapTextDecoration(nc.textDecoration),
+    textDecorationStyle: (nc.textDecorationStyle ?? 'SOLID') as SceneNode['textDecorationStyle'],
+    textDecorationThickness: nc.textDecorationThickness?.value ?? null,
+    textDecorationFills: convertFills(nc.textDecorationFillPaints),
+    textDecorationSkipInk: nc.textDecorationSkipInk ?? true,
+    textUnderlineOffset: nc.textUnderlineOffset?.value ?? null,
     leadingTrim: (nc.leadingTrim ?? 'NONE') as SceneNode['leadingTrim'],
     lineHeight: importedTextLineHeight(nc),
     letterSpacing: convertLetterSpacing(nc.letterSpacing),
     maxLines: (nc.maxLines ?? null) as number | null,
-    ...convertParagraphProps(nc),
+    textParagraphs: importParagraphStyles(nc.textData?.lines, nc.textData?.styleOverrideTable),
+    listSpacing: nc.listSpacing ?? 0,
+    paragraphSpacing: nc.paragraphSpacing ?? 0,
+    paragraphIndent: nc.paragraphIndent ?? 0,
+    hangingList: nc.hangingList ?? false,
     styleRuns: importStyleRuns(nc),
     fontVariations: convertFontVariations(nc),
     opticalSizeFromFontSize: nc.detachOpticalSizeFromFontSize !== true,
     fontFeatures: convertFontFeatures(nc),
     textTruncation: (nc.textTruncation as string) === 'ENDING' ? 'ENDING' : 'DISABLED',
     textDirection: readNodeChangePluginData(nc, OPEN_PENCIL_PLUGIN_DATA.textDirection) ?? 'AUTO',
-    ...convertDerivedText(nc, blobs)
-  }
-}
-
-function convertDerivedText(
-  nc: NodeChange,
-  blobs: Uint8Array[]
-): Pick<SceneNode, 'derivedLayout' | 'derivedTextGlyphs' | 'derivedTextHeight'> {
-  const layoutSize = nc.derivedTextData?.layoutSize
-  return {
     derivedLayout: layoutSize ? { width: layoutSize.x, height: layoutSize.y } : null,
     derivedTextHeight: sizesToLines(nc) ? null : savedLinesHeight(nc),
-    derivedTextGlyphs: convertFigmaDerivedTextGlyphs(
-      nc.derivedTextData,
-      blobs,
-      nc.textData?.characters ?? ''
-    )
+    derivedTextGlyphs: convertFigmaDerivedTextGlyphs(nc.derivedTextData, blobs, characters)
   }
 }
 
@@ -644,7 +626,7 @@ export function convertStackSizing(
 }
 
 // eslint-disable-next-line complexity -- layout fields mapping
-function assignLayoutProps(nc: NodeChange, props: NodeChangeProps): void {
+function assignLayoutProps(nc: NodeChange, props: Partial<SceneNode>): void {
   const layoutMode = mapStackMode(nc.stackMode)
   const primaryAxisSizing =
     nc.stackPrimarySizing === undefined &&
@@ -797,8 +779,10 @@ const MEANINGFUL_NAN_FIELDS: ReadonlySet<string> = new Set(['stackCounterSpacing
 function withFiniteNumbers(nc: NodeChange): NodeChange {
   // Nearly every record is finite, so look before copying: this runs once per layer.
   const fields: Readonly<Record<string, unknown>> = nc
+  const prototype = Object.getPrototypeOf(fields)
+  const plain = prototype === Object.prototype || prototype === null
   for (const key in fields) {
-    if (!Object.hasOwn(fields, key)) continue
+    if (!plain && !Object.hasOwn(fields, key)) continue
     const value: unknown = fields[key]
     if (
       typeof value === 'number' &&
@@ -822,28 +806,46 @@ const EMPTY_DELETED_FROM: string[] = []
 function deletedFrom(nc: NodeChange): string[] {
   const path = nc.ancestorPathBeforeDeletion
   if (!path?.length) return EMPTY_DELETED_FROM
-  return path.map(guidToString)
+  return path.map(guidString)
 }
 
 /** A node change as scene node properties, with the kind of node it makes. */
 export type NodeChangeProps = Partial<SceneNode> & { nodeType: NodeType | 'DOCUMENT' | 'VARIABLE' }
 
-// eslint-disable-next-line complexity -- record conversion mapping
+/** The scene properties and kind of a node change, kept apart so callers need no delete. */
+export interface NodeChangeParts {
+  nodeType: NodeType | 'DOCUMENT' | 'VARIABLE'
+  props: Partial<SceneNode>
+}
+
 export function nodeChangeToProps(
   record: NodeChange,
   blobs: Uint8Array[],
   metadata: 'source' | 'occurrence' = 'source'
 ): NodeChangeProps {
+  const { nodeType, props } = nodeChangeToPropsParts(record, blobs, metadata)
+  return Object.assign({ nodeType }, props)
+}
+
+// eslint-disable-next-line complexity -- record conversion mapping
+export function nodeChangeToPropsParts(
+  record: NodeChange,
+  blobs: Uint8Array[],
+  metadata: 'source' | 'occurrence' = 'source'
+): NodeChangeParts {
   const nc = withFiniteNumbers(record)
   const nodeType = resolveNodeType(nc)
+  const variantSpecs = extractVariantPropSpecs(nc)
+  let propertyDefinitions: ComponentPropertyDefinition[] | undefined
+  const componentPropertyDefs = (): ComponentPropertyDefinition[] =>
+    (propertyDefinitions ??= extractComponentPropertyDefs(nc))
 
   const vectorNetwork = resolveVectorNetwork(nc, blobs)
   const strokeCap = getVectorStrokeCap(nc)
   const strokeJoin = getVectorStrokeJoin(nc, vectorNetwork)
   const textPathData = convertTextPathData(nc, blobs)
 
-  const props: NodeChangeProps = {
-    nodeType,
+  const props: Partial<SceneNode> = {
     name: nc.name ?? nodeType,
     source:
       metadata === 'source' ? extractSourceMetadata(nc, blobs) : extractOccurrenceMetadata(nc),
@@ -905,10 +907,10 @@ export function nodeChangeToProps(
     clipsContent: nc.frameMaskDisabled === false && nc.resizeToFit !== true,
     componentId: extractSymbolId(nc),
     componentPropertyDefinitions:
-      nodeType === 'INSTANCE' ? EMPTY_PROPERTY_DEFS : extractComponentPropertyDefs(nc),
+      nodeType === 'INSTANCE' ? EMPTY_PROPERTY_DEFS : componentPropertyDefs(),
     componentPropertyReferences: extractComponentPropertyRefs(nc),
     componentPropertyAssignments: extractComponentPropertyAssignments(nc),
-    componentPropertyValues: extractComponentPropertyValues(nc)
+    componentPropertyValues: extractComponentPropertyValues(nc, variantSpecs, componentPropertyDefs)
   }
 
   assignFigmaTransformProps(nc, props as TransformProps)
@@ -937,11 +939,11 @@ export function nodeChangeToProps(
   const relativeSizes = extractRelativeSizes(nc)
   props.relativeWidth = relativeSizes.relativeWidth
   props.relativeHeight = relativeSizes.relativeHeight
-  assignComponentMetadata(nc, props)
+  assignComponentMetadata(nc, props, variantSpecs)
 
   // See path/text-layout.ts — expand the layout box before node creation so
   // clipsContent parents don't shave overflowing path lettering at first paint.
-  expandPathTextLayoutBox(props, textPathData)
+  expandPathTextLayoutBox(props, textPathData, nodeType)
   // A saved OpenPencil doc carries the true textPathBox (reflow may have
   // scaled it); the expand-time reconstruction is only right for pristine
   // Figma exports. Plugin box is in pre-expansion local coords — expand's
@@ -955,7 +957,7 @@ export function nodeChangeToProps(
       height: pluginBox.height
     }
   }
-  return props
+  return { nodeType, props }
 }
 
 const COMPONENT_PROP_TYPE_MAP: Record<string, ComponentPropertyType> = {
@@ -979,7 +981,7 @@ function componentPropValueToString(value: unknown): string {
   if (propValue.textValue && typeof propValue.textValue === 'object') {
     return propValue.textValue.characters ?? ''
   }
-  return propValue.guidValue ? guidToString(propValue.guidValue) : ''
+  return propValue.guidValue ? guidString(propValue.guidValue) : ''
 }
 
 interface RawComponentPropDef {
@@ -1060,7 +1062,7 @@ function extractComponentPropertyDefs(nc: NodeChange): ComponentPropertyDefiniti
       (order) => order.property === def.name
     )?.values
     const definition: ComponentPropertyDefinition = {
-      id: guidToString(def.id),
+      id: guidString(def.id),
       name: def.name,
       type: propType,
       defaultValue: componentPropValueToString(def.initialValue),
@@ -1097,7 +1099,7 @@ function extractComponentPropertyRefs(nc: NodeChange): ComponentPropertyReferenc
   return refs.flatMap((ref) => {
     const field = fieldMap[String(ref.componentPropNodeField)]
     return ref.defID && field && !ref.isDeleted
-      ? [{ propertyId: guidToString(ref.defID), field }]
+      ? [{ propertyId: guidString(ref.defID), field }]
       : []
   })
 }
@@ -1112,7 +1114,7 @@ function componentPropertyAssignmentValue(assignment: RawComponentPropAssignment
     return componentPropValueToString(assignment.value)
   }
   const variableValue = assignment.varValue?.value
-  if (variableValue?.symbolIdValue?.guid) return guidToString(variableValue.symbolIdValue.guid)
+  if (variableValue?.symbolIdValue?.guid) return guidString(variableValue.symbolIdValue.guid)
   if (variableValue?.boolValue !== undefined) return String(variableValue.boolValue)
   if (variableValue?.textValue !== undefined) return variableValue.textValue
   return variableValue?.textDataValue?.characters ?? ''
@@ -1124,7 +1126,7 @@ function extractComponentPropertyAssignments(nc: NodeChange): Record<string, str
   return Object.fromEntries(
     assignments.flatMap((assignment) =>
       assignment.defID
-        ? [[guidToString(assignment.defID), componentPropertyAssignmentValue(assignment)]]
+        ? [[guidString(assignment.defID), componentPropertyAssignmentValue(assignment)]]
         : []
     )
   )
@@ -1135,13 +1137,16 @@ export function extractVariantPropSpecs(nc: NodeChange): VariantPropSpec[] {
   if (!specs?.length) return EMPTY_VARIANT_SPECS
   return specs
     .filter((spec): spec is { propDefId: GUID; value?: string } => !!spec.propDefId)
-    .map((spec) => ({ propDefId: guidToString(spec.propDefId), value: spec.value ?? '' }))
+    .map((spec) => ({ propDefId: guidString(spec.propDefId), value: spec.value ?? '' }))
 }
 
-function extractComponentPropertyValues(nc: NodeChange): Record<string, string> {
-  const specs = extractVariantPropSpecs(nc)
+function extractComponentPropertyValues(
+  nc: NodeChange,
+  specs: VariantPropSpec[],
+  definitions: () => ComponentPropertyDefinition[]
+): Record<string, string> {
   if (specs.length > 0) {
-    const defs = new Map(extractComponentPropertyDefs(nc).map((def) => [def.id, def.name]))
+    const defs = new Map(definitions().map((def) => [def.id, def.name]))
     if (defs.size > 0) {
       const values: Record<string, string> = {}
       for (const spec of specs) values[defs.get(spec.propDefId) ?? spec.propDefId] = spec.value
@@ -1176,7 +1181,7 @@ function guidToStringOrNull(value: unknown): string | null {
   const guid = value as Partial<GUID>
   if (typeof guid.sessionID !== 'number' || typeof guid.localID !== 'number') return null
   const parsed = { sessionID: guid.sessionID, localID: guid.localID }
-  return isUnsetGuid(parsed) ? null : guidToString(parsed)
+  return isUnsetGuid(parsed) ? null : guidString(parsed)
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -1202,7 +1207,11 @@ function extractSymbolLinks(nc: NodeChange): SymbolLink[] {
   return links
 }
 
-function assignComponentMetadata(nc: NodeChange, props: Partial<ComponentMetadataProps>): void {
+function assignComponentMetadata(
+  nc: NodeChange,
+  props: Partial<ComponentMetadataProps>,
+  variantSpecs: VariantPropSpec[]
+): void {
   props.componentKey = stringOrNull(nc.componentKey)
   props.sourceLibraryKey = stringOrNull(nc.sourceLibraryKey)
   props.publishId = guidToStringOrNull(nc.publishID)
@@ -1214,7 +1223,7 @@ function assignComponentMetadata(nc: NodeChange, props: Partial<ComponentMetadat
   props.isExposedInstance = booleanOrFalse(nc.propsAreBubbled)
   props.symbolDescription = stringOrEmpty(nc.symbolDescription)
   props.symbolLinks = extractSymbolLinks(nc)
-  props.variantPropSpecs = extractVariantPropSpecs(nc)
+  props.variantPropSpecs = variantSpecs
 }
 
 /**
@@ -1230,7 +1239,66 @@ export function isComponentSetRecord(nc: NodeChange): boolean {
   )
 }
 
-function extractFigmaLayoutMetadata(nc: NodeChange): SceneNode['source']['fig']['layout'] {
+const FIGMA_LAYOUT_FIELDS = [
+  'stackMode',
+  'stackSpacing',
+  'stackPadding',
+  'stackPaddingRight',
+  'stackPaddingBottom',
+  'stackCounterAlign',
+  'stackJustify',
+  'stackCounterAlignItems',
+  'stackCounterAlignContent',
+  'stackPrimaryAlignItems',
+  'stackPrimarySizing',
+  'stackCounterSizing',
+  'stackVerticalPadding',
+  'stackHorizontalPadding',
+  'stackWrap',
+  'stackPositioning',
+  'stackChildPrimaryGrow',
+  'stackChildAlignSelf',
+  'stackCounterSpacing',
+  'bordersTakeSpace',
+  'stackReverseZIndex'
+] as const satisfies readonly (keyof NodeChange)[]
+
+type FigmaLayoutMetadata = NonNullable<SceneNode['source']['fig']['layout']>
+
+/** The layout metadata a record without auto-layout fields has, shared: layouts are replaced whole. */
+const NO_FIGMA_LAYOUT: FigmaLayoutMetadata = {
+  stackMode: undefined,
+  stackSpacing: undefined,
+  stackPadding: undefined,
+  stackPaddingRight: undefined,
+  stackPaddingBottom: undefined,
+  stackCounterAlign: undefined,
+  stackJustify: undefined,
+  stackCounterAlignItems: undefined,
+  stackCounterAlignContent: undefined,
+  stackPrimaryAlignItems: undefined,
+  stackPrimarySizing: undefined,
+  stackCounterSizing: undefined,
+  stackVerticalPadding: undefined,
+  stackHorizontalPadding: undefined,
+  stackWrap: undefined,
+  stackPositioning: undefined,
+  stackChildPrimaryGrow: undefined,
+  stackChildAlignSelf: undefined,
+  stackCounterSpacing: undefined,
+  bordersTakeSpace: undefined,
+  stackReverseZIndex: undefined
+}
+
+function extractFigmaLayoutMetadata(nc: NodeChange): FigmaLayoutMetadata {
+  let hasLayout = false
+  for (const field of FIGMA_LAYOUT_FIELDS) {
+    if (nc[field] !== undefined) {
+      hasLayout = true
+      break
+    }
+  }
+  if (!hasLayout) return NO_FIGMA_LAYOUT
   return {
     stackMode: nc.stackMode,
     stackSpacing: nc.stackSpacing,
@@ -1257,9 +1325,24 @@ function extractFigmaLayoutMetadata(nc: NodeChange): SceneNode['source']['fig'][
 }
 
 function extractOccurrenceMetadata(nc: NodeChange): SceneNode['source'] {
-  const source = createDefaultSourceMetadata()
-  source.fig.layout = extractFigmaLayoutMetadata(nc)
-  return source
+  return {
+    format: null,
+    id: null,
+    orderKey: null,
+    editedFields: sharedEmptyList<string>(),
+    fig: {
+      rawSize: null,
+      rawTransform: null,
+      rawNodeFields: sharedEmptyRecord<unknown>(),
+      layout: extractFigmaLayoutMetadata(nc),
+      symbolOverrides: sharedEmptyList<unknown>(),
+      componentPropAssignments: sharedEmptyList<unknown>(),
+      hiddenSlotAssignments: sharedEmptyList<unknown>(),
+      derivedSymbolData: sharedEmptyList<unknown>(),
+      derivedSymbolDataLayoutVersion: null,
+      uniformScaleFactor: null
+    }
+  }
 }
 
 function extractSourceMetadata(nc: NodeChange, blobs: Uint8Array[]): SceneNode['source'] {
@@ -1271,7 +1354,7 @@ function extractSourceMetadata(nc: NodeChange, blobs: Uint8Array[]): SceneNode['
   const sd = nc.symbolData as RawSymbolData | undefined
   return {
     format: 'fig',
-    id: nc.guid ? guidToString(nc.guid) : null,
+    id: nc.guid ? guidString(nc.guid) : null,
     orderKey: nc.parentIndex?.position ?? null,
     editedFields: [],
     fig: {
@@ -1436,5 +1519,5 @@ export const FIGMA_RAW_NODE_FIELD_KEYS = [
 function extractSymbolId(nc: NodeChange): string | null {
   const sd = nc.symbolData as { symbolID?: GUID } | undefined
   if (!sd?.symbolID) return null
-  return guidToString(sd.symbolID)
+  return guidString(sd.symbolID)
 }

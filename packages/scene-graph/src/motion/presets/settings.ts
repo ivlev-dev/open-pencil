@@ -2,17 +2,8 @@ import type { Vector } from '#scene-graph/primitives'
 import type { Easing } from '#scene-graph/types'
 import { easingPreset, isEasing } from '#scene-graph/variables/easing'
 
-/** Figma's motion presets, by the names their definitions end with. */
-export const MOTION_PRESET_KINDS = [
-  'position',
-  'scale',
-  'rotation',
-  'size',
-  'opacity',
-  'path',
-  'text_stagger'
-] as const
-export type MotionPresetKind = (typeof MOTION_PRESET_KINDS)[number]
+import type { MotionPresetKind } from './kinds'
+export { MOTION_PRESET_KINDS, type MotionPresetKind } from './kinds'
 
 /** A preset setting's value: a choice or text, a number, a switch, or an easing. */
 export type MotionPresetSetting = string | number | boolean | Easing

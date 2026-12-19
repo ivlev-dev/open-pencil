@@ -37,13 +37,16 @@ export function jsonPluginDataField<T>(
   role: PluginDataRole,
   schema: v.GenericSchema<unknown, T>
 ): PluginDataField<T> {
-  const stored = v.pipe(v.string(), v.parseJson(), schema)
+  // Built on the first read: a document imports every field's schema module, while most fields
+  // never hold an entry. The string check and JSON parse run before the value's own schema.
+  let stored: v.GenericSchema<unknown, T> | undefined
   return {
     key,
     role,
     decode(value) {
       // Most layers carry no entry at all; validating that absence builds an issue per read.
       if (value == null) return undefined
+      stored ??= v.pipe(v.string(), v.parseJson(), schema)
       const parsed = v.safeParse(stored, value)
       return parsed.success ? parsed.output : undefined
     },
@@ -57,14 +60,15 @@ export function textPluginDataField<const T extends string>(
   role: PluginDataRole,
   values: readonly T[]
 ): PluginDataField<T> {
-  const schema = v.picklist(values)
+  // A plain membership check is exactly what a picklist parses, without Valibot's dataset work
+  // on every layer's direction fields.
+  const allowed = new Set<unknown>(values)
   return {
     key,
     role,
     decode(value) {
-      if (value == null) return undefined
-      const parsed = v.safeParse(schema, value)
-      return parsed.success ? parsed.output : undefined
+      if (value == null || !allowed.has(value)) return undefined
+      return value as T
     },
     encode: (value) => value
   }

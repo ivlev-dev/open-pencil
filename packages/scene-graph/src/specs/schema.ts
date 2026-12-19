@@ -1,5 +1,7 @@
 import * as v from 'valibot'
 
+import { lazySchema } from '../lazy-schema'
+
 /** The longest Markdown a spec keeps, in UTF-16 code units. */
 export const MAX_SPEC_SOURCE_LENGTH = 1_000_000
 
@@ -26,8 +28,6 @@ export const SPEC_BLOCK_KINDS = [
 
 export type SpecBlockKind = (typeof SPEC_BLOCK_KINDS)[number]
 
-const sourceSchema = v.pipe(v.string(), v.maxLength(MAX_SPEC_SOURCE_LENGTH))
-
 /**
  * One block of a spec, on the sublayer that draws it: its kind and the Markdown it was written
  * as. A spec's Markdown is its blocks' in order; a block typed into records its new Markdown.
@@ -37,7 +37,9 @@ export interface SpecBlock {
   source: string
 }
 
-export const specBlockSchema: v.GenericSchema<unknown, SpecBlock> = v.object({
-  kind: v.picklist(SPEC_BLOCK_KINDS),
-  source: sourceSchema
-})
+export const specBlockSchema: v.GenericSchema<unknown, SpecBlock> = lazySchema(() =>
+  v.object({
+    kind: v.picklist(SPEC_BLOCK_KINDS),
+    source: v.pipe(v.string(), v.maxLength(MAX_SPEC_SOURCE_LENGTH))
+  })
+)

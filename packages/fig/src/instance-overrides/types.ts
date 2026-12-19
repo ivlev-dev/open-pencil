@@ -25,13 +25,18 @@ export function symbolDataOf(record: NodeChange): SymbolData | undefined {
   return record.symbolData
 }
 
+const EMPTY_SYMBOL_OVERRIDES: readonly SymbolOverride[] = []
+const EMPTY_DERIVED_SYMBOL_DATA: readonly DerivedSymbolOverride[] = []
+
 export function symbolOverridesOf(record: NodeChange): readonly SymbolOverride[] {
-  return symbolDataOf(record)?.symbolOverrides ?? []
+  return symbolDataOf(record)?.symbolOverrides ?? EMPTY_SYMBOL_OVERRIDES
 }
 
 /** The values an instance's record derives for its layers, by layer path. */
 export function derivedSymbolDataOf(record: NodeChange): readonly DerivedSymbolOverride[] {
-  return (record.derivedSymbolData as DerivedSymbolOverride[] | undefined) ?? []
+  return (
+    (record.derivedSymbolData as DerivedSymbolOverride[] | undefined) ?? EMPTY_DERIVED_SYMBOL_DATA
+  )
 }
 
 export function uniformScaleOf(record: NodeChange): number {

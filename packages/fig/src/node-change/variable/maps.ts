@@ -1,6 +1,8 @@
-import type { GUID } from '@open-pencil/kiwi/fig'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
+import { guidString } from '#fig/document/guid'
 
+import type { GUID } from '@open-pencil/kiwi/fig'
+
+import { cloneRecord } from '../clone'
 import type { VariableConsumptionSource } from './bindings'
 
 export interface FigVariableModeMap {
@@ -20,7 +22,7 @@ export function variableModeEntries(node: VariableConsumptionSource): VariableMo
 
 function collectionKey(entry: VariableModeEntry): string | undefined {
   const collection = entry.variableSetID?.guid
-  return collection ? guidToString(collection) : undefined
+  return collection ? guidString(collection) : undefined
 }
 
 export function variableModeLayer(
@@ -30,7 +32,7 @@ export function variableModeLayer(
   for (const entry of variableModeEntries(node)) {
     const key = collectionKey(entry)
     if (key) {
-      layer.set(key, entry.variableModeID ? guidToString(entry.variableModeID) : undefined)
+      layer.set(key, entry.variableModeID ? guidString(entry.variableModeID) : undefined)
     }
   }
   return layer
@@ -79,5 +81,5 @@ function mergedModeMap(
     }
   }
   const entries = [...byCollection.values(), ...unresolved]
-  return { variableModeBySetMap: { entries: structuredClone(entries) } }
+  return { variableModeBySetMap: { entries: cloneRecord(entries) } }
 }

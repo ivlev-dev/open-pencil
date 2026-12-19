@@ -34,19 +34,21 @@ export function ownInstanceScale(graph: SceneGraph, instance: SceneNode): number
  * takes at most as many instances as the graph holds, so a parent cycle in bad data ends it.
  */
 export function instanceScaleLevels(graph: SceneGraph, node: SceneNode): InstanceScaleLevel[] {
-  const instances: SceneNode[] = []
+  const instances: Array<{ node: SceneNode; outer: SceneNode | undefined }> = []
   const enclosing = (layer: SceneNode) =>
     layer.parentId ? findInstanceAncestor(graph, layer.parentId) : undefined
   let instance = node.type === 'INSTANCE' ? node : enclosing(node)
   while (instance && instances.length < graph.nodes.size) {
-    instances.push(instance)
-    instance = enclosing(instance)
+    const outer = enclosing(instance)
+    instances.push({ node: instance, outer })
+    instance = outer
   }
-  const innermost = instances.at(0)?.componentScale ?? 1
+  const innermost = instances.at(0)?.node.componentScale ?? 1
   const beyond = node.componentScale / innermost
-  const levels: InstanceScaleLevel[] = instances.map((level) => ({
+  // Each enclosing instance is the next level's own, looked up once while walking the chain.
+  const levels: InstanceScaleLevel[] = instances.map(({ node: level, outer }) => ({
     instance: level,
-    factor: ownInstanceScale(graph, level),
+    factor: Math.fround(level.componentScale / (outer?.componentScale ?? 1)),
     outward: level.componentScale
   }))
   const recorded = Math.fround(beyond)

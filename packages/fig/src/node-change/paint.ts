@@ -1,3 +1,4 @@
+import { guidString } from '#fig/document/guid'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js'
 import { clamp } from 'es-toolkit/math'
 import { invert, mapValues, pickBy } from 'es-toolkit/object'
@@ -10,7 +11,7 @@ import type {
   Paint,
   VariableAliasValue
 } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
+import { stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type {
   Fill,
   Stroke,
@@ -104,7 +105,7 @@ function codeComponentId(fields: FigmaShaderFields): CodeComponentId | undefined
 
 function applyCustomEffectId(fields: FigmaShaderFields, id: CodeComponentId | undefined): void {
   if (id?.guid) {
-    fields.customEffectId = guidToString(id.guid)
+    fields.customEffectId = guidString(id.guid)
   } else if (id?.assetRef) {
     fields.customEffectAssetRef = { ...id.assetRef }
   }
@@ -243,7 +244,7 @@ function applyImagePaintFields(fill: Fill, p: Paint): void {
 }
 
 function applySchemaPaintFields(fill: Fill, p: Paint): void {
-  if (p.sourceNodeId) fill.sourceNodeId = guidToString(p.sourceNodeId)
+  if (p.sourceNodeId) fill.sourceNodeId = guidString(p.sourceNodeId)
   if (p.scale) fill.scale = p.scale
   if (p.spacing) fill.spacing = p.spacing
   if (p.patternSpacing) fill.patternSpacing = p.patternSpacing

@@ -1,8 +1,9 @@
+import { guidString } from '#fig/document/guid'
 import { isEmptyObject } from 'es-toolkit/predicate'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, stringToGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
+import { stringToGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
 import type {
   CharacterStyleOverride,
   SceneNode,
@@ -34,8 +35,8 @@ export type TextRunReferenceContext = Pick<
  */
 function runBindingRef(ref: string, ids?: ReadonlyMap<string, GUID>): string {
   const saved = ids?.get(ref)
-  if (saved) return guidToString(saved)
-  return /^\d+:\d+$/.test(ref) ? guidToString(stringToGuid(ref)) : ref
+  if (saved) return guidString(saved)
+  return /^\d+:\d+$/.test(ref) ? guidString(stringToGuid(ref)) : ref
 }
 
 /**

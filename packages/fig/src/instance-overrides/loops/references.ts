@@ -1,6 +1,7 @@
+import { guidString } from '#fig/document/guid'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { assignmentValue } from '../bindings/properties'
 import { idOf, parentIdOf, type SourceIndex } from '../source-index'
@@ -37,19 +38,16 @@ const assignedSlots: GUID[] = []
  * so these include every record a read could reach from here, and more. Every record of a
  * document passes through here as it opens, so nothing is allocated for one that names none.
  */
-function namedRecords(record: NodeChange, slots: GUID[]): GUID[] {
-  const named: GUID[] = []
+function namedRecords(record: NodeChange, slots: GUID[]): GUID[] | undefined {
+  let named: GUID[] | undefined
   const symbolID = record.symbolData?.symbolID
-  if (symbolID) named.push(symbolID)
+  if (symbolID) named = [symbolID]
   for (const override of symbolOverridesOf(record)) {
-    if (override.overriddenSymbolID) named.push(override.overriddenSymbolID)
-    pushAssigned(named, slots, override.componentPropAssignments)
+    if (override.overriddenSymbolID) (named ??= []).push(override.overriddenSymbolID)
+    pushAssigned(named ?? (named = []), slots, override.componentPropAssignments)
   }
-  pushAssigned(
-    named,
-    slots,
-    record.componentPropAssignments as ComponentPropAssignment[] | undefined
-  )
+  const assignments = record.componentPropAssignments as ComponentPropAssignment[] | undefined
+  if (assignments?.length) pushAssigned(named ?? (named = []), slots, assignments)
   return named
 }
 
@@ -58,7 +56,7 @@ function definedDefaults(definitions: readonly ComponentPropDef[]): string[] {
   const defaults: string[] = []
   for (const definition of definitions) {
     const value: ComponentPropValue | undefined = definition.initialValue
-    if (value?.guidValue) defaults.push(guidToString(value.guidValue))
+    if (value?.guidValue) defaults.push(guidString(value.guidValue))
   }
   return defaults
 }
@@ -231,17 +229,17 @@ export function createReferenceGraph(parentOf: ParentOf) {
       const id = idOf(record)
       if (id === undefined) return
       const named = namedRecords(record, assignedSlots)
-      for (const content of assignedSlots) slotAssigners.set(guidToString(content), id)
+      for (const content of assignedSlots) slotAssigners.set(guidString(content), id)
       assignedSlots.length = 0
       const definitions = record.componentPropDefs as ComponentPropDef[] | undefined
       if (!definitions) {
-        if (named.length > 0) naming.push([id, named.map(guidToString)])
+        if (named) naming.push([id, named.map(guidString)])
         return
       }
       const own = definedDefaults(definitions)
       if (own.length > 0) defaults.set(id, own)
       if (definitions.some((definition) => definition.parentPropDefId)) linking.push(id)
-      const targets = [...named.map(guidToString), ...own]
+      const targets = named ? [...named.map(guidString), ...own] : own
       if (targets.length > 0) naming.push([id, targets])
     },
     /** Each slot content frame to the instance whose assignment shows it. */

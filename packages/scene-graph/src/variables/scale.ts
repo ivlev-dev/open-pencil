@@ -21,9 +21,12 @@ import { effectBindingTarget } from './fields'
 function bindingScaleLevels(
   graph: SceneGraph,
   node: SceneNode,
-  field: string
+  field: string,
+  baseLevels?: readonly InstanceScaleLevel[]
 ): InstanceScaleLevel[] {
-  const levels = instanceScaleLevels(graph, node)
+  const levels = baseLevels
+    ? (baseLevels as InstanceScaleLevel[])
+    : instanceScaleLevels(graph, node)
   const override = bindingOverrideField(field)
   const declaring = levels.findLastIndex(
     ({ instance }) =>
@@ -52,7 +55,8 @@ export function boundNumberAtScale(
   node: SceneNode,
   field: string,
   value: number,
-  scale: number | undefined
+  scale: number | undefined,
+  baseLevels?: readonly InstanceScaleLevel[]
 ): number {
   const effect = effectBindingTarget(field) !== null
   if (field === 'rotation' || (scale === undefined && !effect)) {
@@ -61,10 +65,10 @@ export function boundNumberAtScale(
   if (effect) {
     return scaledThroughFloat32(
       scaledAtFloat32(value, scale ?? 1),
-      instanceScaleFactors(graph, node)
+      baseLevels ? baseLevels.map((level) => level.factor) : instanceScaleFactors(graph, node)
     )
   }
-  const levels = bindingScaleLevels(graph, node, field)
+  const levels = bindingScaleLevels(graph, node, field, baseLevels)
   const unit = Math.fround((scale ?? 1) / (levels.at(0)?.outward ?? 1))
   return scaledThroughFloat32(
     scaledAtFloat32(value, unit),
@@ -82,16 +86,20 @@ export function layerBoundNumber(
   node: SceneNode,
   field: string,
   value: number,
-  styleBound: boolean
+  styleBound: boolean,
+  baseLevels?: readonly InstanceScaleLevel[]
 ): number {
   if (styleBound) {
     return isTextStyleLength(field)
-      ? scaledThroughFloat32(value, instanceScaleFactors(graph, node))
+      ? scaledThroughFloat32(
+          value,
+          baseLevels ? baseLevels.map((level) => level.factor) : instanceScaleFactors(graph, node)
+        )
       : value
   }
   const scale = node.variableBindingScales[field]
   if (field === 'opacity') {
     return value * (scale ?? 1)
   }
-  return boundNumberAtScale(graph, node, field, value, scale)
+  return boundNumberAtScale(graph, node, field, value, scale, baseLevels)
 }

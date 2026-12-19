@@ -1,3 +1,5 @@
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import { scaledAtFloat32 } from '@open-pencil/scene-graph/scaling'
@@ -19,11 +21,11 @@ export function scaleTextLayout(props: NodeChange, factor: number): void {
       props[field] = { ...value, value: scaledAtFloat32(value.value, factor) }
   }
   if (props.textData?.styleOverrideTable) {
-    props.textData = structuredClone(props.textData)
+    props.textData = cloneRecord(props.textData)
     for (const style of props.textData.styleOverrideTable ?? []) scaleTextLayout(style, factor)
   }
   if (!props.derivedTextData) return
-  const derived = structuredClone(props.derivedTextData)
+  const derived = cloneRecord(props.derivedTextData)
   if (derived.layoutSize) derived.layoutSize = scaledVector(derived.layoutSize, factor)
   if (derived.truncatedHeight !== undefined) derived.truncatedHeight *= factor
   for (const glyph of derived.glyphs ?? []) {

@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { sameGuid } from '../source-index'
 import { descendants, findWithinBoundary, type TreeShape } from '../tree'
@@ -30,7 +31,7 @@ export class SegmentError extends Error {
     readonly count: number,
     guid: GUID
   ) {
-    super(`Expected one instance-path target for ${guidToString(guid)}; found ${count}`)
+    super(`Expected one instance-path target for ${guidString(guid)}; found ${count}`)
     this.name = 'SegmentError'
   }
 }
@@ -48,13 +49,13 @@ export function pathError(
       path: structuredClone(path),
       reason: cause.count === 0 ? 'missing-target' : 'ambiguous-target'
     },
-    `Override declared by ${ownerId}, path [${path.map(guidToString).join(', ')}]: ${cause.message}`
+    `Override declared by ${ownerId}, path [${path.map(guidString).join(', ')}]: ${cause.message}`
   )
 }
 
 /** Search through ordinary containers, but never cross an instance boundary implicitly. */
 export function findSegment(root: InstanceOccurrence, guid: GUID): InstanceOccurrence {
-  const id = guidToString(guid)
+  const id = guidString(guid)
   const { count, match } = findWithinBoundary(
     root.children,
     OCCURRENCE_TREE,

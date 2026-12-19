@@ -1,8 +1,9 @@
+import { guidString } from '#fig/document/guid'
 import { isEmptyObject } from 'es-toolkit/predicate'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
 import type {
   CharacterStyleOverride,
   HyperlinkTarget,
@@ -34,7 +35,7 @@ export function importHyperlink(value: unknown): HyperlinkTarget | undefined {
   if (!value || typeof value !== 'object') return undefined
   const link = value as { url?: unknown; guid?: GUID }
   if (typeof link.url === 'string' && link.url !== '') return { type: 'URL', value: link.url }
-  if (link.guid && !isUnsetGuid(link.guid)) return { type: 'NODE', value: guidToString(link.guid) }
+  if (link.guid && !isUnsetGuid(link.guid)) return { type: 'NODE', value: guidString(link.guid) }
   return undefined
 }
 
@@ -47,7 +48,7 @@ function rangePaintBindings(override: NodeChange): Record<string, string> {
   const bound: Record<string, string> = {}
   override.fillPaints?.forEach((paint, index) => {
     const guid = paint.colorVar?.value?.alias?.guid
-    if (guid) bound[`fills/${index}/color`] = guidToString(guid)
+    if (guid) bound[`fills/${index}/color`] = guidString(guid)
   })
   return bound
 }
@@ -174,14 +175,19 @@ function withTextLink(
   return Array.from({ length }, (_, index) => ids[index] ?? 0)
 }
 
+const EMPTY_STYLE_RUNS: StyleRun[] = []
+
 export function importStyleRuns(nc: NodeChange): StyleRun[] {
   const td = nc.textData
+  if (!td) return EMPTY_STYLE_RUNS
+  if (!td.characterStyleIDs?.length && !nc.hyperlink) return EMPTY_STYLE_RUNS
+  if (!td.styleOverrideTable?.length && !nc.hyperlink) return EMPTY_STYLE_RUNS
   const link = importHyperlink(nc.hyperlink)
-  const length = td?.characters.length ?? 0
-  const styleMap = buildStyleMap(td?.styleOverrideTable ?? [], nc)
+  const length = td.characters.length
+  const styleMap = buildStyleMap(td.styleOverrideTable ?? [], nc)
   const ids = link
-    ? withTextLink(td?.characterStyleIDs ?? [], length, styleMap, link)
-    : (td?.characterStyleIDs ?? [])
-  if (ids.length === 0 || styleMap.size === 0) return []
+    ? withTextLink(td.characterStyleIDs ?? [], length, styleMap, link)
+    : (td.characterStyleIDs ?? [])
+  if (ids.length === 0 || styleMap.size === 0) return EMPTY_STYLE_RUNS
   return collectStyleRuns(ids, styleMap)
 }

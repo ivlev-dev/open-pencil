@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { occurrences } from '../instance-overrides/occurrence/path'
 import type { InstanceOccurrence } from '../instance-overrides/occurrence/types'
@@ -71,7 +72,7 @@ export function planComponentConstruction(
     for (const child of occurrence.children) visit(child)
     ordered.push({
       sourceId: id,
-      parentSourceId: guidToString(source.parentIndex.guid),
+      parentSourceId: guidString(source.parentIndex.guid),
       pageSourceId,
       occurrence
     })

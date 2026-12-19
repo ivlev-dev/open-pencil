@@ -1,3 +1,4 @@
+import { guidString } from '#fig/document/guid'
 import { effectiveFigmaRawNodeFields } from '#fig/source-metadata'
 
 import type {
@@ -6,7 +7,7 @@ import type {
   Paint,
   StyleReference
 } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, isUnsetGuid, stringToGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid, stringToGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
 import type {
   ComponentPropertyDefinition,
   Effect,
@@ -225,8 +226,8 @@ export function claimNewGuid(
 ): GUID {
   let guid: GUID
   do guid = { sessionID, localID: localIdCounter.value++ }
-  while (assignedGuidValues?.has(guidToString(guid)))
-  assignedGuidValues?.add(guidToString(guid))
+  while (assignedGuidValues?.has(guidString(guid)))
+  assignedGuidValues?.add(guidString(guid))
   return guid
 }
 
@@ -245,10 +246,8 @@ export function getOrCreateNodeGuid(
   // When source.id maps to a GUID value that is already assigned to a different node (e.g. two
   // nodes from different canvases with the same source.id "1:94"), the layer takes a new one.
   const kept =
-    importedGuid && !context.assignedGuidValues?.has(guidToString(importedGuid))
-      ? importedGuid
-      : null
-  if (kept) context.assignedGuidValues?.add(guidToString(kept))
+    importedGuid && !context.assignedGuidValues?.has(guidString(importedGuid)) ? importedGuid : null
+  if (kept) context.assignedGuidValues?.add(guidString(kept))
   const guid = kept ?? claimNewGuid(1, localIdCounter, context.assignedGuidValues)
   context.nodeIdToGuid?.set(nodeId, guid)
   return guid

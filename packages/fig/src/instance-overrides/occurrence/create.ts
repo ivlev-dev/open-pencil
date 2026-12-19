@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import { shareVariableConsumptionMaps } from '#fig/node-change/variable/bindings'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import type { BoundPropertyClaim } from '../bindings/properties'
 import { UNINHERITED_COMPONENT_FIELDS } from '../fields'
@@ -18,7 +18,7 @@ function defaultInstanceName(sources: Sources, occurrence: InstanceOccurrence): 
   const source = sources.get(occurrence.sourceId)
   if (source?.type === 'INSTANCE') return occurrence.properties.name
   const parentGuid = source?.parentIndex?.guid
-  const parent = parentGuid ? sources.get(guidToString(parentGuid)) : undefined
+  const parent = parentGuid ? sources.get(guidString(parentGuid)) : undefined
   return parent?.isStateGroup === true ? parent.name : occurrence.properties.name
 }
 
@@ -32,7 +32,7 @@ export interface Subtree {
 
 function namesMissingSlotContent(sources: Sources, assignment: ComponentPropAssignment): boolean {
   const content = assignedSlotContent(assignment.varValue?.value)
-  return !!content && !sources.has(guidToString(content))
+  return !!content && !sources.has(guidString(content))
 }
 
 /** Identity and provenance an occurrence inherits from the subtree it expands. */
@@ -75,9 +75,10 @@ const EMPTY_PROPERTIES: Record<string, unknown> = {}
 /** A shallow copy of a record without the fields an instance inherits nothing of. */
 function copyWithoutFields(record: NodeChange): NodeChange {
   const properties: Record<string, unknown> = {}
-  for (const key in record) {
-    if (!Object.hasOwn(record, key) || UNINHERITED.has(key)) continue
-    properties[key] = Reflect.get(record, key)
+  const keys = Object.keys(record)
+  for (const key of keys) {
+    if (UNINHERITED.has(key)) continue
+    properties[key] = record[key]
   }
   return properties
 }

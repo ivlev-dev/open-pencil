@@ -1,5 +1,7 @@
+/* eslint-disable max-lines -- document assembly stages share one load transaction */
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import {
   generateId,
   SceneGraph,
@@ -28,7 +30,7 @@ import {
   mapInstanceSourceChildren,
   type MaterializedComponentOccurrence
 } from '../instance-overrides/source-children'
-import { nodeChangeToProps } from '../node-change'
+import { nodeChangeToPropsParts } from '../node-change'
 import { generatedFrameCodec } from '../node-change/generated/codecs'
 import {
   keyframeTracksOf,
@@ -56,7 +58,6 @@ import {
   materializeVariableResources,
   type UnsupportedVariableExpressionDiagnostic
 } from './variables'
-import { recordMapWrites } from './writes'
 
 export interface DocumentAssemblyOptions extends InterpretInstanceOptions {
   /** Restrict scene population to these source pages plus required component ownership. */
@@ -202,7 +203,7 @@ function createImportedGraph(
 function documentRootId(document: NodeChange, recordIds: ReadonlySet<string>): string | undefined {
   const saved = readNodeChangePluginData(document, OPEN_PENCIL_PLUGIN_DATA.documentId)
   if (saved && !recordIds.has(saved)) return saved
-  return document.guid && guidToString(document.guid)
+  return document.guid && guidString(document.guid)
 }
 
 function createAssemblyState(
@@ -281,6 +282,25 @@ export interface PageLoad {
 }
 
 /** Materialize what a reader selected into a new graph, or into `previous` for a page load. */
+function reportBindingDiagnostics(
+  reader: ReturnType<typeof createDocumentReader>,
+  options: ReaderAssemblyOptions
+): void {
+  for (const diagnostic of reader.bindingDiagnostics) {
+    if (!options.onUnresolvedBinding)
+      throw new Error(`Unresolved binding ${diagnostic.sourceId}: ${diagnostic.field}`)
+    options.onUnresolvedBinding(diagnostic)
+  }
+}
+
+/** Binding diagnostics collected while the records of these pages were read and prepared. */
+function assertBindings(
+  reader: ReturnType<typeof createDocumentReader>,
+  options: ReaderAssemblyOptions
+): void {
+  reportBindingDiagnostics(reader, options)
+}
+
 export function materializeReader(
   reader: ReturnType<typeof createDocumentReader>,
   blobs: Uint8Array[],
@@ -288,17 +308,13 @@ export function materializeReader(
   previous?: AssemblyState,
   load: PageLoad = { edited: false }
 ): AssemblyState {
-  for (const diagnostic of reader.bindingDiagnostics) {
-    if (!options.onUnresolvedBinding)
-      throw new Error(`Unresolved binding ${diagnostic.sourceId}: ${diagnostic.field}`)
-    options.onUnresolvedBinding(diagnostic)
-  }
   // Reading a large page and the components it places takes a while on its own.
   const readOptions = load.onProgress ? { ...options, onProgress: load.onProgress } : options
   const pages = reader.pages.map((page) => reader.readPage(page.id, readOptions))
   const state = previous ?? createAssemblyState(reader, options)
   forgetDeletedComponents(state)
   const plan = reader.planComponents(pages, readOptions, (id) => state.components.has(id))
+  assertBindings(reader, options)
   return state.graph.applyImportedStateDuring(
     () => materializeReaderInto(pages, plan, blobs, state, load),
     () => mintImportedId(state)
@@ -332,6 +348,51 @@ interface PassLayers {
   created(): SceneNode[]
 }
 
+/**
+ * Records the layers `nodes` gains from now on, without keeping the values of the writes the
+ * way a rollback recorder does: a page load creates tens of thousands of layers.
+ */
+function trackCreatedNodes(nodes: SceneGraph['nodes']): {
+  has(id: string): boolean
+  created(): SceneNode[]
+  stop(): void
+} {
+  const setDescriptor = Object.getOwnPropertyDescriptor(nodes, 'set')
+  const deleteDescriptor = Object.getOwnPropertyDescriptor(nodes, 'delete')
+  const previousSet = nodes.set.bind(nodes)
+  const previousDelete = nodes.delete.bind(nodes)
+  const created: SceneNode[] = []
+  const createdIds = new Set<string>()
+  const existed = new Set<string>()
+  Object.defineProperty(nodes, 'set', {
+    configurable: true,
+    value(id: string, node: SceneNode): Map<string, SceneNode> {
+      if (!nodes.has(id) && !existed.has(id)) {
+        createdIds.add(id)
+        created.push(node)
+      }
+      return previousSet(id, node)
+    }
+  })
+  Object.defineProperty(nodes, 'delete', {
+    configurable: true,
+    value(id: string): boolean {
+      if (!createdIds.has(id) && nodes.has(id)) existed.add(id)
+      return previousDelete(id)
+    }
+  })
+  return {
+    has: (id) => existed.has(id) || !createdIds.has(id),
+    created: () => created.filter((node) => nodes.get(node.id) === node),
+    stop: () => {
+      if (setDescriptor) Object.defineProperty(nodes, 'set', setDescriptor)
+      else Reflect.deleteProperty(nodes, 'set')
+      if (deleteDescriptor) Object.defineProperty(nodes, 'delete', deleteDescriptor)
+      else Reflect.deleteProperty(nodes, 'delete')
+    }
+  }
+}
+
 function materializeReaderInto(
   pages: InstanceOccurrence[],
   plan: ComponentConstruction[],
@@ -339,11 +400,8 @@ function materializeReaderInto(
   state: AssemblyState,
   load: PageLoad
 ): AssemblyState {
-  const writes = recordMapWrites(state.graph.nodes)
-  const layers: PassLayers = {
-    has: (id) => writes.prior.get(id)?.had !== false,
-    created: () => writes.added().flatMap((id) => state.graph.getNode(id) ?? [])
-  }
+  const writes = trackCreatedNodes(state.graph.nodes)
+  const layers: PassLayers = { has: (id) => writes.has(id), created: () => writes.created() }
   try {
     return assembleReader(pages, plan, blobs, state, load, layers)
   } finally {
@@ -404,13 +462,10 @@ function assembleReader(
       for (const child of occurrence.children) createShells(child, existingId)
       return
     }
-    const converted = nodeChangeToProps(occurrence.properties, blobs)
-    const nodeType = converted.nodeType
-    Object.assign(converted, motion(occurrence.properties, converted.vectorNetwork ?? null))
+    const { nodeType, props } = nodeChangeToPropsParts(occurrence.properties, blobs)
+    Object.assign(props, motion(occurrence.properties, props.vectorNetwork ?? null))
     if (nodeType === 'DOCUMENT' || nodeType === 'VARIABLE')
       throw new Error(`Unsupported scene type ${nodeType}`)
-    Reflect.deleteProperty(converted, 'nodeType')
-    const props = converted as Partial<SceneNode>
     const id = recordId(occurrence)
     const node = id
       ? graph.createNodeWithId(id, nodeType, parentId, props)

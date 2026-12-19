@@ -51,17 +51,36 @@ export function updateNodePreview(
 ): Partial<SceneNode> | null {
   const node = graph.nodes.get(id)
   if (!node) return null
-  changes = Object.fromEntries(
-    (Object.entries(changes) as Array<[string, unknown]>).filter(([, value]) => value !== undefined)
-  )
-  if ((Object.keys(changes) as (keyof SceneNode)[]).every((key) => node[key] === changes[key])) {
-    return null
+  let filtered: Partial<SceneNode> | undefined
+  for (const key in changes) {
+    if (changes[key as keyof SceneNode] === undefined) {
+      filtered ??= { ...changes }
+      Reflect.deleteProperty(filtered, key)
+    }
   }
-  const affectsLayout = Object.keys(changes).some((key) => LAYOUT_AFFECTING_KEYS.has(key))
+  if (filtered) changes = filtered
+  let unchanged = true
+  for (const key in changes) {
+    if (node[key as keyof SceneNode] !== changes[key as keyof SceneNode]) {
+      unchanged = false
+      break
+    }
+  }
+  if (unchanged) return null
+  let affectsLayout = false
+  for (const key in changes) {
+    if (LAYOUT_AFFECTING_KEYS.has(key)) {
+      affectsLayout = true
+      break
+    }
+  }
   if (affectsLayout) graph.clearAbsPosCache()
   let normalizedChanges = changes
   if (node.type === 'TEXT') {
-    normalizedChanges = { ...textCacheInvalidationChanges(node, changes), ...changes }
+    const invalidated = textCacheInvalidationChanges(node, changes)
+    if (Object.keys(invalidated).length > 0) {
+      normalizedChanges = { ...invalidated, ...changes }
+    }
   }
   if (changes.vectorNetwork) {
     normalizedChanges = {

@@ -10,12 +10,16 @@ import {
   variableModeOverrideField
 } from '@open-pencil/scene-graph/instances/overrides'
 import { SHAPE_ADDRESS } from '@open-pencil/scene-graph/motion'
-import { createDefaultSourceMetadata } from '@open-pencil/scene-graph/node-defaults'
+import {
+  isSharedEmpty,
+  sharedEmptyList,
+  sharedEmptyRecord
+} from '@open-pencil/scene-graph/node-defaults'
 import { EFFECT_BINDING_PROPERTIES, effectBindingField } from '@open-pencil/scene-graph/variables'
 import { transformVectorNetwork } from '@open-pencil/scene-graph/vector-network'
 import { samePlainValue } from '@open-pencil/std/equal'
 
-import { nodeChangeToProps } from '../node-change'
+import { nodeChangeToPropsParts, type NodeChangeParts } from '../node-change'
 import { modeledEffectIndexes } from '../node-change/paint'
 import { numericVariableBindingScales } from '../node-change/variable/bindings'
 import { effectBindingScales, effectVariableBinding } from '../node-change/variable/effects'
@@ -31,16 +35,26 @@ import type { InstanceOccurrence } from './occurrence/types'
 import { isClearedStyle } from './style/cleared'
 import { symbolDataOf } from './types'
 
-function occurrenceMetadata(
-  current: InstanceOccurrence,
-  converted: ReturnType<typeof nodeChangeToProps>
-) {
-  const metadata = createDefaultSourceMetadata()
+function occurrenceMetadata(current: InstanceOccurrence, converted: Partial<SceneNode>) {
   // Figma's own sibling key, so re-export keeps the order Figma saved.
-  metadata.orderKey = current.properties.parentIndex?.position ?? null
-  metadata.fig.layout = converted.source?.fig.layout ?? null
-  metadata.fig.uniformScaleFactor = symbolDataOf(current.properties)?.uniformScaleFactor ?? null
-  return metadata
+  return {
+    format: null,
+    id: null,
+    orderKey: current.properties.parentIndex?.position ?? null,
+    editedFields: sharedEmptyList<string>(),
+    fig: {
+      rawSize: null,
+      rawTransform: null,
+      rawNodeFields: sharedEmptyRecord<unknown>(),
+      layout: converted.source?.fig.layout ?? null,
+      symbolOverrides: sharedEmptyList<unknown>(),
+      componentPropAssignments: sharedEmptyList<unknown>(),
+      hiddenSlotAssignments: sharedEmptyList<unknown>(),
+      derivedSymbolData: sharedEmptyList<unknown>(),
+      derivedSymbolDataLayoutVersion: null,
+      uniformScaleFactor: symbolDataOf(current.properties)?.uniformScaleFactor ?? null
+    }
+  } satisfies NonNullable<SceneNode['source']>
 }
 
 /**
@@ -143,7 +157,7 @@ export interface MaterializedInstance {
  */
 /** Outlines inherited from a component are drawn at its size; scale them to the instance's. */
 function scaleInheritedOutlines(
-  converted: ReturnType<typeof nodeChangeToProps>,
+  converted: Partial<SceneNode>,
   occurrence: InstanceOccurrence
 ): void {
   const scale = occurrence.inheritedOutlineScale
@@ -228,27 +242,23 @@ export function materializeInstance(
     motion
   } = options
   if (!graph.getNode(parentId)) throw new Error('Missing materialization parent')
-  const prepared = new Map<InstanceOccurrence, ReturnType<typeof nodeChangeToProps>>()
+  const prepared = new Map<InstanceOccurrence, NodeChangeParts>()
   const validate = (current: InstanceOccurrence): void => {
     if (prepared.has(current)) throw new Error('Repeated or cyclic instance occurrence')
-    const converted = nodeChangeToProps(current.properties, blobs, 'occurrence')
-    if (motion)
-      Object.assign(converted, motion(current.properties, converted.vectorNetwork ?? null))
-    scaleInheritedOutlines(converted, current)
-    if (converted.nodeType === 'TEXT' && current.derivedSize) {
-      converted.derivedLayout = { width: current.derivedSize.x, height: current.derivedSize.y }
+    const { nodeType, props } = nodeChangeToPropsParts(current.properties, blobs, 'occurrence')
+    if (motion) Object.assign(props, motion(current.properties, props.vectorNetwork ?? null))
+    scaleInheritedOutlines(props, current)
+    if (nodeType === 'TEXT' && current.derivedSize) {
+      props.derivedLayout = { width: current.derivedSize.x, height: current.derivedSize.y }
     }
-    assertMaterializableType(converted.nodeType)
+    assertMaterializableType(nodeType)
     const existing = existingNodes.get(current)
-    if (
-      existing &&
-      (graph.getNode(existing.id) !== existing || existing.type !== converted.nodeType)
-    ) {
+    if (existing && (graph.getNode(existing.id) !== existing || existing.type !== nodeType)) {
       throw new Error(`Invalid preallocated occurrence ${current.sourceId}`)
     }
-    prepared.set(current, converted)
+    prepared.set(current, { nodeType, props })
     const sourceChildId = sourceChildren.get(current)
-    if (sourceChildId && graph.getNode(sourceChildId)?.type !== converted.nodeType) {
+    if (sourceChildId && graph.getNode(sourceChildId)?.type !== nodeType) {
       throw new Error(`Invalid source child for ${current.sourceId}`)
     }
     if (current.mainComponentId !== null) {
@@ -300,27 +310,52 @@ export function materializeInstance(
       ? graph.createNodeWithId(id, nodeType, parent, props)
       : graph.createNode(nodeType, parent, props)
   }
+  // eslint-disable-next-line complexity -- one pass resolves a layer's identity, bindings, and claims
   const create = (current: InstanceOccurrence, parent: string, owner?: SceneNode): SceneNode => {
-    const converted = prepared.get(current)
-    if (!converted) throw new Error('Missing prepared occurrence')
-    const nodeType = converted.nodeType
+    const parts = prepared.get(current)
+    if (!parts) throw new Error('Missing prepared occurrence')
+    const { nodeType, props } = parts
     assertMaterializableType(nodeType)
-    const metadata = occurrenceMetadata(current, converted)
-    // The prepared props belong to this occurrence alone, so remove the node kind and write the
-    // occurrence's identity onto the same object instead of copying every field with a rest.
-    Reflect.deleteProperty(converted, 'nodeType')
-    const props = converted as Partial<SceneNode>
+    const metadata = occurrenceMetadata(current, props)
+    // The prepared props belong to this occurrence alone, so write the occurrence's identity
+    // onto the same object instead of copying every field with a rest.
+    let variableBindingScales: Partial<Record<string, number>> | undefined
+    const boundVariables = props.boundVariables
+    if (boundVariables && !isSharedEmpty(boundVariables)) {
+      for (const field in boundVariables) {
+        if (Object.hasOwn(boundVariables, field)) {
+          variableBindingScales = numericVariableBindingScales(
+            boundVariables,
+            current.layoutScale ?? 1,
+            current.variableBindingScales
+          )
+          break
+        }
+      }
+    }
+    const bindingScales = props.variableBindingScales
+    if (bindingScales && !isSharedEmpty(bindingScales)) {
+      for (const field in bindingScales) {
+        if (Object.hasOwn(bindingScales, field)) {
+          const effectScales = effectBindingScales(
+            bindingScales,
+            current.scaleSavedInOwnEffectBindings
+          )
+          if (Object.keys(effectScales).length > 0)
+            variableBindingScales = variableBindingScales
+              ? { ...variableBindingScales, ...effectScales }
+              : effectScales
+          break
+        }
+      }
+    }
     const propsWithIdentity = Object.assign(props, {
       variableAssignmentScales: occurrenceAssignmentScales(current),
       componentScale: occurrenceScale(current),
-      variableBindingScales: {
-        ...numericVariableBindingScales(
-          props.boundVariables ?? {},
-          current.layoutScale ?? 1,
-          current.variableBindingScales
-        ),
-        ...effectBindingScales(props.variableBindingScales, current.scaleSavedInOwnEffectBindings)
-      },
+      variableBindingScales:
+        variableBindingScales && Object.keys(variableBindingScales).length > 0
+          ? variableBindingScales
+          : sharedEmptyRecord<number>(),
       componentId:
         current.mainComponentId === null
           ? (sourceChildren.get(current) ?? null)
@@ -465,6 +500,18 @@ function recordEffectBindingClaims(owner: SceneNode, target: SceneNode, effects:
   if (declared) setInstanceOverride(owner.instanceOverrides, owner.id, target.id, 'boundVariables')
 }
 
+const OVERRIDE_FIELD_KEYS = Object.keys(OVERRIDE_FIELDS) as RawOverrideField[]
+const claimFieldsCache = new WeakMap<object, RawOverrideField[]>()
+
+function claimFields(properties: object): RawOverrideField[] {
+  let fields = claimFieldsCache.get(properties)
+  if (!fields) {
+    fields = OVERRIDE_FIELD_KEYS.filter((raw) => raw in properties)
+    claimFieldsCache.set(properties, fields)
+  }
+  return fields
+}
+
 function recordPropertyClaims(
   graph: SceneGraph,
   nodes: ReadonlyMap<InstanceOccurrence, SceneNode>
@@ -475,8 +522,7 @@ function recordPropertyClaims(
       const targetOccurrence = resolveOccurrencePath(ownerOccurrence, claim.path)
       const target = nodes.get(targetOccurrence)
       if (!target) throw new Error('Unmaterialized property claim target')
-      for (const raw of Object.keys(OVERRIDE_FIELDS) as RawOverrideField[]) {
-        if (!(raw in claim.properties)) continue
+      for (const raw of claimFields(claim.properties)) {
         const field = OVERRIDE_FIELDS[raw]
         if (!claimApplies(field, claim.properties[raw], target)) continue
         for (const scene of field.scene) {

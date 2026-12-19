@@ -1,30 +1,35 @@
 import * as v from 'valibot'
 
+import { lazySchema } from '../lazy-schema'
 import { easingSchema, motionSpecSchema } from '../variables/schema'
 import { BEHAVIOUR_KINDS, hasInvalidState, type InteractionState } from './kinds'
 
-const booleanBindingSchema = v.object({
-  propertyId: v.string(),
-  /** For a variant property: the values that mean on and off. */
-  on: v.optional(v.string()),
-  off: v.optional(v.string())
-})
+const booleanBindingSchema = lazySchema(() =>
+  v.object({
+    propertyId: v.string(),
+    /** For a variant property: the values that mean on and off. */
+    on: v.optional(v.string()),
+    off: v.optional(v.string())
+  })
+)
 
 /** Whether a number value's range can be stepped through: `max` above `min`, a positive step. */
 export function isNumberRange(settings: { min: number; max: number; step: number }): boolean {
   return settings.max > settings.min && settings.step > 0
 }
 
-const numberSettingsSchema = v.pipe(
-  v.object({
-    min: v.pipe(v.number(), v.finite()),
-    max: v.pipe(v.number(), v.finite()),
-    step: v.pipe(v.number(), v.finite()),
-    default: v.pipe(v.number(), v.finite())
-  }),
-  v.check(
-    (settings) => isNumberRange(settings),
-    'A number value needs max above min and a positive step'
+const numberSettingsSchema = lazySchema(() =>
+  v.pipe(
+    v.object({
+      min: v.pipe(v.number(), v.finite()),
+      max: v.pipe(v.number(), v.finite()),
+      step: v.pipe(v.number(), v.finite()),
+      default: v.pipe(v.number(), v.finite())
+    }),
+    v.check(
+      (settings) => isNumberRange(settings),
+      'A number value needs max above min and a positive step'
+    )
   )
 )
 
@@ -38,33 +43,39 @@ export const interactionStateValues = {
   invalid: v.optional(v.string())
 } satisfies Record<InteractionState, unknown>
 
-const interactionStatesSchema = v.object({ propertyId: v.string(), ...interactionStateValues })
+const interactionStatesSchema = lazySchema(() =>
+  v.object({ propertyId: v.string(), ...interactionStateValues })
+)
 
 /**
  * How a control moves between its states: a duration in seconds and an easing, each its own value
  * or, while the variable exists, a TIMING or EASING variable's, as Figma keeps a transition's
  * duration and easing beside the variables they follow.
  */
-const transitionSchema = v.object({
-  duration: v.pipe(v.number(), v.finite(), v.minValue(0)),
-  easing: easingSchema,
-  durationVariableId: v.optional(v.string()),
-  easingVariableId: v.optional(v.string())
-})
+const transitionSchema = lazySchema(() =>
+  v.object({
+    duration: v.pipe(v.number(), v.finite(), v.minValue(0)),
+    easing: easingSchema,
+    durationVariableId: v.optional(v.string()),
+    easingVariableId: v.optional(v.string())
+  })
+)
 
-const storedBehaviourSchema = v.object({
-  kind: v.picklist(BEHAVIOUR_KINDS),
-  /** Boolean values, by value id, bound to component properties. */
-  booleans: v.record(v.string(), booleanBindingSchema),
-  /** Text values, by value id, bound to text properties. */
-  texts: v.optional(v.record(v.string(), v.object({ propertyId: v.string() })), {}),
-  /** Number values, by value id: the range the behaviour keeps itself. */
-  numbers: v.record(v.string(), numberSettingsSchema),
-  /** Parts, by part id, bound to slot properties. */
-  parts: v.record(v.string(), v.string()),
-  states: v.optional(interactionStatesSchema),
-  transition: v.optional(transitionSchema)
-})
+const storedBehaviourSchema = lazySchema(() =>
+  v.object({
+    kind: v.picklist(BEHAVIOUR_KINDS),
+    /** Boolean values, by value id, bound to component properties. */
+    booleans: v.record(v.string(), booleanBindingSchema),
+    /** Text values, by value id, bound to text properties. */
+    texts: v.optional(v.record(v.string(), v.object({ propertyId: v.string() })), {}),
+    /** Number values, by value id: the range the behaviour keeps itself. */
+    numbers: v.record(v.string(), numberSettingsSchema),
+    /** Parts, by part id, bound to slot properties. */
+    parts: v.record(v.string(), v.string()),
+    states: v.optional(interactionStatesSchema),
+    transition: v.optional(transitionSchema)
+  })
+)
 
 type StoredBehaviour = v.InferOutput<typeof storedBehaviourSchema>
 
@@ -79,7 +90,9 @@ function withoutUnsupportedStates(behaviour: StoredBehaviour): StoredBehaviour {
  * A stored behaviour. An invalid state on a kind of control that has none, such as a button,
  * is dropped as it is read, so nothing draws or exports it; the rest of the behaviour stays.
  */
-export const behaviourSchema = v.pipe(storedBehaviourSchema, v.transform(withoutUnsupportedStates))
+export const behaviourSchema = lazySchema(() =>
+  v.pipe(storedBehaviourSchema, v.transform(withoutUnsupportedStates))
+)
 
 /** How a main component behaves as a control, as kept in its plugin data. */
 export type Behaviour = StoredBehaviour
@@ -93,34 +106,66 @@ export type BehaviourTransition = v.InferOutput<typeof transitionSchema>
  * by id. Values are boolean or text values by their contract id; numbers are a slider's or
  * number field's own range.
  */
-export const behaviourSpecSchema = v.object({
-  kind: v.picklist(BEHAVIOUR_KINDS),
-  values: v.optional(
-    v.record(
-      v.string(),
-      v.union([
+function buildBehaviourSpecSchema() {
+  return v.object({
+    kind: v.picklist(BEHAVIOUR_KINDS),
+    values: v.optional(
+      v.record(
         v.string(),
-        v.object({ property: v.string(), on: v.optional(v.string()), off: v.optional(v.string()) })
-      ])
-    )
-  ),
-  numbers: v.optional(
-    v.record(
-      v.string(),
-      v.object({
-        min: v.optional(v.number()),
-        max: v.optional(v.number()),
-        step: v.optional(v.number()),
-        default: v.optional(v.number())
-      })
-    )
-  ),
-  parts: v.optional(v.record(v.string(), v.string())),
-  states: v.optional(
-    v.union([v.string(), v.object({ property: v.string(), ...interactionStateValues })])
-  ),
-  /** How the control moves between states, as `motionSpecSchema` writes it. */
-  transition: v.optional(motionSpecSchema)
-})
+        v.union([
+          v.string(),
+          v.object({
+            property: v.string(),
+            on: v.optional(v.string()),
+            off: v.optional(v.string())
+          })
+        ])
+      )
+    ),
+    numbers: v.optional(
+      v.record(
+        v.string(),
+        v.object({
+          min: v.optional(v.number()),
+          max: v.optional(v.number()),
+          step: v.optional(v.number()),
+          default: v.optional(v.number())
+        })
+      )
+    ),
+    parts: v.optional(v.record(v.string(), v.string())),
+    states: v.optional(
+      v.union([v.string(), v.object({ property: v.string(), ...interactionStateValues })])
+    ),
+    /** How the control moves between states, as `motionSpecSchema` writes it. */
+    transition: v.optional(motionSpecSchema)
+  })
+}
+
+type BehaviourSpecObjectSchema = ReturnType<typeof buildBehaviourSpecSchema>
+
+let builtBehaviourSpecSchema: BehaviourSpecObjectSchema | undefined
+
+function behaviourSpec(): BehaviourSpecObjectSchema {
+  return (builtBehaviourSpecSchema ??= buildBehaviourSpecSchema())
+}
+
+/**
+ * Built on first access: opening a document imports the schema module for stored data, which
+ * leaves layer tools' authoring schema unread. Its callers read `.entries` synchronously, so it
+ * forwards to the schema built then.
+ */
+export const behaviourSpecSchema: BehaviourSpecObjectSchema = new Proxy(
+  {} as BehaviourSpecObjectSchema,
+  {
+    get: (_target, property) => Reflect.get(behaviourSpec(), property),
+    has: (_target, property) => Reflect.has(behaviourSpec(), property),
+    ownKeys: () => Reflect.ownKeys(behaviourSpec()),
+    getOwnPropertyDescriptor: (_target, property) => {
+      const descriptor = Reflect.getOwnPropertyDescriptor(behaviourSpec(), property)
+      return descriptor && { ...descriptor, configurable: true }
+    }
+  }
+)
 
 export type BehaviourSpec = v.InferOutput<typeof behaviourSpecSchema>

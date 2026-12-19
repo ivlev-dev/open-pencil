@@ -128,15 +128,21 @@ export function collectSceneDependencies(
     }
     return current?.internalOnly === true
   }
-  const setVariants = (node: NodeChange): string[] => {
+  const NO_VARIANTS: readonly string[] = []
+  const setVariants = (node: NodeChange): readonly string[] => {
     const parentId = node.type === 'SYMBOL' ? parentIdOf(node) : undefined
-    if (parentId === undefined || lookedAt.has(parentId)) return []
+    if (parentId === undefined || lookedAt.has(parentId)) return NO_VARIANTS
     lookedAt.add(parentId)
     const parent = sources.get(parentId)
-    if (!parent || onInternalCanvas(parent) || !isComponentSetRecord(whole(parent))) return []
-    return (children.get(parentId) ?? []).flatMap((sibling) =>
-      sibling.type === 'SYMBOL' ? (idOf(sibling) ?? []) : []
-    )
+    if (!parent || onInternalCanvas(parent) || !isComponentSetRecord(whole(parent)))
+      return NO_VARIANTS
+    const variants: string[] = []
+    for (const sibling of children.get(parentId) ?? []) {
+      if (sibling.type !== 'SYMBOL') continue
+      const id = idOf(sibling)
+      if (id !== undefined) variants.push(id)
+    }
+    return variants
   }
   const pending = document.pages
     .filter((node) => (pageIds ? pageIds.has(idOf(node) ?? '') : node.internalOnly !== true))
@@ -162,23 +168,18 @@ export function collectSceneDependencies(
     for (const component of components) componentReferences.add(component)
     const slotContent = slotContentDependencies(record)
     for (const content of slotContent) slotContentReferences.add(content)
-    const patternSources = [...patternSourceDependencies(record)].filter((source) =>
-      availableIds.has(source)
-    )
     // A page can hold more children than an engine takes arguments, so none are spread.
     for (const child of children.get(id) ?? []) {
       const childId = idOf(child)
       if (childId !== undefined) pending.push(childId)
     }
-    for (const dependency of [
-      setVariants(node),
-      styleDependencies(record, resolveReference, availableIds),
-      shaderDependencies(record, resolveReference, availableIds),
-      components,
-      slotContent,
-      patternSources
-    ])
-      for (const dependencyId of dependency) pending.push(dependencyId)
+    appendAll(pending, setVariants(node))
+    appendAll(pending, styleDependencies(record, resolveReference, availableIds))
+    appendAll(pending, shaderDependencies(record, resolveReference, availableIds))
+    appendAll(pending, components)
+    appendAll(pending, slotContent)
+    for (const source of patternSourceDependencies(record))
+      if (availableIds.has(source)) pending.push(source)
   }
   collectAncestors(sources, contentIds, ancestorIds, missingIds)
   return {

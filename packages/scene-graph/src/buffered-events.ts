@@ -28,9 +28,17 @@ export class BufferedSceneEmitter implements Emitter<SceneGraphEvents> {
     return this.delegate.on(event, listener)
   }
 
+  private hasListeners(event: keyof SceneGraphEvents): boolean {
+    const events = this.delegate.events as Partial<Record<keyof SceneGraphEvents, unknown[]>>
+    return (events[event]?.length ?? 0) > 0
+  }
+
   emit<K extends keyof SceneGraphEvents>(event: K, ...args: Parameters<SceneGraphEvents[K]>): void {
-    const buffer = this.buffers.at(-1)
-    if (buffer) buffer.push(() => this.delegate.emit(event, ...args))
+    // Most page loads run with no event listeners, such as a CLI or worker opening a file: an
+    // event nobody hears queues no closure for every layer the load creates.
+    if (!this.hasListeners(event)) return
+    const length = this.buffers.length
+    if (length > 0) this.buffers[length - 1]?.push(() => this.delegate.emit(event, ...args))
     else this.delegate.emit(event, ...args)
   }
 

@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange, StyleReference } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import { forEachOverrideRecord } from '../instance-overrides/types'
 
@@ -21,27 +22,28 @@ export function vectorStyleTable(node: NodeChange): NodeChange[] {
  * Include available style definitions, including references declared on override paths, by
  * ranges of text, and by a vector's regions.
  */
+const NO_DEPENDENCIES: ReadonlySet<string> = new Set()
+
 export function styleDependencies(
   node: NodeChange,
   resolve: (reference: StyleReference) => string | undefined,
   available: ReadonlySet<string>
-): Set<string> {
-  const result = new Set<string>()
+): ReadonlySet<string> {
+  let result: Set<string> | undefined
+  const visit = (record: NodeChange): void => {
+    for (const field of STYLE_REFERENCE_FIELDS) {
+      const reference = record[field]
+      if (!reference) continue
+      const id = reference.guid ? guidString(reference.guid) : resolve(reference)
+      if (id && available.has(id)) (result ??= new Set()).add(id)
+    }
+  }
   forEachOverrideRecord(node, (source) => {
     // Ranges of a text and regions of a vector name their styles in a style table, as the record
     // names its own.
-    for (const record of [
-      source,
-      ...(source.textData?.styleOverrideTable ?? []),
-      ...vectorStyleTable(source)
-    ]) {
-      for (const field of STYLE_REFERENCE_FIELDS) {
-        const reference = record[field]
-        if (!reference) continue
-        const id = reference.guid ? guidToString(reference.guid) : resolve(reference)
-        if (id && available.has(id)) result.add(id)
-      }
-    }
+    visit(source)
+    for (const range of source.textData?.styleOverrideTable ?? []) visit(range)
+    for (const region of vectorStyleTable(source)) visit(region)
   })
-  return result
+  return result ?? NO_DEPENDENCIES
 }

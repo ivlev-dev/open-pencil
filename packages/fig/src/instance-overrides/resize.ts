@@ -48,6 +48,17 @@ export function resizeFreeformOccurrence(
       mapConstraint(props.verticalConstraint),
       recordAspectRatio(props)
     )
+    if (
+      !rect.flipsX &&
+      !rect.flipsY &&
+      rect.x === transform.m02 &&
+      rect.y === transform.m12 &&
+      rect.width === props.size.x &&
+      rect.height === props.size.y
+    ) {
+      // The child keeps its box and place; its own children's parent size is unchanged.
+      continue
+    }
     const size = { x: rect.width, y: rect.height }
     resizeFreeformOccurrence(child, props.size, size)
     if (props.type === 'VECTOR' && props.size.x > 0 && props.size.y > 0) {

@@ -1,7 +1,7 @@
+import { guidString } from '#fig/document/guid'
 import * as v from 'valibot'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   LAYER_ANIMATION_STYLES,
@@ -50,7 +50,7 @@ export function linkSlideAnimations(
     for (const [index, raw] of parsed.output.actions.entries()) {
       const action = v.safeParse(actionSchema, raw)
       if (!action.success) continue
-      const layerId = layerOf(guidToString(action.output.transitionNodeID))
+      const layerId = layerOf(guidString(action.output.transitionNodeID))
       if (!layerId) continue
       const durationVariableId = variableOf(action.output.transitionDurationVar)
       const easingVariableId = variableOf(action.output.easingVar)

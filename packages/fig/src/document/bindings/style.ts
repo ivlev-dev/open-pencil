@@ -36,6 +36,7 @@ export function applyDocumentTextStyleBindings(
 ): void {
   const styles = createStyleBindingLookup(graph)
   for (const node of materialized) {
+    if (node.type !== 'TEXT') continue
     const updates = resolvedTextStyleBindings(graph, node, styles)
     if (!isEmptyObject(updates)) {
       graph.updateNode(node.id, keepingSavedTextLayout(node, updates))

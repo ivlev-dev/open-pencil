@@ -1,10 +1,10 @@
+import { guidString } from '#fig/document/guid'
 import { float32Decimal } from '#fig/node-change/basics'
 import { guidSchema } from '#fig/node-change/slides/schema'
 import { easingFromKiwi } from '#fig/node-change/variable/easing'
 import * as v from 'valibot'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import {
   MOTION_PRESET_KINDS,
   type MotionPreset,
@@ -26,7 +26,7 @@ export function appliedMotionPresetIds(record: NodeChange): string[] {
   const parsed = v.safeParse(appliedPresetsSchema, record.animationPresets)
   if (!parsed.success) return []
   return parsed.output.presets.flatMap(({ animationPresetId }) =>
-    animationPresetId?.guid ? [guidToString(animationPresetId.guid)] : []
+    animationPresetId?.guid ? [guidString(animationPresetId.guid)] : []
   )
 }
 
@@ -42,7 +42,7 @@ export function presetBackedBy(instance: NodeChange, definition: NodeChange): bo
   const parsed = v.safeParse(backingSchema, instance)
   if (!parsed.success || definition.type !== 'CODE_COMPONENT') return false
   const { guid, assetRef } = parsed.output.backingCodeComponentId
-  if (guid && definition.guid) return guidToString(guid) === guidToString(definition.guid)
+  if (guid && definition.guid) return guidString(guid) === guidString(definition.guid)
   return (
     !!assetRef &&
     assetRef.key === definition.key &&
@@ -114,18 +114,18 @@ export function motionPresetFromRecords({
   const settings: Record<string, MotionPresetSetting> = {}
   const names = new Map<string, string>()
   for (const property of definitions.output) {
-    names.set(guidToString(property.id), property.name)
+    names.set(guidString(property.id), property.name)
     const value = settingValue(property.varValue?.value)
     if (value !== undefined) settings[property.name] = value
   }
   for (const assignment of assignments.output) {
-    const property = names.get(guidToString(assignment.defID))
+    const property = names.get(guidString(assignment.defID))
     const value = settingValue(assignment.varValue?.value)
     if (property && value !== undefined) settings[property] = value
   }
   const offset = v.safeParse(v.union([v.bigint(), v.number()]), instance.timelineOffset)
   return {
-    ...(instance.guid && { id: guidToString(instance.guid) }),
+    ...(instance.guid && { id: guidString(instance.guid) }),
     kind: kind as MotionPreset['kind'],
     settings,
     offset: offset.success ? Number(offset.output) / 1_000_000 : 0

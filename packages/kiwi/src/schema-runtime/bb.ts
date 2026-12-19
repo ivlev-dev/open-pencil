@@ -157,6 +157,91 @@ export class ByteBuffer {
     this._index = this.findStringTerminator(this._index) + 1
   }
 
+  /** Skips a varuint's bytes without materializing the value. */
+  skipVarUint(): void {
+    const data = this._data
+    let i = this._index
+    if (data[i++] < 128) {
+      this._index = i
+      return
+    }
+    if (data[i++] < 128) {
+      this._index = i
+      return
+    }
+    if (data[i++] < 128) {
+      this._index = i
+      return
+    }
+    if (data[i++] < 128) {
+      this._index = i
+      return
+    }
+    this._index = i + 1
+  }
+
+  /** Skips a varfloat's bytes: zero and denormals take one byte, others four. */
+  skipVarFloat(): void {
+    const index = this._index
+    this._index = index + (this._data[index] === 0 ? 1 : 4)
+  }
+
+  /** Skips a varuint64/varint64 encoded value. */
+  skipVarUint64(): void {
+    const data = this._data
+    let i = this._index
+    let byte = data[i++]
+    let shift = 0
+    while (byte & 128 && shift < 56) {
+      shift += 7
+      byte = data[i++]
+    }
+    this._index = i
+  }
+
+  skipBytes(count: number): void {
+    this._index += count
+  }
+
+  skipVarUints(count: number): void {
+    const data = this._data
+    let i = this._index
+    for (let n = 0; n < count; n++) while (data[i++] & 128) {}
+    this._index = i
+  }
+
+  skipVarFloats(count: number): void {
+    const data = this._data
+    let i = this._index
+    for (let n = 0; n < count; n++) i += data[i] === 0 ? 1 : 4
+    this._index = i
+  }
+
+  skipStrings(count: number): void {
+    const data = this._data
+    let i = this._index
+    for (let n = 0; n < count; n++) {
+      const end = data.indexOf(0, i)
+      if (end === -1) throw new Error('Unterminated string in Kiwi message')
+      i = end + 1
+    }
+    this._index = i
+  }
+
+  skipVarUint64s(count: number): void {
+    const data = this._data
+    let i = this._index
+    for (let n = 0; n < count; n++) {
+      let byte = data[i++]
+      let shift = 0
+      while (byte & 128 && shift < 56) {
+        shift += 7
+        byte = data[i++]
+      }
+    }
+    this._index = i
+  }
+
   private findStringTerminator(start: number): number {
     const index = this._data.indexOf(0, start)
     if (index === -1) throw new Error('Unterminated string in Kiwi message')

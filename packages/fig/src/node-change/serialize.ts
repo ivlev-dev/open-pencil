@@ -1,5 +1,7 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange, StyleReference } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
+import { stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type {
   ComponentPropertyDefinition,
   PluginDataEntry,
@@ -416,7 +418,7 @@ function serializeVariableBindings(
       const variable = graph.variables.get(varId)
       if (!variable) continue
       const varGuid = varIdToGuid?.get(varId) ?? stringToGuid(varId)
-      roundtripBindings[field] = guidToString(varGuid)
+      roundtripBindings[field] = guidString(varGuid)
     }
   }
   // An entry the node was imported with is dropped rather than emptied: nothing reads an

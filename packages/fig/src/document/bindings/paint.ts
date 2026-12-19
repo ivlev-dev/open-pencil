@@ -1,8 +1,9 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
+import { isSharedEmpty } from '@open-pencil/scene-graph/node-defaults'
 import {
-  applyBoundPaintColor,
-  paintBindingTarget,
-  recordWrittenBoundPaints
+  hasBoundPaints,
+  recordWrittenBoundPaints,
+  refreshBoundPaints
 } from '@open-pencil/scene-graph/variables'
 
 /**
@@ -17,11 +18,9 @@ export function applyDocumentPaintBindings(
   materialized: readonly SceneNode[]
 ): void {
   for (const node of materialized) {
-    recordWrittenBoundPaints(graph, node, { fills: node.fills, strokes: node.strokes })
-    if (!isInInstance(graph, node)) continue
-    for (const field of Object.keys(node.boundVariables)) {
-      if (paintBindingTarget(field)) applyBoundPaintColor(graph, node, field)
-    }
+    if (isSharedEmpty(node.boundVariables) || !hasBoundPaints(node)) continue
+    if (isInInstance(graph, node)) refreshBoundPaints(graph, node, true)
+    else recordWrittenBoundPaints(graph, node, { fills: node.fills, strokes: node.strokes })
   }
 }
 

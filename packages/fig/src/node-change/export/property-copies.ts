@@ -1,9 +1,9 @@
 import { bindingVariant, instanceVariant, variantSet } from '#fig/document/component/links'
+import { guidString } from '#fig/document/guid'
 import { effectiveFigmaRawNodeFields } from '#fig/source-metadata'
 import { uniqBy } from 'es-toolkit/array'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { ComponentPropertyDefinition, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 import { claimNewGuid, getOrCreatePropertyGuid, type SceneNodeToKiwiContext } from './context'
@@ -80,14 +80,14 @@ function copyGuid(
   const key = `${variant.id}\0${propertyId}`
   const known = guids.get(key)
   if (known) return known
-  const property = guidToString(getOrCreatePropertyGuid(context, propertyId, localIdCounter))
+  const property = guidString(getOrCreatePropertyGuid(context, propertyId, localIdCounter))
   const saved = effectiveFigmaRawNodeFields(variant).componentPropDefs
   const kept = (Array.isArray(saved) ? (saved as SavedCopy[]) : []).find(
     (copy) =>
       copy.id &&
       copy.parentPropDefId &&
       copy.keptBy === variant.id &&
-      guidToString(copy.parentPropDefId) === property
+      guidString(copy.parentPropDefId) === property
   )?.id
   const guid = kept ?? claimNewGuid(1, localIdCounter, context.assignedGuidValues)
   guids.set(key, guid)
@@ -104,7 +104,7 @@ export function savedPropertyCopyIds(graph: SceneGraph): string[] {
     if (!variantSet(graph, node)) continue
     const saved = effectiveFigmaRawNodeFields(node).componentPropDefs
     for (const copy of Array.isArray(saved) ? (saved as SavedCopy[]) : [])
-      if (copy.id && copy.parentPropDefId) ids.push(guidToString(copy.id))
+      if (copy.id && copy.parentPropDefId) ids.push(guidString(copy.id))
   }
   return ids
 }

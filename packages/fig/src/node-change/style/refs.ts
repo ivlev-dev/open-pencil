@@ -1,6 +1,8 @@
+import { guidString } from '#fig/document/guid'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
 
 import { referencedStyle, textStyleValues, type StyleChangeMap } from './lookup'
 
@@ -69,5 +71,5 @@ export function styleRefId(value: unknown): string | null {
   const guid = value.guid
   if (!guid || typeof guid !== 'object') return null
   if (isUnsetGuid(guid as GUID)) return null
-  return guidToString(guid as GUID)
+  return guidString(guid as GUID)
 }

@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { SceneNode } from '@open-pencil/scene-graph'
 
 import { assignmentValue } from './bindings/properties'
@@ -13,7 +14,7 @@ export function slotContentAssignedBy(record: NodeChange): string[] {
     const assignments = (source.componentPropAssignments ?? []) as ComponentPropAssignment[]
     for (const assignment of assignments) {
       const content = assignedSlotContent(assignmentValue(assignment))
-      if (content) ids.push(guidToString(content))
+      if (content) ids.push(guidString(content))
     }
   })
   return ids
@@ -59,7 +60,7 @@ export function slotContentLayers(
     const shown = shownSlotContent(instance)
     const hidden = saved.filter((assignment) => {
       const content = assignedSlotContent(assignment.varValue?.value)
-      return content !== undefined && !shown.has(guidToString(content))
+      return content !== undefined && !shown.has(guidString(content))
     })
     if (node && hidden.length > 0) layers.hidden.push([node.id, hidden])
   }

@@ -1,8 +1,8 @@
+import { guidString } from '#fig/document/guid'
 import { variableModeLayer } from '#fig/node-change/variable/maps'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 import type { PropertyLayer } from '../layers'
 import { parentIdOf, recordMatches, sameGuid, type InterpreterIndex } from '../source-index'
@@ -138,7 +138,7 @@ export function createModeScopes(index: InterpreterIndex) {
   const collectionsUnder = createBoundCollections(index)
 
   const recordOf = (component: GUID | undefined): NodeChange | undefined =>
-    component ? sources.get(guidToString(component)) : undefined
+    component ? sources.get(guidString(component)) : undefined
 
   const modesInDocument = (id: string): ModesByCollection => {
     const known = byRecord.get(id)
@@ -251,12 +251,12 @@ export function createModeScopes(index: InterpreterIndex) {
       if (source.type !== 'INSTANCE' || !source.size) {
         return
       }
-      occurrence.properties.size = structuredClone(source.size)
+      occurrence.properties.size = { ...source.size }
       // The size the file keeps for the instance is its own content laid out, such as a hug
       // frame around longer text than its component's, which a sync with the component must
       // not replace.
       if (pinsSize && !differsFromDocument(scope, source, occurrence.sourceId)) {
-        occurrence.derivedSize = structuredClone(source.size)
+        occurrence.derivedSize = { ...source.size }
       }
     }
   }

@@ -1,8 +1,9 @@
+import { guidString } from '#fig/document/guid'
 import { createDocumentVariables, type DocumentVariables } from '#fig/document/variables'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid } from '@open-pencil/kiwi/fig/guid'
 import { compareOrderKeys } from '@open-pencil/scene-graph/order-keys'
 
 import {
@@ -31,7 +32,7 @@ export interface InterpreterIndex extends SourceIndex {
 
 /** A record's archive identity, or undefined for the rare record without a GUID. */
 export function idOf(record: NodeChange): string | undefined {
-  return record.guid ? guidToString(record.guid) : undefined
+  return record.guid ? guidString(record.guid) : undefined
 }
 
 export function isActiveRecord(record: NodeChange): boolean {
@@ -39,7 +40,7 @@ export function isActiveRecord(record: NodeChange): boolean {
 }
 
 export function parentIdOf(record: NodeChange): string | undefined {
-  return record.parentIndex?.guid ? guidToString(record.parentIndex.guid) : undefined
+  return record.parentIndex?.guid ? guidString(record.parentIndex.guid) : undefined
 }
 
 /** Records by identity, without the child ordering the full index also builds. */
@@ -71,7 +72,7 @@ export function createSourceIndex(changes: readonly NodeChange[]): SourceIndex {
     if (siblings) siblings.push(change)
     else children.set(parentId, [change])
   }
-  for (const siblings of children.values()) siblings.sort(bySavedPosition)
+  for (const siblings of children.values()) if (siblings.length > 1) siblings.sort(bySavedPosition)
   return { sources, children }
 }
 
@@ -138,7 +139,7 @@ export function resolvesInSourceComponent(
   componentId: GUID,
   path: readonly GUID[]
 ): boolean {
-  let sourceId = guidToString(componentId)
+  let sourceId = guidString(componentId)
   for (const [position, segment] of path.entries()) {
     const source = index.sources.get(sourceId)
     if (!source) return false
@@ -147,7 +148,7 @@ export function resolvesInSourceComponent(
     if (!record) return false
     if (position === path.length - 1) return true
     if (!record.symbolData?.symbolID) return false
-    sourceId = guidToString(record.symbolData.symbolID)
+    sourceId = guidString(record.symbolData.symbolID)
   }
   return false
 }
@@ -173,7 +174,7 @@ export function terminalComponent(index: SourceIndex, id: string): string {
     seen.add(current)
     const record = index.sources.get(current)
     if (record?.type !== 'INSTANCE' || !record.symbolData?.symbolID) return current
-    current = guidToString(record.symbolData.symbolID)
+    current = guidString(record.symbolData.symbolID)
   }
   return current
 }

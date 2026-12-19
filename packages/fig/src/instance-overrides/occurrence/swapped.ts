@@ -1,3 +1,4 @@
+import { guidString } from '#fig/document/guid'
 import { savedStyleReference } from '#fig/node-change/style/detached'
 import { TEXT_STYLE_FIELDS } from '#fig/node-change/style/lookup'
 import {
@@ -8,11 +9,11 @@ import {
 } from '#fig/node-change/variable/bindings'
 import { mergeVariableModeMaps, variableModeEntries } from '#fig/node-change/variable/maps'
 import { omit, omitBy } from 'es-toolkit/object'
-import { isEmptyObject, isEqual } from 'es-toolkit/predicate'
+import { isEmptyObject, isEqual as deepEqual } from 'es-toolkit/predicate'
 
 import type { GUID, Vector } from '@open-pencil/kiwi/fig'
 import type { NodeChange, VariableConsumptionEntry } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
+import { samePlainValue } from '@open-pencil/std/equal'
 
 import type { BoundPropertyClaim } from '../bindings/properties'
 import type { PropertyLayer } from '../layers'
@@ -21,9 +22,9 @@ import { sameGuid, type InterpreterIndex } from '../source-index'
 import { uniformScaleOf } from '../types'
 import type { InstanceOccurrence } from './types'
 
-type Sources = InterpreterIndex['sources']
+const isEqual = (left: unknown, right: unknown): boolean => samePlainValue(left, right, deepEqual)
 
-const REPLACED_PAINT_FIELDS = ['fillPaints', 'styleIdForFill'] as const
+type Sources = InterpreterIndex['sources']
 
 function modesNotCopiedFrom(holder: NodeChange, replaced: NodeChange | undefined) {
   const copied = replaced ? variableModeEntries(replaced) : []
@@ -52,7 +53,7 @@ function swapsComponent(record: NodeChange, component: GUID | undefined): compon
 }
 
 function recordIn(sources: Sources, id: GUID | undefined): NodeChange | undefined {
-  return id ? sources.get(guidToString(id)) : undefined
+  return id ? sources.get(guidString(id)) : undefined
 }
 
 export function modesWhereExpanded(
@@ -113,28 +114,26 @@ function boundSizeFields(
   )
 }
 
-function sizedByReplacement(
+/** Applies the replacement's size to `source`, which the caller owns, where it binds either axis. */
+function applyReplacementSize(
   source: NodeChange,
   replacement: NodeChange,
   placedEntries: readonly VariableConsumptionEntry[]
-): NodeChange {
+): void {
   const savedSize = source.size
   const replacementSize = replacement.size
   if (!savedSize || !replacementSize) {
-    return source
+    return
   }
   const axesReplacementBinds = boundSizeFields(replacement, placedEntries)
   const scale = uniformScaleOf(source)
-  return {
-    ...source,
-    size: {
-      x: axesReplacementBinds.has(VARIABLE_BINDING_FIELDS.width)
-        ? replacementSize.x * scale
-        : savedSize.x,
-      y: axesReplacementBinds.has(VARIABLE_BINDING_FIELDS.height)
-        ? replacementSize.y * scale
-        : savedSize.y
-    }
+  source.size = {
+    x: axesReplacementBinds.has(VARIABLE_BINDING_FIELDS.width)
+      ? replacementSize.x * scale
+      : savedSize.x,
+    y: axesReplacementBinds.has(VARIABLE_BINDING_FIELDS.height)
+      ? replacementSize.y * scale
+      : savedSize.y
   }
 }
 
@@ -146,14 +145,21 @@ function swappedRootRecord(
   const entries = replaced
     ? ownVariableEntries(source, replaced)
     : [...variableConsumptionEntries(source)]
-  const repainted = omit(source, [...REPLACED_PAINT_FIELDS, 'variableModeBySetMap'])
-  const withSwapModes = { ...repainted, ...modesKeptBySwap(source, replaced, replacement) }
-  const placed = sizedByReplacement(withSwapModes, replacement, entries)
+  // The root record is this occurrence's own: copy its fields once, replace the swap's, and
+  // drop what the replacement supersedes, rather than copying the record for every omission.
+  const swapModes = modesKeptBySwap(source, replaced, replacement)
+  const record: NodeChange = { ...source, ...swapModes }
+  delete record.fillPaints
+  delete record.styleIdForFill
+  if (!('variableModeBySetMap' in swapModes)) delete record.variableModeBySetMap
+  applyReplacementSize(record, replacement, entries)
   if (!replaced) {
-    return placed
+    return record
   }
-  const fields = omit(placed, VARIABLE_CONSUMPTION_MAPS)
-  return entries.length ? { ...fields, parameterConsumptionMap: { entries } } : fields
+  delete record.variableConsumptionMap
+  delete record.parameterConsumptionMap
+  if (entries.length) record.parameterConsumptionMap = { entries }
+  return record
 }
 
 /** Fields that place a layer in its parent, which an instance keeps whatever it shows. */
@@ -305,7 +311,7 @@ export function placedRootRecord(
     return source
   }
   const original = raw.symbolData?.symbolID
-  const replaced = original && sources.get(guidToString(original))
+  const replaced = original && sources.get(guidString(original))
   const placed = swappedRootRecord(source, replaced, expanded.properties)
   if (!replaced) {
     return placed

@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- SceneGraph is the facade over the domain modules */
 import { omit, omitBy, pick } from 'es-toolkit/object'
-import { isEmptyObject, isUndefined } from 'es-toolkit/predicate'
+import { isEmptyObject } from 'es-toolkit/predicate'
 
 import { removeStaleBindings } from './bindings'
 import { BufferedSceneEmitter } from './buffered-events'
@@ -112,6 +112,17 @@ function appendChildId(parent: SceneNode, id: string): void {
   else parent.childIds.push(id)
 }
 
+/** `changes` without undefined values; most writes carry none, so no copy is made for them. */
+function withoutUndefined(changes: Partial<SceneNode>): Partial<SceneNode> {
+  let copy: Partial<SceneNode> | undefined
+  for (const key in changes) {
+    if (changes[key as keyof SceneNode] !== undefined) continue
+    copy ??= { ...changes }
+    Reflect.deleteProperty(copy, key)
+  }
+  return copy ?? changes
+}
+
 export class SceneGraph {
   nodes = new Map<string, SceneNode>()
   images = new Map<string, Uint8Array>()
@@ -137,6 +148,16 @@ export class SceneGraph {
   }
   private previewObservers: NodePreviewObserver[] = []
   private readonly changeObservers = new Set<NodeChangeObserver>()
+  /** Mode ids by collection, rebuilt when any collection's modes list changes. */
+  private modeIds: {
+    map: Map<string, VariableCollection>
+    entries: Array<{
+      collection: VariableCollection
+      modes: VariableCollection['modes']
+      length: number
+    }>
+    ids: Set<string>
+  } | null = null
   /** How many waits outside the edit each recorder is paused for. */
   private readonly outsideWaits = new Map<NodeChangeObserver, number>()
   private outsideWrites = 0
@@ -505,16 +526,45 @@ export class SceneGraph {
     for (const collection of this.variableCollections.values()) count += collection.modes.length
     return count
   }
+  /** Mode ids by collection, checked against the live map, records, and modes arrays. */
+  private variableModeIds(): Set<string> {
+    const collections = this.variableCollections
+    const cached = this.modeIds
+    if (cached?.map === collections && cached.entries.length === collections.size) {
+      let index = 0
+      let valid = true
+      for (const collection of collections.values()) {
+        const entry = cached.entries[index++]
+        if (
+          entry.collection !== collection ||
+          entry.modes !== collection.modes ||
+          entry.length !== collection.modes.length
+        ) {
+          valid = false
+          break
+        }
+      }
+      if (valid) return cached.ids
+    }
+    const ids = new Set<string>()
+    const entries: Array<{
+      collection: VariableCollection
+      modes: VariableCollection['modes']
+      length: number
+    }> = []
+    for (const collection of collections.values()) {
+      const modes = collection.modes
+      entries.push({ collection, modes, length: modes.length })
+      for (const mode of modes) ids.add(mode.modeId)
+    }
+    this.modeIds = { map: collections, entries, ids }
+    return ids
+  }
   /** Whether a node, variable, collection, or mode has this id. */
   isEntityIdTaken(id: string): boolean {
     if (this.nodes.has(id) || this.variables.has(id) || this.variableCollections.has(id))
       return true
-    // Callers replace collection maps and edit `modes` in place (history snapshots, transfer,
-    // undo), so an index of mode IDs would go stale; walk them without allocating instead.
-    for (const collection of this.variableCollections.values()) {
-      for (const mode of collection.modes) if (mode.modeId === id) return true
-    }
-    return false
+    return this.variableModeIds().has(id)
   }
   private indexInstance(componentId: string, instanceId: string): void {
     let set = this.instanceIndex.get(componentId)
@@ -726,7 +776,7 @@ export class SceneGraph {
 
     const node = this.nodes.get(id)
     if (!node) return
-    this.applyNodeChanges(node, this.impliedChanges(node, omitBy(changes, isUndefined)))
+    this.applyNodeChanges(node, this.impliedChanges(node, withoutUndefined(changes)))
   }
 
   /** The node of the shared style with this ID, when the document holds one of `type`. */
@@ -747,10 +797,20 @@ export class SceneGraph {
   private impliedChanges(node: SceneNode, changes: Partial<SceneNode>): Partial<SceneNode> {
     const sized = this.isApplyingLayout ? changes : withGeneratedFrameSize(node, changes)
     const stroke =
-      sized.strokes !== undefined || node.strokes.length > 0 ? strokeLineChanges(node, sized) : {}
+      sized.strokes ||
+      (node.strokes.length > 0 &&
+        (sized.strokeWeight !== undefined ||
+          sized.strokeAlign !== undefined ||
+          sized.strokeCap !== undefined ||
+          sized.strokeJoin !== undefined ||
+          sized.dashPattern !== undefined))
+        ? strokeLineChanges(node, sized)
+        : {}
     const version = sized.layoutMode !== undefined ? layoutVersionChanges(node, sized) : {}
     const named =
-      node.type === 'TEXT' ? this.textName(textNameChanges(node, sized), node.parentId) : {}
+      node.type === 'TEXT' && !('name' in sized) && ('text' in sized || sized.autoRename === true)
+        ? this.textName(textNameChanges(node, sized), node.parentId)
+        : {}
     if (isEmptyObject(stroke) && isEmptyObject(version) && isEmptyObject(named)) return sized
     return { ...sized, ...stroke, ...version, ...named }
   }
@@ -793,12 +853,13 @@ export class SceneGraph {
     // Cache resets that change the node travel with the change, under the caller's own values,
     // so a layout put-back cannot drop their event.
     if (node.type === 'TEXT') {
-      const resets = omitBy(textCacheInvalidationChanges(node, changes), (value, key) =>
-        Object.is(node[key], value)
-      )
-      if (!isEmptyObject(resets)) {
-        changes = { ...resets, ...changes }
-        normalized = true
+      const invalidated = textCacheInvalidationChanges(node, changes)
+      if (!isEmptyObject(invalidated)) {
+        const resets = omitBy(invalidated, (value, key) => Object.is(node[key], value))
+        if (!isEmptyObject(resets)) {
+          changes = { ...resets, ...changes }
+          normalized = true
+        }
       }
     }
     if (changes.vectorNetwork) {

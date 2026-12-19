@@ -10,6 +10,7 @@ import {
 } from '../paints/stills'
 import { OPEN_PENCIL_PLUGIN_DATA } from '../plugin-data/fields'
 import type { Effect, Fill, SceneNode } from '../types'
+import { shaderEffectImages } from './effect-images'
 import type { ShaderPaint, ShaderPreset } from './schema'
 
 /** What shader paints and effects read of a node. */
@@ -106,11 +107,7 @@ export const AROUND_SHADER_FRAME: ReadonlySet<Effect['type']> = new Set([
 ])
 
 /** The frames `effects` draw through shaders, by image. */
-export function shaderEffectImages(effects: readonly Effect[]): string[] {
-  return effects.flatMap((effect) =>
-    effect.type === 'SHADER' && effect.shader ? [effect.shader.image] : []
-  )
-}
+export { shaderEffectImages } from './effect-images'
 
 /** Whether any paint of `node` draws a shader. */
 export function hasShaderPaint(node: ShaderNode): boolean {

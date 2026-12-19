@@ -1,6 +1,6 @@
+import { guidString } from '#fig/document/guid'
 import { DEFAULT_SLOT_CONTENT, type ComponentPropAssignment } from '#fig/instance-overrides/types'
 
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 import type { ComponentPropertyDefinition, SceneNode } from '@open-pencil/scene-graph'
 import type { GUID } from '@open-pencil/scene-graph/primitives'
 import { ownsSlotContent, slotPropertyId } from '@open-pencil/scene-graph/slots'
@@ -100,10 +100,10 @@ export function hiddenSlotAssignments(
     instance.source.fig.hiddenSlotAssignments.length === 0
   )
     return []
-  const shown = new Set(written.flatMap(({ defID }) => (defID ? [guidToString(defID)] : [])))
+  const shown = new Set(written.flatMap(({ defID }) => (defID ? [guidString(defID)] : [])))
   const hidden: ComponentPropAssignment[] = []
   for (const assignment of instance.source.fig.hiddenSlotAssignments as ComponentPropAssignment[]) {
-    if (assignment.defID && !shown.has(guidToString(assignment.defID)))
+    if (assignment.defID && !shown.has(guidString(assignment.defID)))
       hidden.push(structuredClone(assignment))
   }
   return hidden

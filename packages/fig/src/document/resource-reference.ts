@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 /** Record identities by key, then by version (`''` for a record without one), first record first. */
 function resourceKeys(resources: readonly NodeChange[]) {
@@ -9,7 +10,7 @@ function resourceKeys(resources: readonly NodeChange[]) {
     const versions = keys.get(resource.key) ?? new Map<string, string[]>()
     const version = typeof resource.version === 'string' ? resource.version : ''
     const ids = versions.get(version) ?? []
-    const id = guidToString(resource.guid)
+    const id = guidString(resource.guid)
     if (!ids.includes(id)) ids.push(id)
     versions.set(version, ids)
     keys.set(resource.key, versions)
@@ -25,7 +26,7 @@ function resourceKeys(resources: readonly NodeChange[]) {
 export function createResourceResolver(resources: readonly NodeChange[]) {
   const keys = resourceKeys(resources)
   const candidates = (reference: NodeChange['variableSetID']): readonly string[] => {
-    if (reference?.guid) return [guidToString(reference.guid)]
+    if (reference?.guid) return [guidString(reference.guid)]
     const asset = reference?.assetRef
     if (!asset) return []
     const versions = keys.get(asset.key)

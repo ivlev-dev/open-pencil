@@ -1,3 +1,5 @@
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 
@@ -56,7 +58,7 @@ export function instanceBindings(
     if (!assignment.defID || !value) continue
     const binding: PropertyBinding = {
       id: assignment.defID,
-      value: structuredClone(value),
+      value: cloneRecord(value),
       origin: 'assignment'
     }
     if (rank !== undefined) binding.rank = rank
@@ -69,7 +71,7 @@ export function instanceBindings(
     const previous = result[index]
     result[index] = {
       ...binding,
-      superseded: [...(previous.superseded ?? []), structuredClone(previous.value)]
+      superseded: [...(previous.superseded ?? []), cloneRecord(previous.value)]
     }
   }
   return result
@@ -77,17 +79,17 @@ export function instanceBindings(
 
 export function componentBindings(source: NodeChange): PropertyBinding[] {
   const definitions = source.componentPropDefs as ComponentPropDef[] | undefined
-  return (definitions ?? []).flatMap((definition) =>
-    definition.id && definition.initialValue
-      ? [
-          {
-            id: definition.id,
-            value: structuredClone(definition.initialValue),
-            origin: 'default'
-          }
-        ]
-      : []
-  )
+  if (!definitions?.length) return []
+  const bindings: PropertyBinding[] = []
+  for (const definition of definitions) {
+    if (!definition.id || !definition.initialValue) continue
+    bindings.push({
+      id: definition.id,
+      value: cloneRecord(definition.initialValue),
+      origin: 'default'
+    })
+  }
+  return bindings
 }
 
 export interface BoundPropertyClaim {

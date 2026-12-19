@@ -1,5 +1,6 @@
+import { guidString } from '#fig/document/guid'
+
 import type { NodeChange, StyleReference } from '@open-pencil/kiwi/fig/codec'
-import { guidToString } from '@open-pencil/kiwi/fig/guid'
 
 export const TEXT_STYLE_FIELDS = [
   'fontSize',
@@ -37,7 +38,7 @@ export function referencedStyle(
   assetRefs?: ReadonlyMap<string, string>
 ): Partial<StyleSource> | undefined {
   if (reference?.guid) {
-    return changeMap.get(guidToString(reference.guid))
+    return changeMap.get(guidString(reference.guid))
   }
   if (!reference?.assetRef || !assetRefs) {
     return undefined
@@ -51,7 +52,7 @@ export function assetIdsByKey(records: Iterable<NodeChange>): Map<string, string
   const assets = new Map<string, string>()
   for (const node of records) {
     if (node.guid && typeof node.key === 'string') {
-      const id = guidToString(node.guid)
+      const id = guidString(node.guid)
       assets.set(node.key, id)
       if (typeof node.version === 'string') {
         assets.set(`${node.key}@${node.version}`, id)

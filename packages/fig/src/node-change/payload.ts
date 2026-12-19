@@ -1,4 +1,3 @@
-import { isBlobIndexField } from './blobs'
 import type { FigBlobTable } from './blobs'
 import { STACK_ALIGNMENT_VALUES } from './layout-values'
 
@@ -35,26 +34,35 @@ function isPayloadRecord(value: unknown): value is Record<string, unknown> {
  * without blob indices is returned as it is, and so is each nested object and array around one:
  * most node payloads hold none.
  */
+// eslint-disable-next-line complexity -- walks plain records, arrays, and blob index fields
 export function preserveFigmaPayloadBlobs(value: unknown, blobs: Uint8Array[]): unknown {
+  if (blobs.length === 0 || value === null || typeof value !== 'object') return value
   if (value instanceof Uint8Array) return value
   if (Array.isArray(value)) {
-    let changed = false
-    const result: unknown[] = []
-    for (const child of value) {
+    let result: unknown[] | undefined
+    for (let index = 0; index < value.length; index++) {
+      const child = value[index]
+      if (child === null || typeof child !== 'object') continue
       const next = preserveFigmaPayloadBlobs(child, blobs)
-      if (next !== child) changed = true
-      result.push(next)
+      if (next === child) continue
+      result ??= value.slice()
+      result[index] = next
     }
-    return changed ? result : value
+    return result ?? value
   }
   if (!isPayloadRecord(value)) return value
   let result: Record<string, unknown> | null = null
   const record = value
+  const prototype = Object.getPrototypeOf(record)
+  const plain = prototype === Object.prototype || prototype === null
   for (const key in record) {
-    if (!Object.hasOwn(record, key)) continue
+    if (!plain && !Object.hasOwn(record, key)) continue
     const child = record[key]
     let next: unknown
-    if (isBlobIndexField(key) && typeof child === 'number') {
+    if (
+      typeof child === 'number' &&
+      (key === 'commandsBlob' || key === 'vectorNetworkBlob' || key === 'dataBlob')
+    ) {
       const blob: unknown = blobs[child]
       next =
         blob == null
@@ -62,6 +70,8 @@ export function preserveFigmaPayloadBlobs(value: unknown, blobs: Uint8Array[]): 
           : ({
               __openPencilFigmaBlob: blobBytes(blob as Uint8Array | Record<string, number>)
             } satisfies PreservedFigmaBlob)
+    } else if (child === null || typeof child !== 'object') {
+      continue
     } else {
       next = preserveFigmaPayloadBlobs(child, blobs)
     }

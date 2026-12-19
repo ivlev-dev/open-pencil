@@ -1,3 +1,5 @@
+import { cloneRecord } from '#fig/node-change/clone'
+
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 
 import type { ComponentPropAssignment, ComponentPropRef } from '../instance-overrides/types'
@@ -17,8 +19,8 @@ function normalizeDefaults(node: NodeChange): void {
     const value = definition.varValue?.value
     if (definition.initialValue || !value) continue
     definition.initialValue = value.symbolIdValue?.guid
-      ? { guidValue: structuredClone(value.symbolIdValue.guid) }
-      : structuredClone(value)
+      ? { guidValue: cloneRecord(value.symbolIdValue.guid) }
+      : cloneRecord(value)
   }
 }
 
@@ -39,7 +41,7 @@ export function normalizeComponentPropertyRecords(node: NodeChange): void {
     const id = entry.variableData?.value?.propRefValue?.defId
     if (entry.variableData?.dataType !== 'PROP_REF' || !id || !entry.variableField) continue
     if (!BOUND_FIELDS.has(entry.variableField)) continue
-    refs.push({ defID: structuredClone(id), componentPropNodeField: entry.variableField })
+    refs.push({ defID: cloneRecord(id), componentPropNodeField: entry.variableField })
   }
   if (refs.length) node.componentPropRefs = refs
   else if (node.componentPropRefs !== undefined) Reflect.deleteProperty(node, 'componentPropRefs')

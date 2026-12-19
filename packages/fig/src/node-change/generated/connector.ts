@@ -1,8 +1,9 @@
+import { guidString } from '#fig/document/guid'
 import { pick } from 'es-toolkit'
 
 import type { GUID } from '@open-pencil/kiwi/fig'
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
-import { guidToString, isUnsetGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
+import { isUnsetGuid, UNSET_GUID } from '@open-pencil/kiwi/fig/guid'
 import type {
   ConnectorControlPoint,
   ConnectorEndpoint,
@@ -172,7 +173,7 @@ function endpointOf(value: unknown): ConnectorEndpointRecord {
   const endpoint = (value ?? {}) as KiwiConnectorEndpoint
   const guid = endpoint.endpointNodeID
   return {
-    sourceId: guid && !isUnsetGuid(guid) ? guidToString(guid) : null,
+    sourceId: guid && !isUnsetGuid(guid) ? guidString(guid) : null,
     magnet: magnetOf(endpoint.magnet),
     position: { x: endpoint.position?.x ?? 0, y: endpoint.position?.y ?? 0 }
   }
@@ -306,18 +307,18 @@ export function relinkConnectorEnds(
   nodeIdToGuid: ReadonlyMap<string, GUID>
 ): void {
   const recordByGuid = new Map(
-    records.flatMap((record) => (record.guid ? [[guidToString(record.guid), record] as const] : []))
+    records.flatMap((record) => (record.guid ? [[guidString(record.guid), record] as const] : []))
   )
   for (const [nodeId, guid] of nodeIdToGuid) {
     const node = graph.getNode(nodeId)
-    const record = recordByGuid.get(guidToString(guid))
+    const record = recordByGuid.get(guidString(guid))
     if (node?.type !== 'CONNECTOR' || record?.type !== 'CONNECTOR') continue
     for (const [field, endpoint] of [
       ['connectorStart', node.connectorStart],
       ['connectorEnd', node.connectorEnd]
     ] as const) {
       const joined = endpoint?.nodeId ? nodeIdToGuid.get(endpoint.nodeId) : undefined
-      if (!endpoint || !joined || !recordByGuid.has(guidToString(joined))) continue
+      if (!endpoint || !joined || !recordByGuid.has(guidString(joined))) continue
       record[field] = {
         endpointNodeID: { ...joined },
         position: { ...endpoint.position },

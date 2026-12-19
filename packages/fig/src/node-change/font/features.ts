@@ -292,6 +292,8 @@ function addFeature(features: FontFeature[], tag: string, enabled: boolean): voi
   features.push({ tag: normalizedTag, enabled })
 }
 
+const EMPTY_FEATURES: FontFeature[] = []
+
 export function convertFontFeatures(nc: NodeChange): FontFeature[] {
   const features: FontFeature[] = []
   for (const [field, tag] of BOOLEAN_FEATURES) {
@@ -306,7 +308,7 @@ export function convertFontFeatures(nc: NodeChange): FontFeature[] {
   }
   for (const tag of nc.toggledOnOTFeatures ?? []) addFeature(features, tag, true)
   for (const tag of nc.toggledOffOTFeatures ?? []) addFeature(features, tag, false)
-  return features
+  return features.length > 0 ? features : EMPTY_FEATURES
 }
 
 function applyFontFeatureToKiwi(
