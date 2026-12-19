@@ -10,12 +10,12 @@ import type { ShapeHandleHover, EditorContext } from '#core/editor/types'
 export function createSelectionOverlayActions(ctx: EditorContext) {
   function setMarquee(rect: Rect | null) {
     ctx.state.marquee = rect
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setSnapGuides(guides: SnapGuide[]) {
     ctx.state.snapGuides = guides
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   /**
@@ -25,30 +25,30 @@ export function createSelectionOverlayActions(ctx: EditorContext) {
    */
   function setSnapTargets(targets: { points: readonly Vector[] }) {
     ctx.state.snapTargets = { points: targets.points.map(({ x, y }) => ({ x, y })) }
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setGuidePreview(preview: GuidePreview | null) {
     ctx.state.guides.preview = preview
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setHoveredGuide(selection: typeof ctx.state.guides.hovered) {
     const current = ctx.state.guides.hovered
     if (current?.ownerId === selection?.ownerId && current?.guideId === selection?.guideId) return
     ctx.state.guides.hovered = selection
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setGuideRedline(redline: typeof ctx.state.guides.redline) {
     ctx.state.guides.redline = redline
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setSelectedGuide(selection: typeof ctx.state.guides.selected) {
     ctx.state.guides.selected = selection
     if (selection) ctx.setSelectedIds(new Set())
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setRotationPreview(preview: typeof ctx.state.rotationPreview) {
@@ -61,45 +61,45 @@ export function createSelectionOverlayActions(ctx: EditorContext) {
   function setHoveredNode(id: string | null) {
     if (ctx.state.hoveredNodeId === id) return
     ctx.state.hoveredNodeId = id
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setTransforming(transforming: boolean) {
     if (ctx.state.transforming === transforming) return
     ctx.state.transforming = transforming
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   /** Marks the layer of the code element around the cursor, separately from canvas hover. */
   function setCodeFocusNode(id: string | null) {
     if (ctx.state.codeFocusNodeId === id) return
     ctx.state.codeFocusNodeId = id
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setMeasurementMode(mode: typeof ctx.state.measurementMode) {
     if (ctx.state.measurementMode === mode) return
     ctx.state.measurementMode = mode
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   /** Hands a layer's name on the canvas to the field renaming it, or back to the canvas. */
   function setRenamingLabel(id: string | null) {
     if (ctx.state.renamingLabelId === id) return
     ctx.state.renamingLabelId = id
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setDropTarget(id: string | null) {
     if (ctx.state.dropTargetId === id) return
     ctx.state.dropTargetId = id
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setLayoutInsertIndicator(indicator: typeof ctx.state.layoutInsertIndicator) {
     if (ctx.state.layoutInsertIndicator === indicator) return
     ctx.state.layoutInsertIndicator = indicator
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setAutoLayoutHover(hover: typeof ctx.state.autoLayoutHover) {
@@ -113,13 +113,13 @@ export function createSelectionOverlayActions(ctx: EditorContext) {
       return
     }
     ctx.state.autoLayoutHover = hover
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setConnectorTarget(target: ConnectorTarget | null) {
     if (isEqual(ctx.state.connectorTarget, target)) return
     ctx.state.connectorTarget = target
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   /** Sets the point of the box the Scale tool keeps in place, as fractions of its size. */
@@ -131,7 +131,7 @@ export function createSelectionOverlayActions(ctx: EditorContext) {
   function setShapeHandleHover(hover: ShapeHandleHover | null) {
     if (isEqual(ctx.state.shapeHandleHover, hover)) return
     ctx.state.shapeHandleHover = hover
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   return {

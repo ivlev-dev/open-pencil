@@ -25,6 +25,43 @@ test('forgetting a layer drops the fonts it was waiting for and its text picture
   expect(renderer.textFonts.pictureGenerations.has(node.id)).toBe(false)
 })
 
+test('a canvas loads Inter for its first frame and settles chrome and creation faces later', async () => {
+  const background = new SkiaRenderer(ck, expectDefined(ck.MakeSurface(8, 8), 'surface'))
+  try {
+    await background.loadFonts(undefined, {
+      background: true,
+      documentNeeds: { emoji: false, sectionTitle: false }
+    })
+    expect(background.fontsLoaded).toBe(true)
+    expect(background.chromeFonts.text).not.toBeNull()
+    expect(background.chromeFonts.sectionTitle).toBeNull()
+    expect(background.chromeFonts.value).toBeNull()
+
+    await background.whenFontsSettled()
+    expect(background.chromeFonts.sectionTitle).not.toBeNull()
+    expect(background.chromeFonts.value).not.toBeNull()
+  } finally {
+    background.destroy()
+  }
+})
+
+test('an export waits for the optional fonts a background canvas deferred', async () => {
+  const background = new SkiaRenderer(ck, expectDefined(ck.MakeSurface(8, 8), 'surface'))
+  try {
+    await background.loadFonts(undefined, {
+      background: true,
+      documentNeeds: { emoji: false, sectionTitle: false }
+    })
+    const graph = new SceneGraph()
+    const page = expectDefined(graph.getPages()[0], 'page')
+    await background.prepareForExport(graph, page.id, [])
+    expect(background.chromeFonts.sectionTitle).not.toBeNull()
+    expect(background.chromeFonts.value).not.toBeNull()
+  } finally {
+    background.destroy()
+  }
+})
+
 test("a text's font readiness is found once per layer until the layer or the fonts change", async () => {
   // A loaded face reads as ready; a pending reading is asked again each frame and not kept.
   await fontManager.markLoaded('Inter', 'Regular', new ArrayBuffer(8), 'bundled')

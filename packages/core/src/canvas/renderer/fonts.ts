@@ -157,10 +157,17 @@ export function getFontProvider(r: SkiaRenderer) {
  * The shared providers that have the section titles' face. Every renderer that loads fonts reads
  * the file again, and the provider would keep each copy.
  */
+/** How long optional fonts wait while the canvas navigates before checking the idle state again. */
+const BACKGROUND_FONT_NAVIGATION_WAIT_MS = 120
+
 const sectionTitleProviders = new WeakSet<TypefaceFontProvider>()
 
 /** Section titles' face, for the canvas and for the field that renames a title in the page. */
-function registerSectionTitleFont(r: SkiaRenderer, data: ArrayBuffer) {
+function registerSectionTitleFont(
+  r: SkiaRenderer,
+  data: ArrayBuffer,
+  defaultData: ArrayBuffer | null
+) {
   const provider = r.fontProvider
   if (provider && !sectionTitleProviders.has(provider)) {
     sectionTitleProviders.add(provider)
@@ -169,20 +176,51 @@ function registerSectionTitleFont(r: SkiaRenderer, data: ArrayBuffer) {
     fontManager.registerFontInBrowser(SECTION_TITLE_FONT_FAMILY, 'SemiBold', data)
   }
   const typeface = r.ck.Typeface.MakeFreeTypeFaceFromData(data)
-  if (!typeface) return
-  try {
-    r.chromeFonts.value?.delete()
-    r.chromeFonts.value = new r.ck.Font(typeface, VALUE_FONT_SIZE)
-  } finally {
-    // The font holds its own reference to the face.
-    typeface.delete()
+  if (typeface) {
+    try {
+      r.chromeFonts.value?.delete()
+      r.chromeFonts.value = new r.ck.Font(typeface, VALUE_FONT_SIZE)
+    } finally {
+      // The font holds its own reference to the face.
+      typeface.delete()
+    }
+  }
+  // The chrome's section-title gate exists once the section titles' own face is in, so titles
+  // never draw in a fallback face and then swap. Its measurements stay in Inter, as before.
+  if (defaultData) {
+    const inter = r.ck.Typeface.MakeFreeTypeFaceFromData(defaultData)
+    if (inter) {
+      try {
+        r.chromeFonts.sectionTitle?.delete()
+        r.chromeFonts.sectionTitle = new r.ck.Font(inter, SECTION_TITLE_FONT_SIZE)
+      } finally {
+        inter.delete()
+      }
+    }
+  }
+  r.labelParagraphCache.clear()
+}
+
+/** Deletes the chrome fonts a load created, before a reload replaces them. */
+function clearChromeFonts(r: SkiaRenderer): void {
+  for (const key of [
+    'text',
+    'label',
+    'size',
+    'value',
+    'sectionTitle',
+    'componentLabel',
+    'hud'
+  ] as const) {
+    r.chromeFonts[key]?.delete()
+    r.chromeFonts[key] = null
   }
 }
 
 /**
  * The faces the editor creates text in: the text tool's, and FigJam's for sticky notes, shape
- * labels and connector labels. They load with the canvas, so new text is laid out in its own face
- * from the first click.
+ * labels and connector labels. They load after the first frame, once the canvas can draw in
+ * Inter, and a face a document or a tool needs sooner is loaded on demand by text preparation.
  */
 const CREATED_TEXT_FACES = uniqBy(
   [
@@ -194,11 +232,101 @@ const CREATED_TEXT_FACES = uniqBy(
   ({ family, style }) => `${family}\u0000${style}`
 )
 
+export interface LoadFontsOptions {
+  /**
+   * Resolves once the first frame can draw in Inter, loading the remaining chrome and creation
+   * faces after it. Off unless the growing app canvas asks for it, so direct callers and exports
+   * keep awaiting every face.
+   */
+  background?: boolean
+  /** Faces the document uses now, which therefore load before the first frame. */
+  documentNeeds?: { emoji?: boolean; sectionTitle?: boolean }
+  /** The document graph, read to tell whether a late face changes any text already drawn. */
+  graph?: SceneGraph
+  /** Whether the host is busy navigating, so the optional faces should wait for its idle. */
+  shouldDefer?: () => boolean
+  /**
+   * Called after the optional faces load and change what a canvas should show: text pictures
+   * (`changedScene`) or chrome labels (`changedOverlay`).
+   */
+  onBackgroundFontsLoaded?: (changed: { changedScene: boolean; changedOverlay: boolean }) => void
+}
+
+interface OptionalFontsResult {
+  changedScene: boolean
+  changedOverlay: boolean
+}
+
+function createChromeTextFonts(r: SkiaRenderer, data: ArrayBuffer): void {
+  const typeface = r.ck.Typeface.MakeFreeTypeFaceFromData(data)
+  if (!typeface) return
+  try {
+    r.chromeFonts.text?.delete()
+    r.chromeFonts.label?.delete()
+    r.chromeFonts.size?.delete()
+    r.chromeFonts.componentLabel?.delete()
+    r.chromeFonts.hud?.delete()
+    r.chromeFonts.text = new r.ck.Font(typeface, DEFAULT_FONT_SIZE)
+    r.chromeFonts.label = new r.ck.Font(typeface, LABEL_FONT_SIZE)
+    r.chromeFonts.size = new r.ck.Font(typeface, SIZE_FONT_SIZE)
+    r.chromeFonts.componentLabel = new r.ck.Font(typeface, COMPONENT_LABEL_FONT_SIZE)
+    r.chromeFonts.hud = new r.ck.Font(typeface, HUD_FONT_SIZE)
+    r.profiler.setFont(r.chromeFonts.hud)
+  } finally {
+    // The fonts hold their own references to the face.
+    typeface.delete()
+  }
+}
+
+function graphHasText(graph: SceneGraph | undefined): boolean {
+  if (!graph) return true
+  for (const node of graph.getAllNodes()) if (node.type === 'TEXT') return true
+  return false
+}
+
+async function loadOptionalFonts(
+  r: SkiaRenderer,
+  token: number,
+  defaultData: ArrayBuffer | null,
+  remaining: { sectionTitle: boolean; emoji: boolean; created: boolean },
+  graph: SceneGraph | undefined
+): Promise<OptionalFontsResult> {
+  if (r.isDestroyed()) return { changedScene: false, changedOverlay: false }
+  const generationBefore = fontManager.generation()
+  const [titleData] = await Promise.all([
+    remaining.sectionTitle
+      ? fontManager.fetchBundledFont(SECTION_TITLE_FONT_URL).catch(() => null)
+      : Promise.resolve(null),
+    remaining.emoji
+      ? fontManager.loadFont(EMOJI_METRICS_FAMILY, 'Regular').catch(() => null)
+      : Promise.resolve(null),
+    ...(remaining.created
+      ? CREATED_TEXT_FACES.map(({ family, style }) =>
+          fontManager.loadFont(family, style).catch(() => null)
+        )
+      : [])
+  ])
+  if (r.isDestroyed() || r.fontLoadToken !== token)
+    return { changedScene: false, changedOverlay: false }
+  let titleRegistered = false
+  if (titleData) {
+    registerSectionTitleFont(r, titleData, defaultData)
+    titleRegistered = true
+  }
+  syncFontGeneration(r)
+  const changedByFonts = fontManager.generation() !== generationBefore
+  const changedScene = changedByFonts && graphHasText(graph)
+  if (changedScene) r.invalidateAllPictures()
+  return { changedScene, changedOverlay: titleRegistered || changedByFonts }
+}
+
 export async function loadFonts(
   r: SkiaRenderer,
-  onFallbackFontsLoaded?: () => void
+  onFallbackFontsLoaded?: () => void,
+  options: LoadFontsOptions = {}
 ): Promise<void> {
   if (r.isDestroyed()) return
+  const token = ++r.fontLoadToken
   r.onFontResolutionSettled = (snapshot, nodeIds) => {
     if (r.isDestroyed()) return
     settleFontDemand(r, snapshot, nodeIds)
@@ -206,44 +334,93 @@ export async function loadFonts(
   }
   if (r.fontProvider) fontManager.releaseProvider(r.fontProvider)
   r.fontProvider = fontManager.acquireProvider(r.ck)
+  clearChromeFonts(r)
   syncFontGeneration(r)
 
+  const background = options.background === true
+  const needs = options.documentNeeds ?? { emoji: true, sectionTitle: true }
+  // The first frame draws in Inter, plus the faces the document it opens uses now. The rest
+  // arrive after the frame, or on demand when a tool creates text in one of them.
+  const criticalTitle = !background || needs.sectionTitle === true
+  const criticalEmoji = !background || needs.emoji === true
+  const criticalCreated = !background
   const [fontData, titleData] = await Promise.all([
     fontManager.loadFont(DEFAULT_FONT_FAMILY, 'Regular'),
-    fontManager.fetchBundledFont(SECTION_TITLE_FONT_URL).catch(() => null),
-    // Without it emoji only take the text font's missing-glyph width; text still draws.
-    fontManager.loadFont(EMOJI_METRICS_FAMILY, 'Regular').catch(() => null),
-    ...CREATED_TEXT_FACES.map(({ family, style }) => fontManager.loadFont(family, style))
+    criticalTitle
+      ? fontManager.fetchBundledFont(SECTION_TITLE_FONT_URL).catch(() => null)
+      : Promise.resolve(null),
+    criticalEmoji
+      ? fontManager.loadFont(EMOJI_METRICS_FAMILY, 'Regular').catch(() => null)
+      : Promise.resolve(null),
+    ...(criticalCreated
+      ? CREATED_TEXT_FACES.map(({ family, style }) =>
+          fontManager.loadFont(family, style).catch(() => null)
+        )
+      : [])
   ])
   if (r.isDestroyed()) return
-  if (titleData) registerSectionTitleFont(r, titleData)
-  if (fontData) {
-    const typeface = r.ck.Typeface.MakeFreeTypeFaceFromData(fontData)
-    if (typeface) {
-      try {
-        r.chromeFonts.text?.delete()
-        r.chromeFonts.label?.delete()
-        r.chromeFonts.size?.delete()
-        r.chromeFonts.sectionTitle?.delete()
-        r.chromeFonts.componentLabel?.delete()
-        r.chromeFonts.hud?.delete()
-        r.chromeFonts.text = new r.ck.Font(typeface, DEFAULT_FONT_SIZE)
-        r.chromeFonts.label = new r.ck.Font(typeface, LABEL_FONT_SIZE)
-        r.chromeFonts.size = new r.ck.Font(typeface, SIZE_FONT_SIZE)
-        r.chromeFonts.sectionTitle = new r.ck.Font(typeface, SECTION_TITLE_FONT_SIZE)
-        r.chromeFonts.componentLabel = new r.ck.Font(typeface, COMPONENT_LABEL_FONT_SIZE)
-        r.chromeFonts.hud = new r.ck.Font(typeface, HUD_FONT_SIZE)
-        r.profiler.setFont(r.chromeFonts.hud)
-      } finally {
-        // The fonts hold their own references to the face.
-        typeface.delete()
-      }
-    }
-  }
+  if (fontData) createChromeTextFonts(r, fontData)
+  if (titleData) registerSectionTitleFont(r, titleData, fontData)
 
   r.fontsLoaded = true
   syncFontGeneration(r)
   r.invalidateAllPictures()
+  if (!background) {
+    r.backgroundFonts = null
+    return
+  }
+
+  const remaining = {
+    sectionTitle: !criticalTitle,
+    emoji: !criticalEmoji,
+    created: true
+  }
+  const finish = (result: OptionalFontsResult) => {
+    if (r.isDestroyed() || r.fontLoadToken !== token) return
+    if (result.changedScene || result.changedOverlay) {
+      options.onBackgroundFontsLoaded?.(result)
+    }
+  }
+  const optional = new Promise<void>((resolve) => {
+    const done = () => {
+      if (r.backgroundFonts === optional) r.backgroundFonts = null
+      resolve()
+    }
+    const load = () => {
+      if (r.isDestroyed() || r.fontLoadToken !== token) {
+        if (!r.isDestroyed()) done()
+        else resolve()
+        return
+      }
+      if (options.shouldDefer?.() === true) {
+        setTimeout(load, BACKGROUND_FONT_NAVIGATION_WAIT_MS)
+        return
+      }
+      void loadOptionalFonts(r, token, fontData, remaining, options.graph)
+        .then(finish)
+        .catch((error: unknown) => {
+          if (!r.isDestroyed()) console.warn('Optional fonts could not be loaded:', error)
+        })
+        .finally(done)
+    }
+    // Prefer real idle time so optional faces never compete with the first interaction, and
+    // keep them until navigation rests. Engines without requestIdleCallback (Safari 16.4) take
+    // the next task instead.
+    const requestIdle = Reflect.get(globalThis, 'requestIdleCallback') as
+      | ((callback: () => void, options?: { timeout?: number }) => number)
+      | undefined
+    if (typeof requestIdle === 'function') requestIdle(load, { timeout: 2000 })
+    else setTimeout(load, 0)
+  })
+  r.backgroundFonts = optional
+}
+
+export async function whenFontsSettled(r: SkiaRenderer): Promise<void> {
+  if (!r.fontsLoaded) return
+  while (r.backgroundFonts) {
+    await r.backgroundFonts
+    if (r.isDestroyed()) return
+  }
 }
 
 interface PreparedExport {
@@ -263,6 +440,7 @@ export async function prepareForExport(
   pageId: string,
   nodeIds: string[]
 ): Promise<void> {
+  await whenFontsSettled(r)
   const nodeIdsKey = nodeIds.join('\0')
   const version = graphVersion(graph)
   const generation = fontManager.generation()

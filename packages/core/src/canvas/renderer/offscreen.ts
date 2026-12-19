@@ -13,6 +13,7 @@ export async function createOffscreenRenderer(ck: CanvasKit): Promise<SkiaRender
   const renderer = new SkiaRenderer(ck, surface)
   try {
     await renderer.loadFonts()
+    await renderer.whenFontsSettled()
   } catch (error) {
     renderer.destroy()
     throw error

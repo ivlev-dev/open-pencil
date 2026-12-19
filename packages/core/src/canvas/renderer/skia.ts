@@ -210,6 +210,10 @@ export class SkiaRenderer {
   // Fonts: the document's provider and the faces the chrome draws with.
   fontProvider: TypefaceFontProvider | null = null
   fontsLoaded = false
+  /** The optional faces loaded after the critical face; settles after the first frame. */
+  backgroundFonts: Promise<void> | null = null
+  /** Bumped per font load so a superseded background load does not touch the renderer. */
+  fontLoadToken = 0
   fontGeneration = 0
   onFontResolutionSettled:
     | ((snapshot: FontResolutionSnapshot, nodeIds: readonly string[]) => void)
@@ -239,7 +243,9 @@ export class SkiaRenderer {
   readonly renderedBounds = new RenderedBoundsCache()
   /** The one picture of the whole page a single-canvas consumer draws from. */
   readonly wholeScene = createWholeScenePicture()
-  readonly tiledScene = new TiledSceneController()
+  readonly tiledScene = new TiledSceneController({ adaptiveBudget: true })
+  /** Inputs the last overlay frame drew for, or null when the next overlay frame must draw. */
+  overlayDependencies: readonly unknown[] | null = null
   tiledScenePending = false
   /** Tile work beyond the visible tiles remains; the frame loop keeps idle frames coming. */
   tiledSceneBackgroundPending = false
@@ -424,9 +430,17 @@ export class SkiaRenderer {
     return this.destroyed
   }
 
-  async loadFonts(onFallbackFontsLoaded?: () => void): Promise<void> {
-    await RendererFonts.loadFonts(this, onFallbackFontsLoaded)
+  async loadFonts(
+    onFallbackFontsLoaded?: () => void,
+    options?: RendererFonts.LoadFontsOptions
+  ): Promise<void> {
+    await RendererFonts.loadFonts(this, onFallbackFontsLoaded, options)
     if (this.fontsLoaded) this.resolveFontsLoaded()
+  }
+
+  /** Resolves once the optional faces loaded after the first frame have also arrived. */
+  whenFontsSettled(): Promise<void> {
+    return RendererFonts.whenFontsSettled(this)
   }
 
   private resolveFontsLoaded: () => void = noop
@@ -479,6 +493,7 @@ export class SkiaRenderer {
     }
     this.surface.dispose()
     this.surface = surface
+    this.overlayDependencies = null
     this.invalidateScenePicture()
   }
 

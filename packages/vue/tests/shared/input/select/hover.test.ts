@@ -115,3 +115,25 @@ test("an elbow's segment handles show the way they slide, as in FigJam", () => {
   expect(updateHoverCursor(200, 150, editor, NO_HITS)).toBe(buildResizeCursor(0))
   expect(updateHoverCursor(150, 50, editor, NO_HITS)).toBe(buildResizeCursor(90))
 })
+
+test('a move reads a label under the pointer once for both the cursor and hover', () => {
+  editor = createEditor()
+  const frame = editor.graph.createNode('FRAME', editor.state.currentPageId, {
+    width: 240,
+    height: 160,
+    name: 'Card'
+  })
+  let labelReads = 0
+  const fns = {
+    hitTestLayer: () => null,
+    hitTestFrameTitle: (): SceneNode | null => {
+      labelReads++
+      return frame
+    },
+    hitTestSectionTitle: () => null,
+    hitTestComponentLabel: () => null
+  }
+  expect(updateHoverCursor(-9, -6, editor, fns)).toBeNull()
+  expect(labelReads).toBe(1)
+  expect(editor.state.hoveredNodeId).toBe(frame.id)
+})

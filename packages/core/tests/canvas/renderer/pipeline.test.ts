@@ -53,3 +53,52 @@ test('a layer-blurred node whose draw throws leaves the effect layer paint witho
     dispose()
   }
 })
+
+test('an overlay frame with unchanged inputs skips clearing, drawing, and flushing', () => {
+  const surface = expectDefined(ck.MakeSurface(64, 64), 'surface')
+  const renderer = new SkiaRenderer(ck, surface)
+  const graph = new SceneGraph()
+  const page = expectDefined(graph.getPages()[0], 'page')
+  const frame = graph.createNode('FRAME', page.id, { name: 'Frame', width: 40, height: 30 })
+  renderer.pageId = page.id
+  renderer.viewportWidth = 64
+  renderer.viewportHeight = 64
+  renderer.showRulers = false
+  const flush = spyOn(renderer.surface, 'flush')
+  try {
+    const renderOverlay = (selected: Set<string>, hovered: string | null) =>
+      renderer.render(
+        graph,
+        selected,
+        { hoveredNodeId: hovered, showPixelGrid: false },
+        1,
+        'overlays'
+      )
+
+    renderOverlay(new Set(), null)
+    expect(flush).toHaveBeenCalledTimes(1)
+
+    // Nothing moved: the transparent overlay keeps what it drew last time.
+    renderOverlay(new Set(), null)
+    expect(flush).toHaveBeenCalledTimes(1)
+
+    // Hover and selection are part of what the overlay draws.
+    renderOverlay(new Set(), frame.id)
+    expect(flush).toHaveBeenCalledTimes(2)
+    renderOverlay(new Set([frame.id]), frame.id)
+    expect(flush).toHaveBeenCalledTimes(3)
+
+    // An animated pulse redraws the same inputs and leaves the next frame to draw once more.
+    renderer.aiMarkActive([frame.id])
+    renderOverlay(new Set([frame.id]), frame.id)
+    expect(flush).toHaveBeenCalledTimes(4)
+    renderer.aiClearActive([frame.id])
+    renderOverlay(new Set([frame.id]), frame.id)
+    expect(flush).toHaveBeenCalledTimes(5)
+    renderOverlay(new Set([frame.id]), frame.id)
+    expect(flush).toHaveBeenCalledTimes(5)
+  } finally {
+    flush.mockRestore()
+    renderer.destroy()
+  }
+})

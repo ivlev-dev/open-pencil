@@ -165,12 +165,48 @@ export function createCanvasSurfaceManager({
     // has cleared the module-level fontProvider — the new renderer must reload.
     // On initial mount, kit-loader.init() handles loadFonts, so skip here.
     if (reloadFonts && !isDestroyed()) {
-      void state.renderer.loadFonts(renderNow).then(() => {
-        if (!isDestroyed()) renderNow()
+      const renderer = state.renderer
+      void loadRendererFonts(renderer).then(() => {
+        if (!isDestroyed() && state.renderer === renderer) renderNow()
         return undefined
       })
     }
     return true
+  }
+
+  /** The optional chrome and creation faces the open document already draws with. */
+  function documentFontNeeds() {
+    let emoji = false
+    let sectionTitle = false
+    for (const node of editor.graph.getAllNodes()) {
+      if (node.type === 'SECTION') sectionTitle = true
+      else if (node.type === 'TEXT') emoji = true
+      if (emoji && sectionTitle) break
+    }
+    return { emoji, sectionTitle }
+  }
+
+  /**
+   * Loads a renderer's critical fonts and lets the rest arrive after its first frame, redrawing
+   * the canvas with them once they do.
+   */
+  function loadRendererFonts(renderer: SkiaRenderer) {
+    const overlays = options?.layer === 'overlays'
+    return renderer.loadFonts(renderNow, {
+      background: true,
+      documentNeeds: documentFontNeeds(),
+      graph: editor.graph,
+      shouldDefer: () => editor.state.navigation.phase !== 'idle',
+      onBackgroundFontsLoaded: ({ changedScene, changedOverlay }) => {
+        if (isDestroyed() || state.renderer !== renderer) return
+        if (overlays ? changedOverlay : changedScene) renderNow()
+      }
+    })
+  }
+
+  function loadFonts() {
+    const renderer = state.renderer
+    return renderer ? loadRendererFonts(renderer) : undefined
   }
 
   const reportPresented = createPresentationReporter(editor, options)
@@ -180,12 +216,31 @@ export function createCanvasSurfaceManager({
     return options?.getOverlayObstacles?.() ?? []
   }
 
-  /** Tiles still to render, visible or in the background: the next frame continues them. */
-  function tileWorkPending(renderer: SkiaRenderer): boolean {
-    return renderer.tiledScenePending || renderer.tiledSceneBackgroundPending
+  let backgroundTileTimer: ReturnType<typeof setTimeout> | null = null
+
+  function cancelBackgroundTileFrame(): void {
+    if (backgroundTileTimer === null) return
+    clearTimeout(backgroundTileTimer)
+    backgroundTileTimer = null
+  }
+
+  /**
+   * Background stages (overscan, the page copy, and the pyramid) do not block what the view
+   * shows, so they take their frames from a timer between input frames instead of holding the
+   * animation frame loop open.
+   */
+  function scheduleBackgroundTileFrame(): void {
+    if (backgroundTileTimer !== null || isDestroyed() || released) return
+    backgroundTileTimer = setTimeout(() => {
+      backgroundTileTimer = null
+      if (isDestroyed() || released || !state.renderer) return
+      if (!state.renderer.tiledSceneBackgroundPending) return
+      renderLoop.markDirty()
+    }, 0)
   }
 
   function renderNow() {
+    cancelBackgroundTileFrame()
     if (!state.renderer || isDestroyed()) return
     state.renderer.overlayObstacles = overlayObstacles()
     const view = options?.getRenderState?.() ?? editor.state
@@ -202,8 +257,9 @@ export function createCanvasSurfaceManager({
     renderLoop.markRendered()
     options?.onFrame?.({ panX: view.panX, panY: view.panY, zoom: view.zoom })
     reportPresented(state.renderer)
-    if (options?.layer === 'scene' && tileWorkPending(state.renderer)) {
-      renderLoop.markDirty()
+    if (options?.layer === 'scene') {
+      if (state.renderer.tiledScenePending) renderLoop.markDirty()
+      else if (state.renderer.tiledSceneBackgroundPending) scheduleBackgroundTileFrame()
     }
   }
 
@@ -275,6 +331,7 @@ export function createCanvasSurfaceManager({
   function release() {
     if (released) return
     released = true
+    cancelBackgroundTileFrame()
     if (state.renderer) editor.removeCanvasRenderer(state.renderer)
     state.renderer?.destroy()
     state.renderer = null
@@ -290,6 +347,7 @@ export function createCanvasSurfaceManager({
   }
 
   function destroy() {
+    cancelBackgroundTileFrame()
     stopPlaceholders()
     stopPresentationRefresh()
     stopColorSpaceRefresh()
@@ -308,6 +366,7 @@ export function createCanvasSurfaceManager({
     destroy,
     markDirty: () => renderLoop.markDirty(),
     applyTileMemory,
+    loadFonts,
     getRenderer: () => state.renderer,
     getPresentation: () => state.presentation
   }
@@ -335,7 +394,7 @@ export function useCanvasSurfaceLifecycle({
     lifecycle,
     setCanvasKit,
     createSurface: surface.createSurface,
-    loadFonts: () => surface.getRenderer()?.loadFonts(surface.renderNow),
+    loadFonts: () => surface.loadFonts(),
     renderNow: surface.renderNow,
     onReady,
     onFailed

@@ -49,6 +49,17 @@ export class CanvasHelper extends CanvasPointer {
       .waitFor({ timeout })
     await this.page.getByTestId('canvas-loading').waitFor({ state: 'hidden', timeout })
     await this.page.locator('#loader').waitFor({ state: 'detached', timeout })
+    // Optional chrome and creation fonts load after the first frame; tests read labels and
+    // capture after every face is in.
+    await this.page.evaluate(async () => {
+      const store = window.openPencil?.getStore?.()
+      await Promise.all(
+        (store?.canvasRenderers ?? []).map(async (renderer) => {
+          await renderer.whenFontsLoaded()
+          await renderer.whenFontsSettled()
+        })
+      )
+    })
     await this.useLightPage()
   }
 

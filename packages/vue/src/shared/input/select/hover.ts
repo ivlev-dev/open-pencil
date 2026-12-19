@@ -1,4 +1,5 @@
 import { resolveEditorProfile, type Editor } from '@open-pencil/core'
+import type { SceneNode } from '@open-pencil/scene-graph'
 import { layerResizes, layerRotates } from '@open-pencil/scene-graph/generated'
 
 import { connectorLineCursor } from '#vue/shared/input/connector/line'
@@ -78,10 +79,11 @@ function updateHoveredNode(
     HitTestFns,
     'hitTestLayer' | 'hitTestFrameTitle' | 'hitTestSectionTitle' | 'hitTestComponentLabel'
   >,
-  deep: boolean
+  deep: boolean,
+  labelHit: SceneNode | null
 ) {
   // A label takes the hover before the layers under it, with or without ⌘, as it takes a press.
-  const hit = hitTestLabel(cx, cy, fns) ?? fns.hitTestLayer(cx, cy, deep)
+  const hit = labelHit ?? fns.hitTestLayer(cx, cy, deep)
   const editNodeId = editor.getNodeEditState()?.nodeId
   // No outline on a layer a press would not select.
   const hovered =
@@ -108,14 +110,16 @@ export function updateHoverCursor(
   }
 
   // As a press does: a line's ends, a connector's line handles, then resizing, then a label, then
-  // rotation; a read-only document has none.
+  // rotation; a read-only document has none. The label hit is found once and reused for hover.
+  let labelHit: SceneNode | null | undefined
+  const label = () => (labelHit === undefined ? (labelHit = hitTestLabel(cx, cy, fns)) : labelHit)
   const cursor =
     resolveEditorProfile(editor.state).layerEdits !== 'all'
       ? null
       : ((lineEndAt(editor, cx, cy) ? MOVE_CURSOR : null) ??
         connectorLineCursor(editor, cx, cy) ??
         getResizeCursorForSelection(cx, cy, editor) ??
-        (hitTestLabel(cx, cy, fns) ? null : getRotationCursorForSelection(cx, cy, editor)))
-  updateHoveredNode(cx, cy, editor, fns, deep)
+        (label() ? null : getRotationCursorForSelection(cx, cy, editor)))
+  updateHoveredNode(cx, cy, editor, fns, deep, label() ?? null)
   return cursor
 }

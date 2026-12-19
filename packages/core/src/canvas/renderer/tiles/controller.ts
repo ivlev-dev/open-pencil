@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the tiled scene controller coordinates planning, scheduling, and presenting tiles */
 import type { Canvas } from '@open-pencil/canvaskit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
@@ -6,6 +7,7 @@ import { rendererNow } from '#core/canvas/renderer/clock'
 import { navigating } from '#core/canvas/renderer/navigation'
 import type { SkiaRenderer } from '#core/canvas/renderer/skia'
 
+import { NAVIGATION_TILE_BUDGET_MS, TILE_FRAME_BUDGET_MS, TileFrameBudget } from './budget'
 import {
   type CachedTile,
   TileImageCache,
@@ -42,9 +44,6 @@ import {
 import { TileSurfacePool } from './surface-pool'
 import { emitTileCoverageComplete, emitTileFrameTrace } from './telemetry'
 
-const TILE_FRAME_BUDGET_MS = 8
-/** Tile work per frame while the viewport moves, leaving the rest to input and presentation. */
-const NAVIGATION_TILE_BUDGET_MS = 2
 /** The one tile a moving frame may still afford past its budget; dearer tiles wait for idle. */
 const NAVIGATION_FIRST_TILE_LIMIT_MS = 4
 const MAXIMUM_TILE_JOBS_PER_FRAME = 128
@@ -70,8 +69,15 @@ function isVisibleJob(job: TileJob): boolean {
 export interface TiledSceneControllerOptions {
   /** The clock the scheduler's deadline and the tile cost model share. */
   now?: () => number
+  /** The clock frame intervals are read from; defaults to `now`. */
+  frameTime?: () => number
   /** The tile cache's byte budget for a viewport whose tiles weigh `viewportBytes`. */
   tileCacheBudget?: (viewportBytes: number, memory: TileMemory) => number
+  /**
+   * Adapts the per-frame tile budget to frame pacing: a missed frame or a long tile frame lowers
+   * it, fast idle frames raise it again. Tests keep their fixed budget unless they opt in.
+   */
+  adaptiveBudget?: boolean
 }
 
 export class TiledSceneController {
@@ -85,6 +91,10 @@ export class TiledSceneController {
   private readonly decodedPreviewKeys = new Set<string>()
   private passFontGeneration: number | null = null
   private readonly now: () => number
+  private readonly budget: TileFrameBudget
+  private budgetUsedMs = TILE_FRAME_BUDGET_MS
+  /** Whether the previous frame left visible tiles to render, so this frame continues it. */
+  private previousFramePending = false
   /** The dot grid the cached tiles were painted with, which a document kind change replaces. */
   private dotGrid: number | null = null
   /** The page colour under the cached tiles, which a theme or page background change replaces. */
@@ -119,6 +129,10 @@ export class TiledSceneController {
 
   constructor(options: TiledSceneControllerOptions = {}) {
     this.now = options.now ?? rendererNow
+    this.budget = new TileFrameBudget({
+      adaptive: options.adaptiveBudget === true,
+      frameTime: options.frameTime ?? this.now
+    })
     this.tileCacheBudget = options.tileCacheBudget ?? viewportTileCacheBudget
     this.scheduler = new TileScheduler({
       now: this.now,
@@ -170,6 +184,11 @@ export class TiledSceneController {
   /** The tile cache's current byte budget. */
   tileCacheBytes(): number {
     return this.tileCache.budget()
+  }
+
+  /** The budget a frame of the current kind (moving or idle) may spend on tile work. */
+  frameBudgetMs(): number {
+    return this.budget.current(this.navigationActive)
   }
 
   /**
@@ -231,11 +250,23 @@ export class TiledSceneController {
     )
     const plan = planTiles(this.tileCache, planOptions)
     this.scheduler.enqueue(plan.jobs)
+    // Visible tiles and moving frames keep their fixed budget; the adaptive budget only shapes
+    // background stages, whose work can wait for idle frames without delaying what the view shows.
+    const visibleWork = plan.visible.some(
+      ({ tile }) => tile?.contentGeneration !== contentGeneration
+    )
+    let budgetMs: number
+    if (this.navigationActive) budgetMs = NAVIGATION_TILE_BUDGET_MS
+    else if (visibleWork) budgetMs = TILE_FRAME_BUDGET_MS
+    else budgetMs = this.budget.current(false)
+    const frameStartedAt = this.budget.start()
+    this.budgetUsedMs = budgetMs
     const metrics = this.scheduler.runFrame(
       (job, remainingMs) => this.executeJob(renderer, graph, index, job, remainingMs),
-      this.navigationActive ? NAVIGATION_TILE_BUDGET_MS : TILE_FRAME_BUDGET_MS,
+      budgetMs,
       this.firstJobLimit()
     )
+    const previousFramePending = this.previousFramePending
     metrics.cancelledJobs += this.cancelledJobs
     this.cancelledJobs = 0
     // A background tile that evicted one of the plan's own levels would render in circles.
@@ -308,11 +339,21 @@ export class TiledSceneController {
     const visiblePending = next.visible.some(
       ({ tile }) => tile?.contentGeneration !== contentGeneration
     )
+    const pending = visiblePending || !covered
+    const backgroundPending =
+      !this.navigationActive && (this.scheduler.pending() > 0 || this.backgroundWaiting)
+    this.budget.finish(
+      frameStartedAt,
+      budgetMs,
+      this.navigationActive,
+      metrics.mandatoryCompleted + metrics.interruptibleCompleted,
+      previousFramePending
+    )
+    this.previousFramePending = pending
     return {
       covered,
-      pending: visiblePending || !covered,
-      backgroundPending:
-        !this.navigationActive && (this.scheduler.pending() > 0 || this.backgroundWaiting),
+      pending,
+      backgroundPending,
       metrics,
       fallbackTileCount: presentation.fallback.length,
       uncoveredAreaCount: presentation.uncovered,
@@ -490,7 +531,7 @@ export class TiledSceneController {
       job.contentGeneration !== this.content.generation
     ) {
       deleteRenderedTile(tile)
-      return tileJobResult(tile, TILE_FRAME_BUDGET_MS)
+      return tileJobResult(tile, this.budgetUsedMs)
     }
     this.tileCache.takeWatchedEvictions()
     this.tileCache.install(tile, job.contentGeneration)
@@ -502,7 +543,7 @@ export class TiledSceneController {
     if (!isVisibleJob(job) && this.tileCache.takeWatchedEvictions() > 0) {
       this.backgroundSaturated = true
     }
-    return tileJobResult(tile, TILE_FRAME_BUDGET_MS)
+    return tileJobResult(tile, this.budgetUsedMs)
   }
 
   private recordPictures(

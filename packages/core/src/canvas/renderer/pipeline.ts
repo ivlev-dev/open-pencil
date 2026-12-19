@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the renderer pipeline owns scene, scene-picture, and overlay frame policy */
 import type { Canvas, SkPicture } from '@open-pencil/canvaskit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { getAxisAlignedWorldBounds } from '@open-pencil/scene-graph/coordinate'
@@ -19,6 +20,7 @@ import { emitNavigationTrace } from '#core/profiler'
 
 import { documentSurfaceFor, presentDocumentSurface } from './document-surface'
 import { navigating } from './navigation'
+import { planOverlayFrame } from './overlay-frame'
 import { drawChromePass, drawLabelPass, drawOverlayPass } from './overlay-pass'
 import { recordPicture } from './picture'
 import { playingTimelines } from './timeline-moments'
@@ -363,6 +365,16 @@ export function render(
   r.useDocumentColorSpace(graph.documentColorSpace)
   r.recordPicturesIn(graph.documentColorSpace)
   r.editingTextId = overlays.editingTextId ?? null
+  r.syncFontGeneration()
+  r.flushDecodedPreviews(graph)
+  const page = pageKeyFor(r.pageKey, graph, r.pageId, sceneVersion)
+  r.pageKey = page
+  const overlayFrame =
+    layer === 'overlays' ? planOverlayFrame(r, graph, selectedIds, overlays, page) : null
+  // The overlay surface is transparent over the scene: leaving its pixels as they are when
+  // nothing it draws from moved avoids clearing, redrawing, and flushing the whole buffer.
+  if (overlayFrame?.skip) return
+  if (overlayFrame) r.overlayDependencies = null
   emitNavigationTrace('render:start', {
     layer,
     sceneVersion,
@@ -370,12 +382,8 @@ export function render(
     panY: r.panY,
     zoom: r.zoom
   })
-  r.syncFontGeneration()
-  r.flushDecodedPreviews(graph)
   r.nodePaths.releaseUncached()
   r.frameGeometry = null
-  const page = pageKeyFor(r.pageKey, graph, r.pageId, sceneVersion)
-  r.pageKey = page
   const p = r.profiler
   p.beginFrame()
   p.setScenePictureDrawTime(0)
@@ -388,11 +396,7 @@ export function render(
   // The scene draws in the document's color space, on the screen or on a surface shown on it.
   const documentSurface = layer === 'overlays' ? null : documentSurfaceFor(r)
   const sceneCanvas = documentSurface?.getCanvas() ?? canvas
-  if (layer === 'overlays') {
-    canvas.clear(r.ck.Color4f(0, 0, 0, 0))
-  } else {
-    paintPageBackground(r, sceneCanvas, { x: r.panX * r.dpr, y: r.panY * r.dpr }, r.zoom * r.dpr)
-  }
+  clearCanvasForLayer(r, canvas, sceneCanvas, layer)
 
   r.worldViewport = {
     x: -r.panX / r.zoom,
@@ -402,58 +406,19 @@ export function render(
   }
   r.images.detailScale = r.zoom * r.dpr
 
-  const { requiresUncachedSceneRender, canUsePicture, cacheMissReason } = getSceneRenderPolicy(
-    r,
-    overlays,
-    page,
-    layer,
-    interactive
-  )
-
   if (layer !== 'overlays') {
-    // Drawn directly, the whole scene is on screen this frame.
-    if (requiresUncachedSceneRender) {
-      r.tiledScenePending = false
-      r.tiledSceneCovered = true
-    }
-    const sceneSaves = sceneCanvas.save()
-    try {
-      sceneCanvas.scale(r.dpr, r.dpr)
-      clipToStage(r, sceneCanvas, graph)
-
-      p.beginPhase('render:scene')
-      if (layer === 'scene' && !requiresUncachedSceneRender) {
-        // The scene layer is tiles, idle or moving; the whole-scene picture serves one canvas.
-        const tiled = r.tiledScene.renderFrame(
-          r,
-          sceneCanvas,
-          graph,
-          sceneVersion,
-          r.navigationGeneration
-        )
-        r.tiledScenePending = tiled.pending
-        r.tiledSceneBackgroundPending = tiled.backgroundPending
-        r.tiledSceneCovered = tiled.covered
-        p.setScenePictureMode('hit', tiled.covered ? 'tiled' : 'tiled-fallback')
-      } else {
-        sceneCanvas.translate(r.panX, r.panY)
-        sceneCanvas.scale(r.zoom, r.zoom)
-        renderSceneContent(
-          r,
-          sceneCanvas,
-          graph,
-          overlays,
-          page,
-          canUsePicture,
-          cacheMissReason,
-          requiresUncachedSceneRender
-        )
-      }
-      p.endPhase('render:scene')
-    } finally {
-      sceneCanvas.restoreToCount(sceneSaves)
-    }
-    if (documentSurface) presentDocumentSurface(canvas, documentSurface)
+    drawSceneLayer(
+      r,
+      canvas,
+      sceneCanvas,
+      graph,
+      overlays,
+      page,
+      layer,
+      sceneVersion,
+      interactive,
+      documentSurface
+    )
   }
 
   if (layer !== 'scene') drawAboveScene(r, canvas, graph, selectedIds, overlays, page)
@@ -465,6 +430,7 @@ export function render(
 
   p.setNodeCounts(r.drawCounts.nodes, r.drawCounts.culled)
   p.endFrame()
+  if (overlayFrame?.keep) r.overlayDependencies = overlayFrame.keep
   emitNavigationTrace('render:end', {
     layer,
     sceneVersion,
@@ -475,6 +441,83 @@ export function render(
     nodes: r.drawCounts.nodes,
     culledNodes: r.drawCounts.culled
   })
+}
+
+function clearCanvasForLayer(
+  r: SkiaRenderer,
+  canvas: Canvas,
+  sceneCanvas: Canvas,
+  layer: RenderLayer
+): void {
+  if (layer === 'overlays') {
+    canvas.clear(r.ck.Color4f(0, 0, 0, 0))
+    return
+  }
+  paintPageBackground(r, sceneCanvas, { x: r.panX * r.dpr, y: r.panY * r.dpr }, r.zoom * r.dpr)
+}
+
+function drawSceneLayer(
+  r: SkiaRenderer,
+  canvas: Canvas,
+  sceneCanvas: Canvas,
+  graph: SceneGraph,
+  overlays: RenderOverlays,
+  page: PageKey,
+  layer: RenderLayer,
+  sceneVersion: number,
+  interactive: boolean,
+  documentSurface: ReturnType<typeof documentSurfaceFor>
+): void {
+  const { requiresUncachedSceneRender, canUsePicture, cacheMissReason } = getSceneRenderPolicy(
+    r,
+    overlays,
+    page,
+    layer,
+    interactive
+  )
+  // Drawn directly, the whole scene is on screen this frame.
+  if (requiresUncachedSceneRender) {
+    r.tiledScenePending = false
+    r.tiledSceneCovered = true
+  }
+  const sceneSaves = sceneCanvas.save()
+  try {
+    sceneCanvas.scale(r.dpr, r.dpr)
+    clipToStage(r, sceneCanvas, graph)
+
+    r.profiler.beginPhase('render:scene')
+    if (layer === 'scene' && !requiresUncachedSceneRender) {
+      // The scene layer is tiles, idle or moving; the whole-scene picture serves one canvas.
+      const tiled = r.tiledScene.renderFrame(
+        r,
+        sceneCanvas,
+        graph,
+        sceneVersion,
+        r.navigationGeneration
+      )
+      r.tiledScenePending = tiled.pending
+      r.tiledSceneBackgroundPending = tiled.backgroundPending
+      r.tiledSceneCovered = tiled.covered
+      r.profiler.setScenePictureMode('hit', tiled.covered ? 'tiled' : 'tiled-fallback')
+    } else {
+      sceneCanvas.translate(r.panX, r.panY)
+      sceneCanvas.scale(r.zoom, r.zoom)
+      renderSceneContent(
+        r,
+        sceneCanvas,
+        graph,
+        overlays,
+        page,
+        canUsePicture,
+        cacheMissReason,
+        requiresUncachedSceneRender
+      )
+    }
+    r.profiler.endPhase('render:scene')
+  } finally {
+    sceneCanvas.restoreToCount(sceneSaves)
+  }
+  if (documentSurface) presentDocumentSurface(canvas, documentSurface)
 }
 
 /** Takes the slide on the stage for the frame about to be drawn. */
