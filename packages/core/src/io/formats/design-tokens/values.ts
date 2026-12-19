@@ -1,4 +1,4 @@
-import { variableUnit } from '@open-pencil/dom-css/export'
+import { variableUnit } from '@open-pencil/dom-css/variable-css'
 import type { ColorProfile, Easing, TokenUnit, Variable } from '@open-pencil/scene-graph'
 import { colorToSRGBHex } from '@open-pencil/scene-graph/color'
 import type { Color } from '@open-pencil/scene-graph/primitives'

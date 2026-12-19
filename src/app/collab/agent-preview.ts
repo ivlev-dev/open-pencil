@@ -2,8 +2,7 @@ import * as v from 'valibot'
 
 import type { CollabRoomConnection } from '@open-pencil/collab'
 
-import { createCanvasJSXPreview } from '@/app/ai/preview/canvas'
-import { PREVIEW_TOOLS, type PreviewTool } from '@/app/ai/preview/input'
+import { PREVIEW_TOOLS, type PreviewTool } from '@/app/ai/preview/tools'
 import type { EditorStore } from '@/app/editor/active-store'
 import { onAgentPreview, type AgentPreviewEvent } from '@/app/presence/preview-stream'
 
@@ -13,6 +12,7 @@ const MAX_ID_LENGTH = 64
 export const MAX_PREVIEW_DELTA_LENGTH = 16_384
 
 const idSchema = v.pipe(v.string(), v.minLength(1), v.maxLength(MAX_ID_LENGTH))
+
 const agentPreviewEventSchema = v.variant('type', [
   v.object({
     type: v.literal('start'),
@@ -68,6 +68,45 @@ export interface RemotePreviewController {
   delta(callId: string, text: string): void
   finish(callId: string): void
   clear(): void
+}
+
+/**
+ * Creates the canvas preview controller when a room opens, so its JSX renderer stays out of
+ * the editor's startup graph. Events are buffered until the controller is ready.
+ */
+function createLazyCanvasPreview(
+  store: EditorStore,
+  pageId: () => string
+): RemotePreviewController {
+  let controller: RemotePreviewController | null = null
+  let disposed = false
+  const pending: ((target: RemotePreviewController) => void)[] = []
+  const run = (action: (target: RemotePreviewController) => void) => {
+    if (controller) action(controller)
+    else if (!disposed) pending.push(action)
+  }
+  void import('@/app/ai/preview/canvas')
+    .then(({ createCanvasJSXPreview }) => {
+      if (disposed) return undefined
+      controller = createCanvasJSXPreview(store, pageId, { activeTabOnly: false })
+      for (const action of pending.splice(0)) action(controller)
+      return undefined
+    })
+    .catch((error: unknown) => {
+      console.warn('[Collab] Could not load agent previews', error)
+    })
+  return {
+    start: (callId, tool, signal) => run((target) => target.start(callId, tool, signal)),
+    delta: (callId, text) => run((target) => target.delta(callId, text)),
+    finish: (callId) => run((target) => target.finish(callId)),
+    clear: () => {
+      if (controller) controller.clear()
+      else {
+        disposed = true
+        pending.length = 0
+      }
+    }
+  }
 }
 
 /**
@@ -130,7 +169,7 @@ export function shareAgentPreviews(
   connection: Pick<CollabRoomConnection, 'agentPreview' | 'onPeerLeave'>,
   /** Draws remote previews; the canvas preview the chat run uses unless a test supplies one. */
   createController: (pageId: () => string) => RemotePreviewController = (pageId) =>
-    createCanvasJSXPreview(store, pageId, { activeTabOnly: false })
+    createLazyCanvasPreview(store, pageId)
 ): () => void {
   const [send, receive] = connection.agentPreview
   let page = store.state.currentPageId

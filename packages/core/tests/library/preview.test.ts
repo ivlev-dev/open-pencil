@@ -5,7 +5,7 @@ import { getPageBackgrounds } from '@open-pencil/core/figma-api'
 import { createComponentPreview, showPreviewVariant } from '@open-pencil/core/library'
 import { SceneGraph } from '@open-pencil/scene-graph'
 
-import { pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds'
+import { pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds/raw'
 
 function library() {
   const graph = new SceneGraph()

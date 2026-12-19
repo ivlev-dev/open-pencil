@@ -1,25 +1,25 @@
 import { isPlainObject } from 'es-toolkit'
-import {
-  createUnifont,
+import type {
+  FontProperties,
+  GoogleFamilyOptions,
+  RemoteFontSource,
   providers,
-  type FontProperties,
-  type GoogleFamilyOptions,
-  type RemoteFontSource,
-  type ResolveFontOptions,
-  type Unifont,
-  type UnifontOptions
+  ResolveFontOptions,
+  Unifont,
+  UnifontOptions
 } from 'unifont'
 
 import type { WebFontStore } from '#core/text/font/sources'
 import type { WebFontProviderId } from '#core/text/web-font/resolver'
 import { webFontMetadataKey, webFontProviderKey } from '#core/text/web-font/store'
 
+type UnifontProviders = typeof providers
 export type WebFontProvider =
-  | ReturnType<typeof providers.google>
-  | ReturnType<typeof providers.googleicons>
-  | ReturnType<typeof providers.fontsource>
-  | ReturnType<typeof providers.bunny>
-  | ReturnType<typeof providers.fontshare>
+  | ReturnType<UnifontProviders['google']>
+  | ReturnType<UnifontProviders['googleicons']>
+  | ReturnType<UnifontProviders['fontsource']>
+  | ReturnType<UnifontProviders['bunny']>
+  | ReturnType<UnifontProviders['fontshare']>
 /** One or more providers behind a provider setting. */
 export type WebFontProviders = [WebFontProvider, ...WebFontProvider[]]
 export type WebUnifont = Unifont<WebFontProviders>
@@ -30,14 +30,19 @@ export type WebFontResolveOptions = Pick<
 
 /**
  * The unifont providers behind each provider setting. Google serves its Material Symbols from
- * its icon catalogue, as variable fonts with every axis, so its setting covers both.
+ * its icon catalogue, as variable fonts with every axis, so its setting covers both. Built from
+ * the loaded module so importing the editor does not load unifont until a web font resolves.
  */
-export const providerFactories = {
-  google: (): WebFontProviders => [providers.google(), providers.googleicons()],
-  fontsource: (): WebFontProviders => [providers.fontsource()],
-  bunny: (): WebFontProviders => [providers.bunny()],
-  fontshare: (): WebFontProviders => [providers.fontshare()]
-} satisfies Record<WebFontProviderId, () => WebFontProviders>
+function providerFactories(
+  unifont: typeof providers
+): Record<WebFontProviderId, () => WebFontProviders> {
+  return {
+    google: () => [unifont.google(), unifont.googleicons()],
+    fontsource: () => [unifont.fontsource()],
+    bunny: () => [unifont.bunny()],
+    fontshare: () => [unifont.fontshare()]
+  }
+}
 
 /** How a provider is reached: over the network, or only from what a store already holds. */
 export type WebFontReach = 'online' | 'stored'
@@ -77,7 +82,8 @@ export async function createProviderUnifont(
 ): Promise<WebUnifont> {
   // In a page unifont sends provider requests to its hosted proxy; ours go through the host's
   // fetch, which reaches the providers itself.
-  return createUnifont(providerFactories[provider](), {
+  const { createUnifont, providers } = await import('unifont')
+  return createUnifont(providerFactories(providers)[provider](), {
     throwOnError: false,
     apiBase: false,
     ...(store ? { storage: unifontStorage(store, provider, reach) } : {})

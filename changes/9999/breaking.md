@@ -1,0 +1,6 @@
+- Layer thumbnails moved from `@open-pencil/core` to `@open-pencil/core/editor/thumbnails`.
+- Paint handle helpers moved from `@open-pencil/core` to `@open-pencil/core/editor/handles`.
+- `executeAtomicTool` moved from `@open-pencil/core` to `@open-pencil/core/editor/history/atomic-tool`.
+- Vectorization and SVG rasterization helpers moved from `@open-pencil/core/vector` to `@open-pencil/core/vector/vectorize`.
+- The `copySelectionAsJSX` and `resetLottie` editor actions now return promises, and `specBlockState` is async.
+- `prefetchFigmaSchema` moved from `@open-pencil/core/clipboard` to `@open-pencil/core/clipboard/prefetch`.

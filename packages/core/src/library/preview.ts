@@ -6,7 +6,7 @@ import { cloneNodeProps } from '@open-pencil/scene-graph/copy'
 import { getNodeExplicitVariableModeId } from '@open-pencil/scene-graph/variables'
 
 import { reapplyInstanceComponentProperties } from '#core/editor/components/properties'
-import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds'
+import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds/raw'
 import { extractPageContext, findPageId } from '#core/io/subgraph'
 import { computeAllLayouts } from '#core/layout'
 

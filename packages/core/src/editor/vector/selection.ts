@@ -1,5 +1,6 @@
 import type { EditorContext } from '#core/editor/types'
-import { breakAtVertex, deleteVectorParts, vectorHandleParts } from '#core/vector'
+import { breakAtVertex, deleteVectorParts } from '#core/vector/bezier'
+import { vectorHandleParts } from '#core/vector/handle-selection'
 
 import type { VectorEditHistory } from './history'
 import { editsHandlesOnly } from './limits'

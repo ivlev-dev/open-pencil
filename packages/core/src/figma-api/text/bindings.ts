@@ -1,6 +1,5 @@
 import { omit, pick } from 'es-toolkit/object'
 import { isEmptyObject, isEqual } from 'es-toolkit/predicate'
-import * as v from 'valibot'
 
 import {
   TEXT_BINDABLE_FIELDS,
@@ -16,12 +15,8 @@ import { instanceScaleFactors, textStyleLengthsThrough } from '@open-pencil/scen
 import { SHARED_TEXT_STYLE_FIELDS } from '@open-pencil/scene-graph/shared-styles'
 import { boundNumberValue, textStyleBoundVariables } from '@open-pencil/scene-graph/variables'
 
-import { parseFigma } from '#core/figma-api/validation'
-import { variableAlias, type FigmaVariableAlias } from '#core/figma-api/variables/values'
 import { characterStyles, styleRunsWithPatch } from '#core/text/character/style'
 import { faceForStyle } from '#core/text/font/names'
-
-import { getStyledTextSegments } from './style'
 
 /** Fields a string variable binds; the rest take numbers. */
 const STRING_FIELDS: ReadonlySet<TextBindableField> = new Set(['fontFamily', 'fontStyle'])
@@ -103,11 +98,6 @@ function boundValues(
     Object.assign(values, boundValue(graph, node, field, variable))
   }
   return values
-}
-
-/** Figma's message for a text field it cannot bind. */
-export function assertTextBindableField(method: string, field: unknown): TextBindableField {
-  return parseFigma(v.picklist(TEXT_BINDABLE_FIELDS), field, method, 'field')
 }
 
 /** The variable a binding takes: one the document holds, of the type the field takes. */
@@ -220,25 +210,4 @@ export function runsUnboundFrom(
       : { ...run.style, boundVariables: kept }
     return isEmptyObject(style) ? [] : [{ ...run, style }]
   })
-}
-
-/** The variable `field` of every character of the range is bound to, `null`, or `mixed`. */
-export function getRangeBoundVariable(
-  node: SceneNode,
-  start: number,
-  end: number,
-  field: TextBindableField,
-  mixed: symbol
-): FigmaVariableAlias | null | symbol {
-  const segments = getStyledTextSegments(node, ['boundVariables'], start, end)
-  const ids = new Set(
-    segments.map(
-      (segment) =>
-        (segment.boundVariables as Partial<Record<string, FigmaVariableAlias>> | undefined)?.[field]
-          ?.id ?? null
-    )
-  )
-  if (ids.size > 1) return mixed
-  const [id] = ids
-  return id ? variableAlias(id) : null
 }

@@ -1,5 +1,4 @@
 import { attentionOf } from '@/app/ai/chat/attention'
-import { openDocumentChat } from '@/app/ai/chat/document'
 import type { EditorStore } from '@/app/editor/session'
 
 /** What a document's tab shows about its agent, most urgent first. */
@@ -10,7 +9,6 @@ export function agentActivity(store: EditorStore): AgentActivity | null {
   const attention = attentionOf(store)
   if (attention.waiting.size > 0) return 'needs-you'
   if (attention.unseen === 'failed') return 'failed'
-  const status = openDocumentChat(store)?.chat.value?.status
-  if (status === 'submitted' || status === 'streaming') return 'working'
+  if (attention.working) return 'working'
   return attention.unseen
 }

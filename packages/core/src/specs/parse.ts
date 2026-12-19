@@ -1,10 +1,4 @@
-import { createMarkdownParser } from 'comark/core'
 import type { ComarkPlugin, ElementNode, MarkdownExitPlugin } from 'comark/core'
-import attributes from 'comark/plugins/attributes'
-import components from 'comark/plugins/components'
-import frontmatter from 'comark/plugins/frontmatter'
-import taskList from 'comark/plugins/task-list'
-import { renderMarkdown } from 'comark/render'
 import { compact } from 'es-toolkit'
 
 import type { SpecBlock, SpecBlockKind } from '@open-pencil/scene-graph/specs'
@@ -93,7 +87,7 @@ function definitionLines(found: (lines: [number, number][]) => void): MarkdownEx
  * Comark's front matter reader, except that front matter whose YAML does not read stays in the
  * Markdown, read as the blocks it is written as, so a file with a typo in it still opens.
  */
-function readableFrontmatter(): ComarkPlugin {
+function readableFrontmatter(frontmatter: () => ComarkPlugin): ComarkPlugin {
   const plugin = frontmatter()
   return {
     ...plugin,
@@ -108,10 +102,23 @@ function readableFrontmatter(): ComarkPlugin {
 }
 
 /** A parser of the Markdown a spec is written in. */
-function parser(hooks: ParseHooks = {}) {
+async function parser(hooks: ParseHooks = {}) {
+  const [
+    { createMarkdownParser },
+    { default: attributes },
+    { default: components },
+    { default: frontmatter },
+    { default: taskList }
+  ] = await Promise.all([
+    import('comark/core'),
+    import('comark/plugins/attributes'),
+    import('comark/plugins/components'),
+    import('comark/plugins/frontmatter'),
+    import('comark/plugins/task-list')
+  ])
   // Front matter is Comark's to read: it is no block, so a `---` fence does not read as a rule.
   const plugins: ComarkPlugin[] = [
-    readableFrontmatter(),
+    readableFrontmatter(frontmatter),
     components(),
     attributes(),
     taskList(),
@@ -136,11 +143,13 @@ function parser(hooks: ParseHooks = {}) {
  */
 async function parseBlock(source: string): Promise<ElementNode | null> {
   let tokens: BlockToken[] = []
-  const parsed = await parser({
-    tokens: (captured) => {
-      tokens = captured
-    }
-  })(source)
+  const parsed = await (
+    await parser({
+      tokens: (captured) => {
+        tokens = captured
+      }
+    })
+  )(source)
   const element = parsed.nodes.find(isMarkdownElement)
   if (element) return element
   const opening = tokens.find((token) => token.level === 0 && token.nesting === 1 && token.tag)
@@ -171,14 +180,16 @@ export interface SpecBlockLines {
 async function blockSpans(markdown: string) {
   let tokens: BlockToken[] = []
   let body = markdown
-  const parsed = await parser({
-    tokens: (captured) => {
-      tokens = captured
-    },
-    body: (rest) => {
-      body = rest
-    }
-  })(markdown)
+  const parsed = await (
+    await parser({
+      tokens: (captured) => {
+        tokens = captured
+      },
+      body: (rest) => {
+        body = rest
+      }
+    })
+  )(markdown)
   const lines = markdown.split('\n')
   // Comark reads what follows the front matter's closing fence, from that fence's line on; the
   // front matter, fences included, is a block of its own, kept as written.
@@ -251,17 +262,19 @@ export async function blockDefinitions(source: string): Promise<{ before: string
   let ranges: [number, number][] = []
   let tokens: BlockToken[] = []
   let body = source
-  await parser({
-    tokens: (captured) => {
-      tokens = captured
-    },
-    definitions: (found) => {
-      ranges = found
-    },
-    body: (rest) => {
-      body = rest
-    }
-  })(source)
+  await (
+    await parser({
+      tokens: (captured) => {
+        tokens = captured
+      },
+      definitions: (found) => {
+        ranges = found
+      },
+      body: (rest) => {
+        body = rest
+      }
+    })
+  )(source)
   // Comark's lines count from after any front matter.
   const lines = body.split('\n')
   const start = tokens.find((token) => token.level === 0 && token.map)?.map?.[0] ?? lines.length
@@ -277,14 +290,16 @@ export async function blockDefinitions(source: string): Promise<{ before: string
 export async function markdownDefinitions(markdown: string): Promise<string> {
   let ranges: [number, number][] = []
   let body = markdown
-  await parser({
-    definitions: (found) => {
-      ranges = found
-    },
-    body: (rest) => {
-      body = rest
-    }
-  })(markdown)
+  await (
+    await parser({
+      definitions: (found) => {
+        ranges = found
+      },
+      body: (rest) => {
+        body = rest
+      }
+    })
+  )(markdown)
   // Comark's lines count from after any front matter.
   const lines = body.split('\n')
   return ranges.map(([first, end]) => blockLines(lines.slice(first, end))).join('\n')
@@ -328,6 +343,7 @@ async function readBack(source: string, node: ElementNode | null): Promise<Eleme
 
 /** A block's Markdown, written by Comark from its tree. */
 export async function blockMarkdown(node: ElementNode): Promise<string> {
+  const { renderMarkdown } = await import('comark/render')
   return (await renderMarkdown({ nodes: [node] }, { components: { token: tokenReference } })).trim()
 }
 

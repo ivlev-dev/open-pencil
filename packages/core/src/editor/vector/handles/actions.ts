@@ -4,7 +4,8 @@ import type { EditorContext } from '#core/editor/types'
 import type { VectorEditHistory } from '#core/editor/vector/history'
 import { getLiveNetwork } from '#core/editor/vector/network'
 import type { NodeEditState } from '#core/editor/vector/types'
-import { bendClickHandles, findAllHandles, findOppositeHandle, mirrorHandle } from '#core/vector'
+import { bendClickHandles } from '#core/vector/bend-click'
+import { findAllHandles, findOppositeHandle, mirrorHandle } from '#core/vector/bezier'
 
 import { constrainContinuousTangent } from './continuous'
 

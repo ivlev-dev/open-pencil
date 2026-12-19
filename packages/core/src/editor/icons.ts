@@ -13,7 +13,7 @@ import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
 import { pushCreatedSubtreesUndo } from '#core/editor/undo'
 import { screenCenterInWorld } from '#core/geometry/viewport'
-import { parseIconName } from '#core/icons/provider'
+import { parseIconName } from '#core/icons/name'
 import { detachIcon, placeIcon, recolorIcon, swapIcon } from '#core/icons/render'
 import type { IconData } from '#core/icons/types'
 

@@ -10,6 +10,10 @@ async function start(): Promise<void> {
       const { enterCloudSite } = await import('@/app/cloud-portal/site')
       if (!(await enterCloudSite())) return
     }
+    // Start CanvasKit's download while the app bundle loads; boot's load consumes the preloaded
+    // binary. This module imports only the Wasm asset URL, not the app the support gate keeps off
+    // unsupported engines. A failure here stays silent; boot's own load retries and reports it.
+    void import('@/app/editor/canvas/preload').catch(() => undefined)
     const { boot } = await import('./boot')
     await boot()
   } catch (error) {

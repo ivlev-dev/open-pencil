@@ -1,14 +1,14 @@
 import { SceneGraph, type HyperlinkTarget, type SceneNode } from '@open-pencil/scene-graph'
 import { UndoManager } from '@open-pencil/scene-graph/undo'
 
-import { prefetchFigmaSchema } from '#core/clipboard'
+import { prefetchFigmaSchema } from '#core/clipboard/prefetch'
 import { IS_BROWSER } from '#core/constants'
 import {
   getPageColor,
   hasStoredBackground,
   setDefaultPageBackground
 } from '#core/figma-api/page-backgrounds'
-import { defaultIcons } from '#core/icons'
+import { defaultIcons } from '#core/icons/default'
 import { releaseFigPopulationWorker } from '#core/kiwi/fig/population/client'
 import { releaseOriginalFigArchive } from '#core/kiwi/fig/session/original-archive'
 import { createLayoutRunner } from '#core/layout/mutations'

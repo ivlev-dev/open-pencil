@@ -5,7 +5,6 @@ import { readSpecBlock } from '@open-pencil/scene-graph/specs'
 
 import { recordEdit, recordEditAsync } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
-import { replaceSpecBlocks, specBlockOf, specBlockState } from '#core/specs'
 import {
   insertSpecBlock,
   isEmptyLine,
@@ -21,6 +20,7 @@ import {
   type SpecBlockEdit,
   type SpecInsertion
 } from '#core/specs/edit'
+import { replaceSpecBlocks, specBlockOf, specBlockState } from '#core/specs/layers'
 import type { TextEditor } from '#core/text/editor'
 
 /** The text editing a block edit ends and starts again in another block. */
@@ -119,10 +119,12 @@ export function createSpecBlockActions(ctx: EditorContext, text: SpecBlockTextEd
     if (current?.text !== typed) return
     text.commitTextEdit()
     // What each replaced block shows now, which a collaborator's edit before its turn would change.
-    const replaced = layers.slice(edit.index, edit.index + edit.count).map((id) => {
-      const layer = graph.getNode(id)
-      return { id, shown: layer ? specBlockState(graph, layer) : null }
-    })
+    const replaced = await Promise.all(
+      layers.slice(edit.index, edit.index + edit.count).map(async (id) => {
+        const layer = graph.getNode(id)
+        return { id, shown: layer ? await specBlockState(graph, layer) : null }
+      })
+    )
     // Where typing goes on when the edit draws no block: the prose block before it.
     const previous = neighbour(spec, edit.index, -1)
     let drawn: SceneNode[]

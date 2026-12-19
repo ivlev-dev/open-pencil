@@ -11,6 +11,8 @@ import type { PermissionNotice } from '@/app/tauri/host'
 export interface ChatAttention {
   waiting: Set<number>
   unseen: 'finished' | 'failed' | null
+  /** Whether the document's chat is submitting or streaming a reply. */
+  working: boolean
 }
 
 const attentions = new WeakMap<EditorStore, ChatAttention>()
@@ -18,7 +20,7 @@ const attentions = new WeakMap<EditorStore, ChatAttention>()
 export function attentionOf(store: EditorStore): ChatAttention {
   let attention = attentions.get(store)
   if (!attention) {
-    attention = reactive<ChatAttention>({ waiting: new Set(), unseen: null })
+    attention = reactive<ChatAttention>({ waiting: new Set(), unseen: null, working: false })
     attentions.set(store, attention)
   }
   return attention
@@ -44,6 +46,11 @@ export function noteReplyEnded(
   attention.waiting.clear()
   if (isAbort || isDisconnect || activeTab.value?.store === store) return
   attention.unseen = isError ? 'failed' : 'finished'
+}
+
+/** Records whether the document's chat is waiting on or streaming a reply. */
+export function noteChatWorking(store: EditorStore, working: boolean): void {
+  attentionOf(store).working = working
 }
 
 /** The agent of `store`'s document started or stopped waiting on a permission question. */

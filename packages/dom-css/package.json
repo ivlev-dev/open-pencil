@@ -30,6 +30,12 @@
       "import": "./dist/export.js",
       "default": "./dist/export.js"
     },
+    "./variable-css": {
+      "types": "./dist/variable-css.d.ts",
+      "bun": "./src/variable-css.ts",
+      "import": "./dist/variable-css.js",
+      "default": "./dist/variable-css.js"
+    },
     "./scene-graph": {
       "types": "./dist/scene-graph.d.ts",
       "bun": "./src/import/scene-graph.ts",

@@ -13,17 +13,8 @@ import { maxOf } from '@open-pencil/std/arrays'
 import { TRANSPARENT } from '#core/constants'
 import { parentLocalPoint, resolvePasteTarget } from '#core/editor/clipboard/paste/target'
 import type { EditorContext } from '#core/editor/types'
-import { importLottie } from '#core/io/formats/lottie/import'
-import { readLottieSource, type LottieSource } from '#core/io/formats/lottie/source'
-import {
-  createSVGNodesFromImport,
-  isSVGMarkup,
-  prepareSVGImport,
-  svgImportFonts,
-  type SVGImportData
-} from '#core/io/formats/svg'
-import { prepareSVGStyles } from '#core/io/formats/svg/styles/engine'
-import { computeAllLayouts } from '#core/layout'
+import type { LottieSource } from '#core/io/formats/lottie/source'
+import type { SVGImportData } from '#core/io/formats/svg/import'
 
 const IMAGE_MAX_DIMENSION = 4096
 const ASSET_GAP = 20
@@ -90,6 +81,10 @@ export function createClipboardAssetActions(
   async function prepareAsset(file: File): Promise<PreparedAsset | null> {
     if (isSVGFile(file)) {
       const markup = await file.text()
+      const [{ prepareSVGStyles }, { prepareSVGImport }] = await Promise.all([
+        import('#core/io/formats/svg/styles/engine'),
+        import('#core/io/formats/svg/import')
+      ])
       await prepareSVGStyles(markup)
       const data = prepareSVGImport(markup)
       return data
@@ -103,6 +98,7 @@ export function createClipboardAssetActions(
         : null
     }
     if (isLottieFileName(file.name)) {
+      const { readLottieSource } = await import('#core/io/formats/lottie/source')
       const source = readLottieSource(new Uint8Array(await file.arrayBuffer()))
       return source
         ? {
@@ -145,25 +141,33 @@ export function createClipboardAssetActions(
     }).id
   }
 
-  function createAssetNode(
+  async function createAssetNode(
     asset: PreparedAsset,
     parentId: string,
     x: number,
     y: number
-  ): string | undefined {
+  ): Promise<string | undefined> {
     if (asset.kind === 'raster') return createRasterNode(asset, parentId, x, y)
     // A Lottie animation becomes layers that Motion plays, in a frame of its size.
-    if (asset.kind === 'lottie')
+    if (asset.kind === 'lottie') {
+      const { importLottie } = await import('#core/io/formats/lottie/import')
       return importLottie(ctx.graph, parentId, asset.source.animation, {
         name: asset.name,
         x,
         y,
         source: asset.source
       }).nodeId
+    }
+    const { createSVGNodesFromImport } = await import('#core/io/formats/svg/import')
     return createSVGNodesFromImport(ctx.graph, parentId, asset.data, { name: asset.name, x, y })?.id
   }
 
-  function placeAssets(prepared: PreparedAsset[], cx: number, cy: number, label: string): boolean {
+  async function placeAssets(
+    prepared: PreparedAsset[],
+    cx: number,
+    cy: number,
+    label: string
+  ): Promise<boolean> {
     if (prepared.length === 0) return false
 
     const previousSelection = new Set(ctx.state.selectedIds)
@@ -177,7 +181,7 @@ export function createClipboardAssetActions(
 
     try {
       for (const asset of prepared) {
-        const id = createAssetNode(asset, parentId, x, y)
+        const id = await createAssetNode(asset, parentId, x, y)
         if (id) created.push(id)
         x += asset.width + ASSET_GAP
       }
@@ -187,6 +191,7 @@ export function createClipboardAssetActions(
     }
 
     if (created.length === 0) return false
+    const { computeAllLayouts } = await import('#core/layout')
     computeAllLayouts(ctx.graph, ctx.state.currentPageId)
     ctx.setSelectedIds(new Set(created))
     pushCreatedNodesUndo(created, previousSelection, label)
@@ -196,6 +201,8 @@ export function createClipboardAssetActions(
 
   /** Load the fonts of imported SVG text, so it is measured and placed with them. */
   async function loadSVGFonts(assets: PreparedAsset[]) {
+    if (!assets.some((asset) => asset.kind === 'svg')) return
+    const { svgImportFonts } = await import('#core/io/formats/svg/text/import')
     const fonts = assets.flatMap((asset) =>
       asset.kind === 'svg' ? svgImportFonts(asset.data) : []
     )
@@ -218,6 +225,11 @@ export function createClipboardAssetActions(
 
   /** Paste SVG markup as layers, as Figma does; false when the text is not SVG. */
   async function pasteSVG(markup: string, cx: number, cy: number): Promise<boolean> {
+    const [{ isSVGMarkup }, { prepareSVGStyles }, { prepareSVGImport }] = await Promise.all([
+      import('#core/io/formats/svg/metadata'),
+      import('#core/io/formats/svg/styles/engine'),
+      import('#core/io/formats/svg/import')
+    ])
     if (!isSVGMarkup(markup)) return false
     await prepareSVGStyles(markup)
     const data = prepareSVGImport(markup)

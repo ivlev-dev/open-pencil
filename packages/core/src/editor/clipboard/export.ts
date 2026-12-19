@@ -1,7 +1,4 @@
-import { selectionToJSX } from '@open-pencil/design-jsx'
-
 import type { EditorContext } from '#core/editor/types'
-import { renderNodesToLaidOutSVG } from '#core/io/formats/svg/text/layout'
 
 export function createClipboardExportActions(ctx: EditorContext) {
   /** The characters of one selected text layer, as Figma copies them; anything else copies nothing. */
@@ -10,14 +7,17 @@ export function createClipboardExportActions(ctx: EditorContext) {
     return node?.type === 'TEXT' ? node.text : null
   }
 
-  function copySelectionAsSVG(ids: string[]): Promise<string | null> {
+  async function copySelectionAsSVG(ids: string[]): Promise<string | null> {
     const nodeIds =
       ids.length > 0 ? ids : ctx.graph.getChildren(ctx.state.currentPageId).map((n) => n.id)
+    const { renderNodesToLaidOutSVG } = await import('#core/io/formats/svg/text/layout')
     return renderNodesToLaidOutSVG(ctx.graph, ctx.state.currentPageId, nodeIds)
   }
 
-  function copySelectionAsJSX(ids: string[]): string | null {
-    return ids.length > 0 ? selectionToJSX(ids, ctx.graph) : null
+  async function copySelectionAsJSX(ids: string[]): Promise<string | null> {
+    if (ids.length === 0) return null
+    const { selectionToJSX } = await import('@open-pencil/design-jsx')
+    return selectionToJSX(ids, ctx.graph)
   }
 
   return { copySelectionAsText, copySelectionAsSVG, copySelectionAsJSX }

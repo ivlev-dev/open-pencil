@@ -4,7 +4,7 @@ import { exportFigFile } from '@open-pencil/core/io/formats/fig'
 import { initCodec } from '@open-pencil/kiwi/fig/codec'
 import { SceneGraph } from '@open-pencil/scene-graph'
 
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
 
 async function sessionWithComponent() {
   await initCodec()

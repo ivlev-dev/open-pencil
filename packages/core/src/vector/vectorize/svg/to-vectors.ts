@@ -16,8 +16,9 @@ import type { Mat3 } from '@open-pencil/scene-graph/matrix'
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path'
 import type { Color, Rect, Size, Vector } from '@open-pencil/scene-graph/primitives'
 
+import { isSVGPathShown } from '#core/icons/path-shown'
 import { createPathStroke } from '#core/icons/path-style'
-import { extractSVGContent, isSVGPathShown, type SVGContent } from '#core/icons/svg'
+import { extractSVGContent, type SVGContent } from '#core/icons/svg'
 import type {
   IconPathInfo,
   SVGClipPathInfo,

@@ -91,6 +91,10 @@ export function createOpenPencilAliases(rootDir: string, options: { cloud?: bool
       find: /^@open-pencil\/design-jsx$/,
       replacement: resolve(rootDir, 'packages/design-jsx/src/index.ts')
     },
+    {
+      find: /^@open-pencil\/mermaid$/,
+      replacement: resolve(rootDir, 'packages/mermaid/src/index.ts')
+    },
     { find: /^@open-pencil\/pen$/, replacement: resolve(rootDir, 'packages/pen/src/index.ts') },
     { find: '@open-pencil/pen', replacement: resolve(rootDir, 'packages/pen/src') },
     { find: '@open-pencil/kiwi', replacement: resolve(rootDir, 'packages/kiwi/src') },

@@ -2,8 +2,8 @@ import type { SceneGraph, SceneNode, VectorNetwork } from '@open-pencil/scene-gr
 import { computeAccurateBounds } from '@open-pencil/scene-graph/geometry'
 import type { Rect } from '@open-pencil/scene-graph/primitives'
 
+import { isSVGPathShown } from '#core/icons/path-shown'
 import { pathStrokeLineStyle } from '#core/icons/path-style'
-import { isSVGPathShown } from '#core/icons/svg'
 
 import type { SVGVectorizeResult, VectorizedPath } from './svg/to-vectors'
 

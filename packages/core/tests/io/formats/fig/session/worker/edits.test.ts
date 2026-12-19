@@ -18,7 +18,7 @@ import {
 } from '#core/kiwi/fig/population/client'
 import { applyFigGraphEdits, trackFigGraphEdits } from '#core/kiwi/fig/population/edits'
 import { registerReaderRecovery } from '#core/kiwi/fig/session/document-state'
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
 
 const copyOf = (graph: SceneGraph) => deserializeSceneGraph(serializeSceneGraph(graph))
 const layers = (graph: SceneGraph) =>

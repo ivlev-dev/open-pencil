@@ -20,6 +20,7 @@ import {
   openPencilAutomationPlugin
 } from './vite/automation'
 import { bootSplashPlugin } from './vite/boot-splash'
+import { sharedChunks } from './vite/chunks'
 import { browserTestPlugin } from './vite/e2e'
 import { donationDefine } from './vite/funding'
 import { aiIconCollection } from './vite/icons'
@@ -106,7 +107,10 @@ export default defineConfig(async ({ command, mode }) => {
         input: Object.fromEntries(
           Object.entries(build.pages).map(([name, page]) => [name, resolve(__dirname, page)])
         ),
-        output: { chunkFileNames }
+        output: {
+          chunkFileNames,
+          ...(build.sharedChunks ? { manualChunks: sharedChunks } : {})
+        }
       }
     },
     server: createDevServerOptions(

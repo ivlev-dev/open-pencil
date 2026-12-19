@@ -1,6 +1,6 @@
 import { shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 
-import type { LayerThumbnail } from '@open-pencil/core'
+import type { LayerThumbnail } from '@open-pencil/core/editor/thumbnails'
 
 import { useEditorStore } from '@/app/editor/active-store'
 

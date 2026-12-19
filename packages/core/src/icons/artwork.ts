@@ -4,13 +4,14 @@ import type { VectorNetwork } from '@open-pencil/scene-graph'
 import { BLACK } from '@open-pencil/scene-graph/constants'
 import type { Rect, Size } from '@open-pencil/scene-graph/primitives'
 
-import { extractSVGContent, isSVGPathShown, type SVGContent } from '#core/icons/svg'
+import { extractSVGContent, type SVGContent } from '#core/icons/svg'
 import { vectorizeSVGContent } from '#core/vector/vectorize/svg/to-vectors'
 import {
   resolveSVGViewportMapping,
   type SVGViewportAttributes
 } from '#core/vector/vectorize/svg/transform'
 
+import { isSVGPathShown } from './path-shown'
 import type { IconData, IconPath } from './types'
 
 /**

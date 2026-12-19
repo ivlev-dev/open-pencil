@@ -16,8 +16,6 @@ import {
 import type { Size } from '@open-pencil/scene-graph/primitives'
 import { randomHex } from '@open-pencil/std/random'
 
-import { getCanvasKit } from '#core/canvaskit'
-
 import { drawMesh } from './fill'
 
 /**
@@ -189,6 +187,7 @@ export function nodesWithStaleMeshFrames(graph: SceneGraph, roots?: readonly str
 export async function drawMeshFrames(graph: SceneGraph, roots?: readonly string[]): Promise<void> {
   const stale = nodesWithStaleMeshFrames(graph, roots)
   if (stale.length === 0) return
+  const { getCanvasKit } = await import('#core/canvaskit')
   const ck = await getCanvasKit()
   for (const id of stale) drawNodeMeshFrames(ck, graph, id)
 }

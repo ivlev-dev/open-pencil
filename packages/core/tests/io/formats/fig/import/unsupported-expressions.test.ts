@@ -19,7 +19,7 @@ import { appendVariableNodeChanges } from '#core/io/formats/fig/export/variables
 import { parseFigFile, parseFigFileViaWorker } from '#core/io/formats/fig/read'
 import { deserializeSceneGraph, serializeSceneGraph } from '#core/kiwi/fig/parse/transfer'
 import { releaseFigPopulationWorker } from '#core/kiwi/fig/population/client'
-import { populateFigPage } from '#core/kiwi/fig/session/document-state'
+import { populateFigPage } from '#core/kiwi/fig/session/reader/session'
 
 /**
  * A file whose `Gap` variable is `VAR_MODE_LOOKUP` over a mode of `Lookup` and that collection's

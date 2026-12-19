@@ -9,11 +9,11 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 
 import { serializeSceneGraph, deserializeSceneGraph } from '#core/kiwi/fig/parse/transfer'
 import {
-  recoverReaderPage,
   registerReaderRecovery,
   releaseReaderRecovery
 } from '#core/kiwi/fig/session/document-state'
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
+import { recoverReaderPage } from '#core/kiwi/fig/session/reader/session'
 
 let opened: SceneGraph | undefined
 afterEach(() => {

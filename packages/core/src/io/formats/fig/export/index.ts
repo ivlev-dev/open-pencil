@@ -28,10 +28,10 @@ import { figArchive } from '#core/kiwi/fig/session/archive/access'
 import {
   hasPendingReaderPages,
   populateFigInternalPages,
-  populateReaderExport,
   readerCheckpoint
 } from '#core/kiwi/fig/session/document-state'
 import { originalFigArchive } from '#core/kiwi/fig/session/original-archive'
+import { populateReaderExport } from '#core/kiwi/fig/session/reader/session'
 
 import { compressFigCanvas } from './compress'
 import { archiveImagesNamedForFigma, writePatchedFigFile } from './patch'

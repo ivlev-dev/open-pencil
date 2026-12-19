@@ -1,13 +1,6 @@
 import type { ElementNode, Node } from 'comark/core'
 
-import {
-  elementProps,
-  instanceKey,
-  SPEC_BUNDLE_FORMAT,
-  type SpecBundle,
-  type SpecBundleTable,
-  type SpecBundleValue
-} from '@open-pencil/comark'
+import type { SpecBundle, SpecBundleTable, SpecBundleValue } from '@open-pencil/comark'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { colorToHex8 } from '@open-pencil/scene-graph/color'
 import { imageDataURL } from '@open-pencil/scene-graph/images'
@@ -76,6 +69,7 @@ export async function exportSpecBundle(
   spec: SceneNode,
   image: SpecBundleImage
 ): Promise<SpecBundle> {
+  const { elementProps, instanceKey, SPEC_BUNDLE_FORMAT } = await import('@open-pencil/comark')
   // Renderers outside the editor read tokens by name, so references are written as tokens.
   const blocks = await Promise.all(
     (await parseSpecBlocks(await readSpecMarkdown(graph, spec))).map(async (block) => {

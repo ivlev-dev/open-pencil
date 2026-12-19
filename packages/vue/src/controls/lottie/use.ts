@@ -42,7 +42,7 @@ export function useLottie() {
     const node = selectedNode.value
     if (!node || !lottie.value) return
     batch.flush()
-    editor.resetLottie(node.id)
+    void editor.resetLottie(node.id)
   }
 
   /** Makes the frame plain layers that are no longer the animation. */

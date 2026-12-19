@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import {
-  createEditor,
-  executeAtomicTool,
-  ReadOnlyLibraryDefinitionError,
-  type Editor
-} from '@open-pencil/core'
+import { createEditor, ReadOnlyLibraryDefinitionError, type Editor } from '@open-pencil/core'
+import { executeAtomicTool } from '@open-pencil/core/editor/history/atomic-tool'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { computeLayout } from '@open-pencil/core/layout'
 import { ALL_TOOLS } from '@open-pencil/core/tools'

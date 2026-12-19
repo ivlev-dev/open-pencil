@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 
-import { editedMeshLayout, type MeshEdit } from '@open-pencil/core'
+import type { MeshEdit } from '@open-pencil/core'
+import { editedMeshLayout } from '@open-pencil/core/editor/handles'
 import { hitTestMeshHandles } from '@open-pencil/core/geometry'
 
 import { useEditorStore } from '@/app/editor/active-store'

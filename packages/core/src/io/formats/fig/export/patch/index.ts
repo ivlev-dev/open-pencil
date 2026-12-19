@@ -48,11 +48,8 @@ import {
   archiveChanges,
   type ArchiveChangeSummary
 } from '#core/kiwi/fig/session/archive/changes'
-import {
-  isReaderPagePending,
-  populateFigPage,
-  readerCheckpoint
-} from '#core/kiwi/fig/session/document-state'
+import { isReaderPagePending, readerCheckpoint } from '#core/kiwi/fig/session/document-state'
+import { populateFigPage } from '#core/kiwi/fig/session/reader/session'
 
 import { archiveRecords, type ArchiveRecords } from './archived'
 import { keepCitedBlobs } from './blobs'

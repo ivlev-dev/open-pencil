@@ -1,6 +1,7 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 
-import { shaderHandleAt, shaderHandleLayout, type ShaderEdit } from '@open-pencil/core'
+import type { ShaderEdit } from '@open-pencil/core'
+import { shaderHandleAt, shaderHandleLayout } from '@open-pencil/core/editor/handles'
 
 import { useEditorStore } from '@/app/editor/active-store'
 

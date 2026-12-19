@@ -9,12 +9,10 @@ import './app.css'
 import { createRetainedScopePlugin } from '@open-pencil/vue/lifecycle/retention'
 
 import { recordRuntimeError } from '@/app/diagnostics'
-import { installNativeFigArchives } from '@/app/document/io/native-fig'
 import { preloadCanvasKit } from '@/app/editor/canvas/canvaskit'
 import { preloadFonts } from '@/app/editor/fonts'
 import { registerInterfaceFont } from '@/app/editor/fonts/interface'
 import { reportErrorAction } from '@/app/reports/state'
-import { announceViteReloads } from '@/app/shell/reload/vite'
 import { observeBootErrors } from '@/app/shell/support/boot'
 import { reportBootFailure } from '@/app/shell/support/gate'
 import { toast } from '@/app/shell/ui'
@@ -31,9 +29,17 @@ import router from './router'
 export async function boot(): Promise<void> {
   registerInterfaceFont()
   if (IS_TAURI) {
+    // Desktop only: the native compressor and the `.fig` archive code it serves come with the
+    // desktop graph, which a browser never needs at boot.
+    const { installNativeFigArchives } = await import('@/app/document/io/native-fig')
     installNativeFigArchives()
   }
-  announceViteReloads()
+  if (import.meta.env.DEV) {
+    // The development server's reload hook reaches the tabs and editor stores; a production page
+    // has no Vite client to announce them, so it does not load that graph at boot.
+    const { announceViteReloads } = await import('@/app/shell/reload/vite')
+    announceViteReloads()
+  }
   preloadCanvasKit()
   preloadFonts()
   const head = createHead()

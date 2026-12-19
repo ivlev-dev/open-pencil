@@ -7,7 +7,7 @@ import {
 } from '@open-pencil/scene-graph/vector-network'
 
 import type { EditorContext } from '#core/editor/types'
-import { vectorChangesFromPagePath } from '#core/vector'
+import { vectorChangesFromPagePath } from '#core/vector/placement'
 
 import { createVectorEditHistory } from './history'
 import { pathEditable } from './limits'

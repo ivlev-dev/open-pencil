@@ -4,8 +4,6 @@ import { readLottie, withLottie } from '@open-pencil/scene-graph/lottie'
 
 import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
-import { importLottie } from '#core/io/formats/lottie/import'
-import { readLottieSource } from '#core/io/formats/lottie/source'
 
 /** What a reset puts back on the frame itself: all it draws and plays, not where it is placed. */
 const RESET_FIELDS = [
@@ -36,13 +34,18 @@ export function createLottieActions(ctx: EditorContext) {
    * tracks, giving up edits to them; the frame keeps its place and name. False when the frame is
    * not one or its file is no longer kept.
    */
-  function resetLottie(frameId: string): boolean {
+  async function resetLottie(frameId: string): Promise<boolean> {
     const graph = ctx.graph
     const frame = graph.getNode(frameId)
     const lottie = frame && readLottie(frame)
     const bytes = lottie && graph.images.get(lottie.source)
-    const source = bytes && readLottieSource(bytes)
-    if (!frame?.parentId || !source) return false
+    if (!bytes) return false
+    const [{ readLottieSource }, { importLottie }] = await Promise.all([
+      import('#core/io/formats/lottie/source'),
+      import('#core/io/formats/lottie/import')
+    ])
+    const source = readLottieSource(bytes)
+    if (!frame.parentId || !source) return false
     const parentId = frame.parentId
     recordEdit(ctx, { label: 'Reset animation', selection: 'keep' }, () => {
       for (const child of graph.getChildren(frameId)) graph.deleteNode(child.id)

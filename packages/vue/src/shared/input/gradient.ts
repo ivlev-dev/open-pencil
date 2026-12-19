@@ -1,4 +1,5 @@
-import { editedGradient, editedGradientLayout, type Editor } from '@open-pencil/core'
+import type { Editor } from '@open-pencil/core'
+import { editedGradient, editedGradientLayout } from '@open-pencil/core/editor/handles'
 import {
   createSceneGeometry,
   gradientStopPosition,

@@ -1,4 +1,5 @@
-import { editedMesh, editedMeshLayout, meshPaintChanges, type Editor } from '@open-pencil/core'
+import { meshPaintChanges, type Editor } from '@open-pencil/core'
+import { editedMesh, editedMeshLayout } from '@open-pencil/core/editor/handles'
 import { createSceneGeometry, hitTestMeshHandles } from '@open-pencil/core/geometry'
 import { withMeshHandle, withMeshPointAt } from '@open-pencil/scene-graph/mesh'
 

@@ -1,6 +1,5 @@
 import { uniq } from 'es-toolkit'
 
-import { parseFigmaClipboard } from '@open-pencil/fig/clipboard'
 import { CommittedGraphEventError, type SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { attachedConnectors } from '@open-pencil/scene-graph/connectors'
 import {
@@ -12,7 +11,6 @@ import type { Rect, Vector } from '@open-pencil/scene-graph/primitives'
 import { layerImageHashes } from '@open-pencil/scene-graph/transfer'
 import { keepPastedBoundPaints, type AppliedBoundPaints } from '@open-pencil/scene-graph/variables'
 
-import { prepareClipboardImport } from '#core/clipboard/fig-import'
 import type { FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
 import { computeAllLayouts } from '#core/layout'
 
@@ -168,6 +166,10 @@ export function createClipboardActions(ctx: EditorContext) {
     options: PasteOptions = {}
   ): Promise<readonly FigReaderDiagnostic[]> {
     let diagnostics: readonly FigReaderDiagnostic[] = []
+    const [{ parseFigmaClipboard }, { prepareClipboardImport }] = await Promise.all([
+      import('@open-pencil/fig/clipboard'),
+      import('#core/clipboard/fig-import')
+    ])
     const figma = await parseFigmaClipboard(html)
     if (figma?.assetType === 'STYLE_PROPERTIES') return diagnostics
     if (figma) {

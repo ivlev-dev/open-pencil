@@ -92,7 +92,8 @@ export interface FigmaAPIOptions {
 
 export { FigmaNodeProxy } from './proxy'
 export { graphOf } from './graph'
-export { getPageBackgrounds, getPageColor, setPageBackgrounds } from './page-backgrounds'
+export { getPageBackgrounds } from './page-backgrounds/raw'
+export { getPageColor, setPageBackgrounds } from './page-backgrounds'
 export { flushPendingLayout } from './pending-layout'
 export { flushPendingComponentSync, startPendingComponentSync } from './pending-sync'
 export type { FigmaEffect } from './effects'

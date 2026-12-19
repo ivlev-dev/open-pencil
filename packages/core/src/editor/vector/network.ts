@@ -1,7 +1,7 @@
 import type { VectorNetwork } from '@open-pencil/scene-graph'
 
 import type { EditorContext } from '#core/editor/types'
-import { nearestPointOnNetwork, removeVertex, splitSegmentAt } from '#core/vector'
+import { nearestPointOnNetwork, removeVertex, splitSegmentAt } from '#core/vector/bezier'
 
 import type { VectorEditHistory } from './history'
 import { editsHandlesOnly } from './limits'

@@ -9,9 +9,9 @@ import {
   type SpecBlock
 } from '@open-pencil/scene-graph/specs'
 
-import { designFrontmatterSource, specDesignFrontmatter } from '#core/io/formats/design-md/live'
 import { SPEC_PROSE_KINDS } from '#core/specs/blocks'
-import { redrawSpecBlock, replaceBlockLayer } from '#core/specs/layers'
+import { redrawSpecBlock } from '#core/specs/layers'
+import { replaceBlockLayer } from '#core/specs/node'
 import { parseSpecBlock } from '#core/specs/parse'
 import { isMarkdownElement, markdownAttribute, markdownChildren } from '#core/text/markdown/tree'
 
@@ -101,6 +101,8 @@ async function rewriteDesignFrontmatter(
   wrote?: (layerId: string, source: string) => void
 ): Promise<boolean> {
   if (!isDesignSystemSpec(spec)) return false
+  const { designFrontmatterSource, specDesignFrontmatter } =
+    await import('#core/io/formats/design-md/live')
   const front = specDesignFrontmatter(graph, spec)
   if (!front || skip.has(front.layer.id)) return false
   const source = await designFrontmatterSource(graph, front.source)

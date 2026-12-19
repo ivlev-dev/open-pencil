@@ -15,11 +15,7 @@ import {
   canUseFigPopulationWorker,
   createFigPopulationWorker
 } from '#core/kiwi/fig/population/client'
-import {
-  isReaderPagePending,
-  pendingReaderPageOfNode,
-  recoverReaderPage
-} from '#core/kiwi/fig/session/document-state'
+import { isReaderPagePending, pendingReaderPageOfNode } from '#core/kiwi/fig/session/document-state'
 import { computeAllLayouts } from '#core/layout'
 import { prepareGraphFonts } from '#core/text/prepare'
 
@@ -203,9 +199,11 @@ export function createPageActions(ctx: EditorContext, drawing?: PageDrawing) {
       worker?.terminate()
       populationWorkerInstance = undefined
     }
-    const populated =
-      workerResult ??
-      (isReaderPagePending(ctx.graph, pageId) && recoverReaderPage(ctx.graph, pageId))
+    let populated = workerResult ?? false
+    if (workerResult === null && isReaderPagePending(ctx.graph, pageId)) {
+      const { recoverReaderPage } = await import('#core/kiwi/fig/session/reader/session')
+      populated = recoverReaderPage(ctx.graph, pageId)
+    }
     repairPage(pageId)
     return populated
   }

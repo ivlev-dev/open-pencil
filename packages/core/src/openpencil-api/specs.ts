@@ -152,14 +152,14 @@ export async function replaceSpecMarkdown(
   newText: string
 ): Promise<string> {
   const spec = specOf(graph, ref)
-  const typed = blocksState(graph, spec)
+  const typed = await blocksState(graph, spec)
   const replaced = replaceInMarkdown(await readSpecMarkdown(graph, spec), oldText, newText)
   const markdown = await specSource(graph, spec, replaced)
   assertSpecMarkdownLength(markdown)
   const blocks = await parseSpecBlocks(markdown)
   // Someone typed into the spec while Comark read and parsed it: drawing the replacement would
   // undo what they typed.
-  if (!isEqual(blocksState(graph, spec), typed))
+  if (!isEqual(await blocksState(graph, spec), typed))
     throw new Error('The spec changed while it was edited; read it again with get_spec')
   const baseline = specDesignFrontmatter(graph, spec)?.source
   await drawSpecBlocks(graph, spec.id, blocks)
@@ -171,6 +171,6 @@ export async function replaceSpecMarkdown(
 }
 
 /** What each block of a spec shows, to tell whether any changed. */
-function blocksState(graph: SceneGraph, spec: SceneNode) {
-  return graph.getChildren(spec.id).map((layer) => specBlockState(graph, layer))
+async function blocksState(graph: SceneGraph, spec: SceneNode) {
+  return Promise.all(graph.getChildren(spec.id).map((layer) => specBlockState(graph, layer)))
 }

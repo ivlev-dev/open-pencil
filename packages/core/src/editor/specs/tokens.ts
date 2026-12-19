@@ -2,9 +2,8 @@ import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { readSpecBlock } from '@open-pencil/scene-graph/specs'
 
 import type { EditorContext } from '#core/editor/types'
-import { designFrontmatterImport, specDesignFrontmatter } from '#core/io/formats/design-md/live'
 import type { TokenImportPlan } from '#core/io/formats/design-tokens/plan'
-import { redrawSpecTokens } from '#core/specs'
+import { redrawSpecTokens } from '#core/specs/tokens/redraw'
 
 /** How the editor imports tokens: as one undo step, as the Variables window's import does. */
 export interface SpecTokenImport {
@@ -49,6 +48,9 @@ export function createSpecTokenSync(ctx: EditorContext, tokens: SpecTokenImport)
   async function importEdited(graph: SceneGraph) {
     const specIds = [...edited]
     edited.clear()
+    if (specIds.length === 0) return
+    const { designFrontmatterImport, specDesignFrontmatter } =
+      await import('#core/io/formats/design-md/live')
     for (const id of specIds) {
       const spec = graph.getNode(id)
       const front = spec?.type === 'SPEC' ? specDesignFrontmatter(graph, spec) : null

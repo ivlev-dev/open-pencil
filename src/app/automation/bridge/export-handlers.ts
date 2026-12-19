@@ -3,8 +3,6 @@ import * as v from 'valibot'
 
 import type { ExportImageOptions } from '@open-pencil/core/figma-api'
 import type { RasterExportFormat } from '@open-pencil/core/io/formats/raster'
-import { selectionToJSX } from '@open-pencil/design-jsx'
-import { sceneNodesToTailwindJSX } from '@open-pencil/dom-css/export'
 
 import type { AutomationTarget } from '@/app/automation/bridge/target'
 import type { EditorStore } from '@/app/editor/active-store'
@@ -62,7 +60,7 @@ export async function handleExportJSX(target: AutomationTarget, args: unknown): 
   const nodeIds = jsxArgs?.nodeIds ?? currentPage?.childIds ?? []
   const jsx =
     jsxArgs?.style === 'tailwind'
-      ? sceneNodesToTailwindJSX(store.graph, nodeIds)
-      : selectionToJSX(nodeIds, store.graph)
+      ? (await import('./export-jsx')).sceneNodesToTailwindJSX(store.graph, nodeIds)
+      : (await import('./export-jsx')).selectionToJSX(nodeIds, store.graph)
   return { ok: true, result: { jsx } }
 }

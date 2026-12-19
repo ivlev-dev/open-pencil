@@ -17,6 +17,12 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./spec": {
+      "types": "./dist/spec.d.ts",
+      "bun": "./src/spec.ts",
+      "import": "./dist/spec.js",
+      "default": "./dist/spec.js"
+    },
     "./jsx-runtime": {
       "types": "./dist/jsx-runtime.d.ts",
       "bun": "./src/jsx-runtime.ts",

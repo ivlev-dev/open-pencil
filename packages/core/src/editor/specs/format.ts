@@ -3,7 +3,7 @@ import { faceLoadKey } from '@open-pencil/scene-graph/font-style'
 import { SPEC_CODE_FONT_FAMILY } from '@open-pencil/scene-graph/generated'
 
 import type { EditorContext } from '#core/editor/types'
-import { specBlockOf } from '#core/specs'
+import { specBlockOf } from '#core/specs/layers'
 import { heavierWeight } from '#core/specs/text'
 
 /** The marks Markdown can give a block's words, which its Design panel toggles. */

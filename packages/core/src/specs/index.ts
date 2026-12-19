@@ -1,6 +1,3 @@
-import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { SPEC_WIDTH, specFrameFields } from '@open-pencil/scene-graph/generated'
-
 export { SPEC_PROSE_KINDS } from './blocks'
 export {
   appendSpecBlock,
@@ -18,6 +15,7 @@ export {
   specBlockOf,
   specBlockState
 } from './layers'
+export { createSpecNode, replaceBlockLayer } from './node'
 export {
   parseSpecBlock,
   parseSpecBlocks,
@@ -26,21 +24,6 @@ export {
   type SpecBlockLines,
   type ParsedSpecBlock
 } from './parse'
-
-/** A new, empty spec; draw its Markdown with `renderSpecMarkdown` and lay it out. */
-export function createSpecNode(
-  graph: SceneGraph,
-  parentId: string,
-  props: Partial<SceneNode> = {}
-): SceneNode {
-  return graph.createNode('SPEC', parentId, {
-    name: 'Spec',
-    width: SPEC_WIDTH,
-    height: 1,
-    ...specFrameFields(),
-    ...props
-  })
-}
 
 /**
  * The Markdown with `oldText` replaced by `newText`, as a file edit replaces a string: `oldText`

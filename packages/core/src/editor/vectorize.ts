@@ -5,9 +5,9 @@ import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
 import {
   createVectorFrameChildren,
-  resolveVectorFramePlacement,
-  type SVGVectorizeResult
-} from '#core/vector/vectorize'
+  resolveVectorFramePlacement
+} from '#core/vector/vectorize/placement'
+import type { SVGVectorizeResult } from '#core/vector/vectorize/svg/to-vectors'
 
 function hasRoundedCorners(node: SceneNode): boolean {
   return node.independentCorners

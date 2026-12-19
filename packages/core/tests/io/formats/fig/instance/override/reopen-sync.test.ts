@@ -13,7 +13,7 @@ import {
   buildFigPopulationDelta,
   installFigMutationJournal
 } from '#core/kiwi/fig/population/delta'
-import { populateFigPage } from '#core/kiwi/fig/session/document-state'
+import { populateFigPage } from '#core/kiwi/fig/session/reader/session'
 beforeAll(() => registerTestFont())
 
 function instanceNamed(graph: SceneGraph, name: string): SceneNode {

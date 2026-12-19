@@ -1,12 +1,10 @@
+import { canvasRootId, resolveEditorProfile, type Editor } from '@open-pencil/core'
 import {
-  canvasRootId,
   editedBlurRamp,
-  hasShaderHandles,
   editedGradient,
   editedMesh,
-  resolveEditorProfile,
-  type Editor
-} from '@open-pencil/core'
+  hasShaderHandles
+} from '@open-pencil/core/editor/handles'
 import type { SceneNode } from '@open-pencil/scene-graph'
 
 import { tryStartBlurRampDrag } from '#vue/shared/input/blur-ramp'

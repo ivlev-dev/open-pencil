@@ -9,13 +9,12 @@ import type { SceneNode } from '@open-pencil/scene-graph'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { SkiaRenderer } from '#core/canvas/renderer/skia'
+import { createEditor, type Editor } from '#core/editor'
 import {
-  createEditor,
   LayerThumbnails,
-  type Editor,
   type LayerThumbnail,
   type LayerThumbnailListener
-} from '#core/editor'
+} from '#core/editor/thumbnails'
 
 const ck = await getCanvasKit()
 const renderer = new SkiaRenderer(ck, expectDefined(ck.MakeSurface(1, 1), 'surface'))

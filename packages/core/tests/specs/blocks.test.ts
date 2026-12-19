@@ -209,7 +209,7 @@ test('a block changed before its replacement ran keeps the change', async () => 
   const edit = await splitSpecBlock(prose(graph, node, 0), 3)
   if (!edit) throw new Error('Expected an edit')
   const [layer] = graph.getChildren(node.id)
-  const replaced = [{ id: layer.id, shown: specBlockState(graph, layer) }]
+  const replaced = [{ id: layer.id, shown: await specBlockState(graph, layer) }]
   // A collaborator types into the block meanwhile.
   graph.updateNode(layer.id, { text: 'One more', styleRuns: [] })
   expect(replaceSpecBlocks(graph, node.id, replaced, edit.blocks)).rejects.toThrow('changed')

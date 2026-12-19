@@ -1,9 +1,9 @@
+import type { Editor } from '@open-pencil/core'
 import {
   blurRampHandleAt,
   editedBlurRamp,
-  editedBlurRampLayout,
-  type Editor
-} from '@open-pencil/core'
+  editedBlurRampLayout
+} from '@open-pencil/core/editor/handles'
 import { createSceneGeometry } from '@open-pencil/core/geometry'
 import type { Effect } from '@open-pencil/scene-graph'
 

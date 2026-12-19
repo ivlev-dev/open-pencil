@@ -1,4 +1,5 @@
-import { executeAtomicTool, isEmptyDocumentChange, type DocumentChange } from '@open-pencil/core'
+import { isEmptyDocumentChange, type DocumentChange } from '@open-pencil/core'
+import { executeAtomicTool } from '@open-pencil/core/editor/history/atomic-tool'
 import { graphOf } from '@open-pencil/core/figma-api'
 import type { FigmaAPI } from '@open-pencil/core/figma-api'
 import {

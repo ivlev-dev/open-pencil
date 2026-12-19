@@ -7,14 +7,7 @@ import {
 import { errorMessage } from '@open-pencil/std/errors'
 import { isRecord, type UnknownRecord } from '@open-pencil/std/records'
 
-import { isToolError } from '@/app/ai/tools/runner'
-import { makeFigmaFromStore } from '@/app/automation/bridge/figma-factory'
-import {
-  prepareAutomationTarget,
-  resolveAutomationTarget,
-  stripAutomationTargetArgs
-} from '@/app/automation/bridge/target'
-import { createAutomationToolHandler } from '@/app/automation/bridge/tool-handlers'
+import type { AutomationTarget } from '@/app/automation/bridge/target'
 import type { EditorStore } from '@/app/editor/session'
 
 /** Runs a request on the tab's documents and answers what the command returned. */
@@ -28,7 +21,9 @@ export type RunAgentTool = (
 /** What a room's relay may ask: design tools, the way a local MCP server asks for them. */
 const TOOL_COMMANDS: ReadonlySet<string> = new Set(['tool'])
 
-let handleTool: ReturnType<typeof createAutomationToolHandler> | null = null
+let handleTool:
+  | ((target: AutomationTarget, args: unknown, signal?: AbortSignal) => Promise<unknown>)
+  | null = null
 
 /**
  * Runs an app's call with the tool handler a local MCP server's `tool` request runs, once the page
@@ -36,6 +31,14 @@ let handleTool: ReturnType<typeof createAutomationToolHandler> | null = null
  * its edits one undo step each. It works on the room's own document whatever the call names.
  */
 export const runAgentTool: RunAgentTool = async (store, _command, args, signal) => {
+  const {
+    createAutomationToolHandler,
+    isToolError,
+    makeFigmaFromStore,
+    prepareAutomationTarget,
+    resolveAutomationTarget,
+    stripAutomationTargetArgs
+  } = await import('@/app/automation/bridge/lazy')
   handleTool ??= createAutomationToolHandler(makeFigmaFromStore)
   const target = resolveAutomationTarget(store, { page_id: args.page_id })
   await prepareAutomationTarget(target, signal)

@@ -2,12 +2,12 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   createEditor,
-  executeAtomicTool,
   FixedLayersError,
   MoveOnlyLayersError,
   ReadOnlyDocumentError,
   resolveEditorProfile
 } from '@open-pencil/core'
+import { executeAtomicTool } from '@open-pencil/core/editor/history/atomic-tool'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
 import type { Vector } from '@open-pencil/scene-graph/primitives'

@@ -27,6 +27,8 @@ export type BuildMode = {
    * so it runs beside the editor's in the same checkout.
    */
   cloudSite: boolean
+  /** Whether foundational packages share fixed chunks (`vite/chunks.ts`); single-file builds cannot. */
+  sharedChunks: boolean
   /** The plugins only this build adds. */
   plugins: () => PluginOption[]
 }
@@ -54,6 +56,7 @@ const BUILD_MODES = {
     sourcemaps: true,
     automation: true,
     cloudSite: false,
+    sharedChunks: true,
     plugins: () => [openPencilPwaPlugin()]
   },
   // `--mode cloud`: what a Cloud server serves on its own address, the editor and the server's
@@ -66,6 +69,7 @@ const BUILD_MODES = {
     sourcemaps: true,
     automation: false,
     cloudSite: true,
+    sharedChunks: true,
     plugins: () => [openPencilPwaPlugin(), cloudSitePlugin()]
   },
   // `--mode metrics`: only the metrics dashboard, which the feedback Worker serves under /admin
@@ -78,6 +82,7 @@ const BUILD_MODES = {
     sourcemaps: false,
     automation: false,
     cloudSite: false,
+    sharedChunks: true,
     plugins: () => [metricsBrandPlugin((outDir) => resolve(outDir, '..'))]
   },
   // `--mode e2e`: the editor as the browser tests load it, built in development mode
@@ -93,6 +98,7 @@ const BUILD_MODES = {
     sourcemaps: false,
     automation: true,
     cloudSite: false,
+    sharedChunks: true,
     plugins: () => [openPencilPwaPlugin({ disable: true }), browserTestPlugin()]
   },
   // `--mode widget`: only the MCP document widget, as one HTML document with everything inside,
@@ -105,6 +111,8 @@ const BUILD_MODES = {
     sourcemaps: true,
     automation: false,
     cloudSite: false,
+    // viteSingleFile() inlines the one bundle, which rejects manual chunking.
+    sharedChunks: false,
     plugins: () => [viteSingleFile(), widgetLocalesPlugin()]
   }
 } satisfies Record<string, BuildMode>

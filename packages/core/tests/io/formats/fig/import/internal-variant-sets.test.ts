@@ -24,12 +24,12 @@ import { parseFigFileViaWorker } from '#core/io/formats/fig/read'
 import { deserializeSceneGraph, serializeSceneGraph } from '#core/kiwi/fig/parse/transfer'
 import { releaseFigPopulationWorker } from '#core/kiwi/fig/population/client'
 import {
-  loadReaderVariants,
   populateFigInternalPages,
   registerReaderRecovery,
   savedReaderVariants
 } from '#core/kiwi/fig/session/document-state'
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
+import { loadReaderVariants } from '#core/kiwi/fig/session/reader/session'
 
 for (const populate of ['all', 'first-page'] as const) {
   test(`an internal set builds only the used variant and lists every option (${populate})`, async () => {

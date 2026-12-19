@@ -1,11 +1,7 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 
-import {
-  createEditor,
-  shaderHandleLayout,
-  type Editor,
-  type PlacedShaderHandle
-} from '@open-pencil/core'
+import { createEditor, type Editor } from '@open-pencil/core'
+import { shaderHandleLayout, type PlacedShaderHandle } from '@open-pencil/core/editor/handles'
 import { loadShaderCatalog } from '@open-pencil/core/shaders'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import type { Vector } from '@open-pencil/scene-graph/primitives'

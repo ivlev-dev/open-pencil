@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useHead } from '@unhead/vue'
 import { whenever } from '@vueuse/core'
-import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { readEmbedderOrigin } from '@open-pencil/embed'
@@ -16,14 +16,12 @@ import {
 } from '@/app/ai/models/settings/onboarding/dialog'
 import { exposeAutomationTestRequests } from '@/app/automation/bridge/test-hooks'
 import { startMCPRuntime, stopMCPRuntime } from '@/app/automation/mcp/runtime'
-import { startWebMCP } from '@/app/automation/webmcp/runtime'
 import { exposeCollaborationActions } from '@/app/browser-bridge'
 import { offerCampaignPrompt, startCampaignClock } from '@/app/campaigns'
 import { openingCloudLink, shownEditorStore, versionPreviewKey } from '@/app/cloud/integration'
 import { useJoinRoom } from '@/app/collab/join'
 import { bindDesktopRoomLinks } from '@/app/collab/room/links'
 import { COLLAB_KEY, useCollab } from '@/app/collab/use'
-import { openDemoDocument } from '@/app/demo/document'
 import { startEmbedderBridge } from '@/app/document/io/embedder'
 import { openPendingFiles } from '@/app/document/io/pending-open'
 import type { PendingOpenFile } from '@/app/document/io/pending-open'
@@ -64,11 +62,12 @@ import {
 import CommandPalette from '@/components/commands/CommandPalette.vue'
 import { useWarmWorkspaces } from '@/components/editor/useWarmWorkspaces'
 import FileApiBanner from '@/components/FileApiBanner.vue'
-import HomeWorkspace from '@/components/home/HomeWorkspace.vue'
 import RenameSelectionDialog from '@/components/selection/RenameSelectionDialog.vue'
 import LoadingScreen from '@/components/shell/LoadingScreen.vue'
 import TabBar from '@/components/tabs/TabBar.vue'
 import { IS_BROWSER } from '@/constants'
+
+const HomeWorkspace = defineAsyncComponent(() => import('@/components/home/HomeWorkspace.vue'))
 
 const route = useRoute()
 /**
@@ -136,17 +135,29 @@ function openFirstTab(): Tab {
 {
   const firstTab = activeTab.value ?? openFirstTab()
   if (createdInitialTab && route.meta.demo && !appRuntimeConfig.test) {
-    openDemoDocument(firstTab.store).catch((error: unknown) => {
-      console.error('[Demo] Could not open the demo document:', error)
-      toast.error(
-        notificationMessages.get().openFileFailed({
-          name: 'Demo',
-          error: errorMessage(error)
-        })
-      )
-    })
+    void import('@/app/demo/document')
+      .then(({ openDemoDocument }) => openDemoDocument(firstTab.store))
+      .catch((error: unknown) => {
+        console.error('[Demo] Could not open the demo document:', error)
+        toast.error(
+          notificationMessages.get().openFileFailed({
+            name: 'Demo',
+            error: errorMessage(error)
+          })
+        )
+      })
   }
 }
+
+const homeShown = computed(() => Boolean(activeTab.value && activeTab.value.kind !== 'document'))
+const homeMounted = ref(homeShown.value)
+watch(
+  homeShown,
+  (shown) => {
+    if (shown) homeMounted.value = true
+  },
+  { immediate: true }
+)
 
 // A first visit to the demo link is a first run too; the welcome there skips the tour offer.
 const welcomeShown =
@@ -270,7 +281,15 @@ let stopEmbedderBridge: (() => void) | undefined
 let unmounted = false
 
 onMounted(async () => {
-  stopWebMCP = startWebMCP(getActiveStore)
+  void import('@/app/automation/webmcp/runtime')
+    .then(({ startWebMCP }) => {
+      if (unmounted) return undefined
+      stopWebMCP = startWebMCP(getActiveStore)
+      return undefined
+    })
+    .catch((error: unknown) => {
+      console.warn('[WebMCP] Could not start browser agent tools', error)
+    })
   await startMCPRuntime(getActiveStore)
 
   try {
@@ -330,10 +349,7 @@ onUnmounted(() => {
     <CloudCommunityBanner />
     <RenameSelectionDialog />
     <CommandPalette />
-    <HomeWorkspace
-      v-show="activeTab && activeTab.kind !== 'document'"
-      @new-document="createDocumentTab"
-    />
+    <HomeWorkspace v-if="homeMounted" v-show="homeShown" @new-document="createDocumentTab" />
     <CloudVersionDialog />
     <!-- Tabs shown lately keep their editor, so coming back finds it as it was left. -->
     <KeepAlive :include="warmWorkspaces">

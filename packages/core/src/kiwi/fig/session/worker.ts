@@ -11,7 +11,7 @@ import type {
   FigSessionRequest,
   FigSessionResponse
 } from '#core/kiwi/fig/session/protocol'
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
 
 let session: ReturnType<typeof openReaderSession> | undefined
 let archive: ReturnType<typeof createFigArchiveOperations> | undefined
@@ -92,10 +92,10 @@ async function answerArchiveRequest(request: ArchiveRequest): Promise<void> {
     } else if (request.type === 'archive-info') {
       respond({ type: 'archive-info-result', requestId, info: archive.info() })
     } else if (request.type === 'component-pages') {
-      const pageIds = archive.componentPages(request.componentIds)
+      const pageIds = await archive.componentPages(request.componentIds)
       respond({ type: 'component-pages-result', requestId, pageIds })
     } else if (request.type === 'record-pages') {
-      const pageIds = archive.recordPages(request.recordIds)
+      const pageIds = await archive.recordPages(request.recordIds)
       respond({ type: 'record-pages-result', requestId, pageIds })
     } else {
       sendStream(await archive.patch(request.patch, request.input), request.port)

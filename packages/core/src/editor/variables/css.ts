@@ -1,4 +1,4 @@
-import { cssFormulaSource, variableCSSNames, variableUnit } from '@open-pencil/dom-css/export'
+import { cssFormulaSource, variableCSSNames, variableUnit } from '@open-pencil/dom-css/variable-css'
 import type { SceneGraph, TokenExpression, VariableValue } from '@open-pencil/scene-graph'
 import { trimCSSWhitespace } from '@open-pencil/scene-graph/css'
 import { parseVariableFormula, VariableFormulaError } from '@open-pencil/scene-graph/variables'

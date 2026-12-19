@@ -9,12 +9,9 @@ import {
 import { graphOf } from '#core/figma-api/graph'
 import { STYLE_NOT_FOUND } from '#core/figma-api/styles/apply'
 import { setRangeParagraphSpacing } from '#core/figma-api/text'
-import {
-  assertTextBindableField,
-  getRangeBoundVariable,
-  rangeBindingChanges,
-  rangeSharedStylePatch
-} from '#core/figma-api/text/bindings'
+import { assertTextBindableField } from '#core/figma-api/text/bindable-field'
+import { rangeBindingChanges, rangeSharedStylePatch } from '#core/figma-api/text/bindings'
+import { getRangeBoundVariable } from '#core/figma-api/text/range-bound-variable'
 import { assertTextRange } from '#core/figma-api/text/style'
 import { parseFigma } from '#core/figma-api/validation'
 import { styleRunsWithPatch } from '#core/text/character/style'

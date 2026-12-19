@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import { tv } from 'tailwind-variants'
-import { computed, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, reactive, watch, watchEffect } from 'vue'
 
 import { resolveEditorProfile } from '@open-pencil/core'
 import { useMessages } from '@open-pencil/vue/i18n'
 
-import { useAIChat } from '@/app/ai/chat/use'
+import { propertiesTab as activeTab, type PropertiesTab } from '@/app/ai/chat/panel'
 import { isVersionHistoryOpen } from '@/app/cloud/integration'
 import { useEditorStore } from '@/app/editor/active-store'
 import { countIssues } from '@/app/editor/design-check/issues'
-import ChatPanel from '@/components/chat/ChatPanel.vue'
 import { CloudVersionHistory } from '@/components/cloud/integration'
 import propertiesTabsTheme from '@/theme/panel/properties-tabs'
 
@@ -22,14 +21,28 @@ import ZoomDropdown from './editor/ZoomDropdown.vue'
 import MotionPanel from './motion/panel/MotionPanel.vue'
 import AnimatePanel from './slides/animate/AnimatePanel.vue'
 
+// The chat carries the AI SDK, so it loads when its tab first opens.
+const ChatPanel = defineAsyncComponent(() =>
+  import('@/components/chat/lazy').then((module) => module.ChatPanel)
+)
+
 const propertiesTabs = tv(propertiesTabsTheme)
 
-const { activeTab } = useAIChat()
 const panels = useMessages('panels')
 const checkMessages = useMessages('design-check')
 const slideMessages = useMessages('slides')
 const motionMessages = useMessages('panels/motion')
 const store = useEditorStore()
+
+/** Tabs opened once stay mounted while hidden, keeping their state; never opened ones load on demand. */
+const visitedTabs = reactive(new Set<PropertiesTab>([activeTab.value]))
+watch(
+  activeTab,
+  (tab) => {
+    visitedTabs.add(tab)
+  },
+  { immediate: true }
+)
 
 const tabStyles = propertiesTabs()
 /** The Comment tool turns the sidebar into the comments list, as in Figma; the tabs keep their state. */
@@ -168,7 +181,7 @@ const problemCount = computed(() => {
         :force-mount="true"
         :hidden="activeTab !== 'lint'"
       >
-        <DesignCheckPanel :active="activeTab === 'lint'" />
+        <DesignCheckPanel v-if="visitedTabs.has('lint')" :active="activeTab === 'lint'" />
       </TabsContent>
 
       <TabsContent
@@ -177,7 +190,7 @@ const problemCount = computed(() => {
         :force-mount="true"
         :hidden="activeTab !== 'ai'"
       >
-        <ChatPanel />
+        <ChatPanel v-if="visitedTabs.has('ai')" />
       </TabsContent>
     </TabsRoot>
   </aside>

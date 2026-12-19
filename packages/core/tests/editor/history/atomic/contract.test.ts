@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 
-import { createEditor, executeAtomicTool, type DocumentChange } from '@open-pencil/core'
+import { createEditor, type DocumentChange } from '@open-pencil/core'
+import { executeAtomicTool } from '@open-pencil/core/editor/history/atomic-tool'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { OpenPencilAPI } from '@open-pencil/core/openpencil-api'
 import { ALL_TOOLS, type ToolDef } from '@open-pencil/core/tools'

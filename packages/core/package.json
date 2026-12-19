@@ -54,6 +54,11 @@
       "import": "./dist/vector/index.js",
       "default": "./dist/vector/index.js"
     },
+    "./vector/vectorize": {
+      "types": "./dist/vector/vectorize/index.d.ts",
+      "import": "./dist/vector/vectorize/index.js",
+      "default": "./dist/vector/vectorize/index.js"
+    },
     "./openpencil-api": {
       "types": "./dist/openpencil-api/index.d.ts",
       "import": "./dist/openpencil-api/index.js",
@@ -175,6 +180,11 @@
       "import": "./dist/clipboard.js",
       "default": "./dist/clipboard.js"
     },
+    "./clipboard/prefetch": {
+      "types": "./dist/clipboard/prefetch.d.ts",
+      "import": "./dist/clipboard/prefetch.js",
+      "default": "./dist/clipboard/prefetch.js"
+    },
     "./constants": {
       "types": "./dist/constants.d.ts",
       "import": "./dist/constants.js",
@@ -189,6 +199,21 @@
       "types": "./dist/present/index.d.ts",
       "import": "./dist/present/index.js",
       "default": "./dist/present/index.js"
+    },
+    "./editor/thumbnails": {
+      "types": "./dist/editor/thumbnails/index.d.ts",
+      "import": "./dist/editor/thumbnails/index.js",
+      "default": "./dist/editor/thumbnails/index.js"
+    },
+    "./editor/handles": {
+      "types": "./dist/editor/handles/index.d.ts",
+      "import": "./dist/editor/handles/index.js",
+      "default": "./dist/editor/handles/index.js"
+    },
+    "./editor/history/atomic-tool": {
+      "types": "./dist/editor/history/atomic-tool.d.ts",
+      "import": "./dist/editor/history/atomic-tool.js",
+      "default": "./dist/editor/history/atomic-tool.js"
     },
     "./xpath": {
       "types": "./dist/xpath.d.ts",

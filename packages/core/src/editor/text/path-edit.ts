@@ -1,6 +1,5 @@
 import { mean } from 'es-toolkit'
 
-import { encodePathCommandsBlob } from '@open-pencil/fig/node-change'
 import type { DerivedTextGlyph, SceneNode, TextPathData } from '@open-pencil/scene-graph'
 import { faceStyleKey } from '@open-pencil/scene-graph/font-style'
 import type { Rect } from '@open-pencil/scene-graph/primitives'
@@ -8,6 +7,7 @@ import { rangeFontStyle } from '@open-pencil/scene-graph/shared-styles'
 import { textLengthPixels } from '@open-pencil/scene-graph/text'
 
 import { getGlyphOutlineMetricsSync, hasGlyphOutlines } from '#core/text/font/glyphs'
+import { encodePathCommandsBlob } from '#core/text/font/path-commands'
 import {
   calibratePathTextLayout,
   getTextPathData,

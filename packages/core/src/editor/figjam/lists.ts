@@ -8,7 +8,7 @@ import {
 
 import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
-import { specBlockOf } from '#core/specs'
+import { specBlockOf } from '#core/specs/layers'
 import { adjustRunsForDelete } from '#core/text/style-runs'
 
 /** What a board's text editing needs: a change as a step after the typing before it. */

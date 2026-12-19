@@ -1,7 +1,5 @@
 import { omit, omitBy, pick } from 'es-toolkit/object'
 
-import { materializeFigFragment } from '@open-pencil/fig'
-import { parseFigmaClipboard } from '@open-pencil/fig/clipboard'
 import type { SceneGraph, SceneNode, StyleRun } from '@open-pencil/scene-graph'
 import {
   AUTO_LAYOUT_FIELDS,
@@ -153,6 +151,10 @@ interface PastedSource {
 
 /** The one layer a clipboard payload from another app or tab holds, or null. */
 async function sourceFromHTML(html: string): Promise<PastedSource | null> {
+  const [{ parseFigmaClipboard }, { materializeFigFragment }] = await Promise.all([
+    import('@open-pencil/fig/clipboard'),
+    import('@open-pencil/fig')
+  ])
   const figma = await parseFigmaClipboard(html)
   if (!figma) return null
   // What a read skips here is a nested layer's record or a link, which the look of the one

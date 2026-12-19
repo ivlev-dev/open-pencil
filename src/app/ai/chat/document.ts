@@ -1,5 +1,5 @@
 import type { Chat } from '@ai-sdk/vue'
-import type { ChatTransport, UIMessage } from 'ai'
+import type { UIMessage } from 'ai'
 import { inject, onScopeDispose, provide, ref, shallowReactive, shallowRef } from 'vue'
 import type { InjectionKey, ShallowRef } from 'vue'
 
@@ -21,15 +21,14 @@ import { designModelProfile } from '@/app/ai/models'
 import { followTurnUndo } from '@/app/ai/reply/undo'
 import type { EditorStore } from '@/app/editor/active-store'
 
+import { chatTransportOverride, watchChatTransportOverride } from './transport-override'
+
 /** Settings every chat's transport reads, and those only Pi reads when its session starts. */
 const revisions = { transport: ref(0), harness: ref(0) }
 registerAIChatEffects({
   transport: () => revisions.transport.value++,
   harness: () => revisions.harness.value++
 })
-
-/** The test bridge's transport, which every document's chat uses while it is set. */
-let overrideTransport: (() => ChatTransport<UIMessage>) | null = null
 
 /**
  * A document's AI chat: its conversations, the live chat and the agent it runs, the messages
@@ -73,7 +72,8 @@ function createDocumentChat(store: EditorStore): DocumentChat {
     queue,
     revisions
   })
-  if (overrideTransport) session.setOverrideTransport(overrideTransport)
+  const override = chatTransportOverride()
+  if (override) session.setOverrideTransport(override)
   const history = createConversationHistory({
     profileId: () => designModelProfile.value?.id ?? null,
     getEditor: () => store,
@@ -122,12 +122,9 @@ export async function settleDocumentChats(stop: boolean): Promise<void> {
 }
 
 /** Has every document's chat, open now or later, use `factory`'s transport; null restores them. */
-export function overrideDocumentChatTransports(
-  factory: (() => ChatTransport<UIMessage>) | null
-): void {
-  overrideTransport = factory
+watchChatTransportOverride((factory) => {
   for (const { session } of chats.values()) session.setOverrideTransport(factory)
-}
+})
 
 const DOCUMENT_CHAT: InjectionKey<DocumentChat> = Symbol('open-pencil-document-chat')
 const CHAT_CHOICES: InjectionKey<ChatChoices> = Symbol('open-pencil-chat-choices')

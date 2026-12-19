@@ -1,4 +1,5 @@
-import { editedGradientLayout, type GradientEdit } from '@open-pencil/core'
+import type { GradientEdit } from '@open-pencil/core'
+import { editedGradientLayout } from '@open-pencil/core/editor/handles'
 import { hitTestGradientHandles } from '@open-pencil/core/geometry'
 
 import { useEditorStore } from '@/app/editor/active-store'

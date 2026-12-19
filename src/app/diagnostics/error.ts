@@ -1,8 +1,16 @@
-import { RequestError } from '@agentclientprotocol/sdk/unstable'
-
 import { isAbortError } from '@open-pencil/std/errors'
 
 import { REDACTED, scrubDiagnosticText } from './scrub'
+
+/** The ACP SDK's JSON-RPC error, recognized without loading the SDK into the app shell. */
+function isAgentRequestError(error: Error): boolean {
+  return (
+    error.name === 'RequestError' &&
+    'code' in error &&
+    typeof error.code === 'number' &&
+    'data' in error
+  )
+}
 
 export type DiagnosticErrorInfo = {
   errorName: string
@@ -71,7 +79,7 @@ export function isInternalError(error: unknown): error is Error {
  */
 export function diagnosticErrorDetails(error: unknown): DiagnosticErrorDetails {
   const info = describeDiagnosticError(error)
-  if (!(error instanceof Error) || error instanceof RequestError) {
+  if (!(error instanceof Error) || isAgentRequestError(error)) {
     return {
       ...info,
       message: typeof error === 'string' ? storedMessage(error) : null,

@@ -1,3 +1,4 @@
+import type { Editor } from '@open-pencil/core'
 import {
   editedShader,
   shaderHandleAgain,
@@ -5,9 +6,8 @@ import {
   shaderHandleLayout,
   shaderHandleProp,
   shaderHandles,
-  withShaderHandleAt,
-  type Editor
-} from '@open-pencil/core'
+  withShaderHandleAt
+} from '@open-pencil/core/editor/handles'
 import { createSceneGeometry } from '@open-pencil/core/geometry'
 import type { SceneNode } from '@open-pencil/scene-graph'
 import {

@@ -26,7 +26,7 @@ import {
   variableValueReferences
 } from '@open-pencil/scene-graph/variables'
 
-import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds'
+import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds/raw'
 import { reconcileVariableLayouts } from '#core/layout/variables'
 
 /** The node fields that hold colors, which {@link mapNodeColors} rewrites. */

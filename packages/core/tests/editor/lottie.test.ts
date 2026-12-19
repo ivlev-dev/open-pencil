@@ -29,7 +29,7 @@ describe('Lottie frames', () => {
   test('reset puts the layers back as the file has them, in place, as one undo step', async () => {
     const { editor, frame } = await editedAnimation()
     expect(isLottieModified(editor.graph, frame)).toBe(true)
-    expect(editor.resetLottie(frame.id)).toBe(true)
+    expect(await editor.resetLottie(frame.id)).toBe(true)
     const reset = expectDefined(editor.graph.getNode(frame.id))
     expect(reset).toMatchObject({ x: 40, name: 'Moved', width: 100, height: 50 })
     expect(isLottieModified(editor.graph, reset)).toBe(false)
@@ -43,7 +43,7 @@ describe('Lottie frames', () => {
     const { editor, frame } = await editedAnimation()
     editor.graph.updateNode(frame.id, { rotation: 30, opacity: 0.5 })
     const before = editor.graph.getChildren(frame.id).map(({ x, y, rotation }) => [x, y, rotation])
-    expect(editor.resetLottie(frame.id)).toBe(true)
+    expect(await editor.resetLottie(frame.id)).toBe(true)
     const reset = expectDefined(editor.graph.getNode(frame.id))
     // The frame stays turned where it was placed; how the file draws it comes back.
     expect(reset).toMatchObject({ rotation: 30, opacity: 1 })
@@ -59,7 +59,7 @@ describe('Lottie frames', () => {
     const detached = expectDefined(editor.graph.getNode(frame.id))
     expect(readLottie(detached)).toBeNull()
     expect(editor.graph.getChildren(frame.id).map((layer) => layer.id)).toEqual(layers)
-    expect(editor.resetLottie(frame.id)).toBe(false)
+    expect(await editor.resetLottie(frame.id)).toBe(false)
     editor.undoAction()
     expect(readLottie(expectDefined(editor.graph.getNode(frame.id)))).not.toBeNull()
   })

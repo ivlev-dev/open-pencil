@@ -1,41 +1,49 @@
-import { convertFills, fillToKiwiPaint } from '@open-pencil/fig/node-change'
 import type { Fill, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { copyFills } from '@open-pencil/scene-graph/copy'
+import { normalizeColor } from '@open-pencil/scene-graph/color'
 import type { Color } from '@open-pencil/scene-graph/primitives'
 
 import { CANVAS_BG_COLOR, PAGE_DEFAULT_BACKGROUNDS, type InterfaceTheme } from '#core/constants'
 
-function isColor(value: unknown): value is Color {
-  if (!value || typeof value !== 'object') return false
+import { isColor } from './page-backgrounds/shared'
+
+function rawSolidColor(value: unknown): Color {
+  if (!value || typeof value !== 'object') return { ...CANVAS_BG_COLOR }
   const color = value as Partial<Color>
-  return (
-    typeof color.r === 'number' &&
-    typeof color.g === 'number' &&
-    typeof color.b === 'number' &&
-    typeof color.a === 'number'
-  )
+  return normalizeColor({
+    r: typeof color.r === 'number' ? color.r : 0,
+    g: typeof color.g === 'number' ? color.g : 0,
+    b: typeof color.b === 'number' ? color.b : 0,
+    a: typeof color.a === 'number' ? color.a : 1
+  })
 }
 
-function fallbackBackground(page: SceneNode): Fill[] {
-  const rawColor = page.source.fig.rawNodeFields.backgroundColor
-  const color = isColor(rawColor) ? structuredClone(rawColor) : { ...CANVAS_BG_COLOR }
-  return [{ type: 'SOLID', color, opacity: 1, visible: true, blendMode: 'NORMAL' }]
+interface RawBackgroundPaint {
+  type?: unknown
+  color?: unknown
+  opacity?: unknown
+  visible?: unknown
 }
 
-export function getPageBackgrounds(page: SceneNode): readonly Fill[] {
-  const rawPaints = page.source.fig.rawNodeFields.backgroundPaints
-  const fills = Array.isArray(rawPaints)
-    ? convertFills(rawPaints as Parameters<typeof convertFills>[0])
-    : fallbackBackground(page)
-  return Object.freeze(copyFills(fills))
-}
-
-/** Project the supported visible solid page paint into editor view state. */
+/**
+ * Project the supported visible solid page paint into editor view state. Reads the stored Figma
+ * raw paint without loading the Fig export runtime, as the editor does on every document open.
+ */
 export function getPageColor(page: SceneNode | undefined): Color {
-  const paint =
-    page && getPageBackgrounds(page).find((fill) => fill.visible && fill.type === 'SOLID')
-  if (!paint) return { ...CANVAS_BG_COLOR }
-  return { ...paint.color, a: paint.color.a * paint.opacity }
+  if (!page) return { ...CANVAS_BG_COLOR }
+  const raw = page.source.fig.rawNodeFields
+  const paints = raw.backgroundPaints
+  if (Array.isArray(paints)) {
+    const paint = (paints as Array<RawBackgroundPaint | null | undefined>).find(
+      (entry) =>
+        entry && typeof entry === 'object' && entry.type === 'SOLID' && entry.visible !== false
+    )
+    if (!paint) return { ...CANVAS_BG_COLOR }
+    const color = rawSolidColor(paint.color)
+    const opacity = typeof paint.opacity === 'number' ? paint.opacity : 1
+    return { ...color, a: color.a * opacity }
+  }
+  const color = raw.backgroundColor
+  return isColor(color) ? { ...color } : { ...CANVAS_BG_COLOR }
 }
 
 /** Whether a page stores a background of its own, as one opened from a file does. */
@@ -56,6 +64,10 @@ export function setDefaultPageBackground(
   ])
 }
 
+/**
+ * Stores `backgrounds` as the page's raw paints. Page backgrounds are at most one solid paint,
+ * whose raw record is written here without loading the Fig export runtime.
+ */
 export function setPageBackgrounds(
   graph: SceneGraph,
   page: SceneNode,
@@ -65,22 +77,18 @@ export function setPageBackgrounds(
   if (backgrounds.length > 1 || backgrounds.some((paint) => paint.type !== 'SOLID')) {
     throw new Error('Page backgrounds currently support at most one solid paint')
   }
-  graph.updateNode(page.id, { source: pageSourceWithBackgrounds(page, backgrounds) })
-}
-
-/**
- * `page`'s source data storing `backgrounds` as its background paints, whatever paints they are,
- * for a write that keeps what the page already holds, such as converting its colors.
- */
-export function pageSourceWithBackgrounds(
-  page: SceneNode,
-  backgrounds: readonly Fill[]
-): SceneNode['source'] {
   const rawNodeFields = structuredClone(page.source.fig.rawNodeFields)
-  rawNodeFields.backgroundPaints = backgrounds.map((fill) => fillToKiwiPaint(fill))
+  rawNodeFields.backgroundPaints = backgrounds.map((fill) => ({
+    type: fill.type,
+    opacity: fill.opacity,
+    visible: fill.visible,
+    blendMode: fill.blendMode ?? 'NORMAL',
+    color: { ...fill.color, a: 'a' in fill.color ? fill.color.a : 1 }
+  }))
   if (backgrounds[0]) rawNodeFields.backgroundColor = structuredClone(backgrounds[0].color)
-  return {
+  const source: SceneNode['source'] = {
     ...structuredClone(page.source),
     fig: { ...structuredClone(page.source.fig), rawNodeFields }
   }
+  graph.updateNode(page.id, { source })
 }

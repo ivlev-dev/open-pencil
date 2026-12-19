@@ -1,19 +1,14 @@
-import {
-  createFigDocumentSession,
-  figCheckpointRecords,
-  type FigSessionCheckpoint,
-  type SavedVariant
-} from '@open-pencil/fig'
+import type { createFigDocumentSession, FigSessionCheckpoint, SavedVariant } from '@open-pencil/fig'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 import { figArchive } from '#core/kiwi/fig/session/archive/access'
-import { readerSessionOptions, type FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
+import type { FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
 
 /**
  * Per-graph reader state: the archive bytes, the live session or its checkpoint, and the
  * records that session skipped. Page population, diagnostics and recovery all read it.
  */
-interface ReaderState {
+export interface ReaderState {
   /** The archive, until every page is in the graph and nothing is left to read from it. */
   bytes?: ArrayBuffer
   checkpoint?: FigSessionCheckpoint
@@ -23,9 +18,21 @@ interface ReaderState {
   /** Every page is loaded and the reader released; only the diagnostics remain. */
   complete?: true
 }
+
 const states = new WeakMap<SceneGraph, ReaderState>()
 /** Stops the population worker loading this graph's pages, while one does. */
 const workerStops = new WeakMap<SceneGraph, () => void>()
+
+/** The reader state of `graph`, when one is open. */
+export function readerState(graph: SceneGraph): ReaderState | undefined {
+  return states.get(graph)
+}
+
+/** Stops the population worker loading this graph's pages, as a reader on this thread does. */
+export function stopReaderWorker(graph: SceneGraph): void {
+  workerStops.get(graph)?.()
+  workerStops.delete(graph)
+}
 
 /**
  * Registers how to stop the population worker loading `graph`'s pages. Both readers would name
@@ -45,7 +52,7 @@ export function registerReaderRecovery(
 
 export function registerReaderSession(
   bytes: ArrayBuffer,
-  session: ReturnType<typeof createFigDocumentSession>,
+  session: NonNullable<ReaderState['session']>,
   diagnostics: FigReaderDiagnostic[] = []
 ): void {
   states.set(session.graph, { bytes, session, diagnostics })
@@ -83,6 +90,7 @@ export async function pendingReaderPageOfNode(
   const checkpoint = readerCheckpoint(graph)
   if (!archive || !checkpoint || states.get(graph)?.complete) return null
   const [pageGuid] = await archive.recordPages([nodeId])
+  const { figCheckpointRecords } = await import('@open-pencil/fig')
   const pageId = pageGuid ? figCheckpointRecords(checkpoint).get(pageGuid) : undefined
   return pageId && isReaderPagePending(graph, pageId) ? pageId : null
 }
@@ -97,25 +105,13 @@ export function hasReaderSession(graph: SceneGraph): boolean {
   return states.has(graph)
 }
 
-export function populateFigPage(graph: SceneGraph, pageId: string): boolean {
-  return isReaderPagePending(graph, pageId) ? recoverReaderPage(graph, pageId) : false
-}
-
-export function populateAllFigPages(graph: SceneGraph): boolean {
-  let changed = false
-  for (const page of graph.getPages()) {
-    if (populateFigPage(graph, page.id)) changed = true
-  }
-  return changed
-}
-
 /**
  * Drop the session and the archive once every page is in the graph, internal ones included, which
  * the first full save loads. The session keeps every record of the file decoded, which for a
  * large design kit is gigabytes, and no page is pending. The checkpoint stays: it says which
  * record each layer came from, which saving only the changed records still reads.
  */
-function releaseLoadedReader(state: ReaderState): void {
+export function releaseLoadedReader(state: ReaderState): void {
   const session = state.session
   if (!session?.pages.every((page) => session.loadedPageIds.has(page.id))) return
   state.checkpoint = session.checkpoint()
@@ -155,31 +151,6 @@ export function hasPendingReaderPages(graph: SceneGraph): boolean {
   return !session || !session.pages.every((page) => session.loadedPageIds.has(page.id))
 }
 
-/**
- * Load the pages the document has not loaded into `target`, a copy of it, for an export. Returns
- * where that reader stands, which names the record each layer of the copy came from.
- */
-export function populateReaderExport(
-  source: SceneGraph,
-  target: SceneGraph
-): FigSessionCheckpoint | undefined {
-  const state = states.get(source)
-  if (!state || state.complete) return undefined
-  const live = state.session
-  // Every page is already in the graph the target was copied from.
-  if (live?.pages.every((page) => live.loadedPageIds.has(page.id))) return undefined
-  const checkpoint = live?.checkpoint() ?? state.checkpoint
-  if (!checkpoint || !state.bytes) throw new Error('Missing reader checkpoint')
-  const session = createFigDocumentSession(state.bytes, readerSessionOptions(state.diagnostics), {
-    graph: target,
-    checkpoint
-  })
-  // Export must include internal content too, not just the dependency closure needed
-  // for visible pages. Loading happens on the isolated target, never the live graph.
-  for (const page of session.pages) session.loadPage(page.id)
-  return session.checkpoint()
-}
-
 export function updateReaderRecovery(graph: SceneGraph, checkpoint: FigSessionCheckpoint): void {
   const state = states.get(graph)
   if (state && !state.session) state.checkpoint = checkpoint
@@ -188,40 +159,6 @@ export function updateReaderRecovery(graph: SceneGraph, checkpoint: FigSessionCh
 export function releaseReaderRecovery(graph: SceneGraph): void {
   states.delete(graph)
   workerStops.delete(graph)
-}
-
-/**
- * The live session on this thread, opened from the checkpoint. The worker stops loading first:
- * both readers would carry on from that checkpoint and give the layers they build the same IDs.
- */
-function liveReaderSession(
-  graph: SceneGraph,
-  state: ReaderState
-): ReturnType<typeof createFigDocumentSession> {
-  workerStops.get(graph)?.()
-  workerStops.delete(graph)
-  if (!state.session) {
-    if (!state.checkpoint || !state.bytes) throw new Error('Missing reader checkpoint')
-    state.session = createFigDocumentSession(state.bytes, readerSessionOptions(state.diagnostics), {
-      graph,
-      checkpoint: state.checkpoint
-    })
-  }
-  return state.session
-}
-
-export function recoverReaderPage(graph: SceneGraph, pageId: string): boolean {
-  const state = states.get(graph)
-  if (!state) throw new Error('No reader recovery state')
-  if (state.complete) return false
-  const session = liveReaderSession(graph, state)
-  const page = session.pages.find((page) => session.graphPageId(page.id) === pageId)
-  if (!page) throw new Error(`Unknown graph page ${pageId}`)
-  const populated = !session.loadedPageIds.has(page.id)
-  // The layers come from the opened file, as they do through the population worker's delta.
-  graph.applyImportedStateDuring(() => session.loadPage(page.id))
-  releaseLoadedReader(state)
-  return populated
 }
 
 /**
@@ -238,32 +175,4 @@ export function savedReaderVariants(graph: SceneGraph, setId: string): readonly 
     return state.session.savedVariants(setId)
   }
   return state.checkpoint?.savedVariants?.find(([layerId]) => layerId === setId)?.[1] ?? []
-}
-
-/**
- * Build variants `savedReaderVariants` names, from the opened file, as a page load would.
- * Returns whether they are built: none is when one of them needs a layer the user deleted. When
- * `accept` throws once they are built, the load is undone and the error rethrown.
- */
-export function loadReaderVariants(
-  graph: SceneGraph,
-  variantIds: readonly string[],
-  accept?: () => void
-): boolean {
-  const state = states.get(graph)
-  if (!state || state.complete) {
-    return false
-  }
-  const session = liveReaderSession(graph, state)
-  return graph.applyImportedStateDuring(() => session.loadComponents(variantIds, accept))
-}
-
-/** `loadReaderVariants` for one variant, returning its layer once built. */
-export function loadReaderVariant(graph: SceneGraph, variantId: string): string | undefined {
-  // Built from the file, as a page loads, outside any edit open now, such as a script's tool
-  // call: undoing that edit would remove the variant while the reader still counts it built.
-  if (!graph.runOutsideEdits(() => loadReaderVariants(graph, [variantId]))) {
-    return undefined
-  }
-  return states.get(graph)?.session?.layerOf(variantId)
 }

@@ -11,7 +11,7 @@ import type { Vector } from '@open-pencil/scene-graph/primitives'
 import { BLACK, PEN_CLOSE_MIN_POINTS } from '#core/constants'
 import { createVectorFromNetwork, type CreateShape } from '#core/editor/shapes/vector'
 import type { EditorContext, ResumedPath } from '#core/editor/types'
-import { vectorChangesFromPagePath } from '#core/vector'
+import { vectorChangesFromPagePath } from '#core/vector/placement'
 
 import { createPenGesture } from './gesture'
 import { createPenHistory } from './history'

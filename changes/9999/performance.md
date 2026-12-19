@@ -3,3 +3,4 @@
 - Editing large documents is more responsive: hit testing, creating and cloning layers, undo and redo, and auto layout run noticeably faster.
 - Panning, zooming, and hovering in large documents stays smooth, and the layers tree, the minimap, and selecting many layers at once keep up without stutter.
 - Selecting layers and changing their properties in panels no longer triggers extra redraws or copies of document data, so the interface reacts immediately.
+- Importing `@open-pencil/core` and creating an editor loads fewer modules and starts faster: `.fig`, design JSX, DOM/CSS, HTML engine, Markdown, icon, web-font, and vectorization code now load only when first used.

@@ -1,6 +1,6 @@
 import { Chat } from '@ai-sdk/vue'
 import type { ChatTransport, FinishReason, UIMessage } from 'ai'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 
 import { acpAgentFor, AI_PROVIDERS } from '@open-pencil/core/constants'
@@ -13,7 +13,7 @@ import type { HarnessAuth } from '@/app/ai/agents/pi/process'
 import { readPiAccount } from '@/app/ai/agents/pi/settings'
 import { agentWorkspace } from '@/app/ai/agents/setup/native'
 import { AgentSetupError, assertAgentReady } from '@/app/ai/agents/setup/readiness'
-import { noteReplyEnded } from '@/app/ai/chat/attention'
+import { noteChatWorking, noteReplyEnded } from '@/app/ai/chat/attention'
 import { classifyAIChatError, type AIChatFailure } from '@/app/ai/chat/failure'
 import { notifyPermissionWaiting, notifyReplyEnded } from '@/app/ai/chat/notifications'
 import type { ChatQueue } from '@/app/ai/chat/queue'
@@ -183,6 +183,7 @@ export function createChatSessionManager({
   let chatRevision = ''
   let chatIsHarness = false
   let chat: Chat<UIMessage> | null = null
+  let stopChatStatus: (() => void) | null = null
   let acpTransportInstance: { destroy(): Promise<void> } | null = null
   let harnessTransportInstance: Pick<HarnessChatTransport, 'stop' | 'compact'> | null = null
   /** The id the Pi agent's MCP calls carry, which ties them to this chat's document. */
@@ -465,6 +466,12 @@ export function createChatSessionManager({
             )
         }
       })
+      stopChatStatus?.()
+      stopChatStatus = watch(
+        () => created.status,
+        (status) => noteChatWorking(store, status === 'submitted' || status === 'streaming'),
+        { immediate: true }
+      )
       chat = created
       chatIsHarness = harness
       chatRevision = builtFrom(harness, startedAt)
@@ -473,6 +480,9 @@ export function createChatSessionManager({
   }
 
   async function resetChat() {
+    stopChatStatus?.()
+    stopChatStatus = null
+    noteChatWorking(store, false)
     await destroyAgentTransports()
     failure.value = null
     chat = null

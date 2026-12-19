@@ -1,7 +1,6 @@
 import { readMeshPaints } from '@open-pencil/scene-graph/mesh'
 
 import { drawNodeMeshFrames, nodesWithStaleMeshFrames } from '#core/canvas/mesh/frame'
-import { getCanvasKit } from '#core/canvaskit'
 import type { EditorContext } from '#core/editor/types'
 
 /** How long a layer must keep its mesh and size before its frame is drawn again. */
@@ -32,6 +31,7 @@ export function createMeshFrames(ctx: EditorContext) {
   }
 
   async function drawPending() {
+    const { getCanvasKit } = await import('#core/canvaskit')
     const ck = await getCanvasKit()
     for (const id of pending) {
       if (disposed) return

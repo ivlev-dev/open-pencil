@@ -34,8 +34,7 @@ export {
 export {
   isReaderPagePending as isFigPagePending,
   pendingReaderPageOfNode as pendingFigPageOfNode,
-  populateFigPage,
-  populateAllFigPages,
   readerDiagnostics
 } from '#core/kiwi/fig/session/document-state'
+export { populateFigPage, populateAllFigPages } from '#core/kiwi/fig/session/reader/session'
 export { stopFigReaderWorker } from '#core/kiwi/fig/population/client'

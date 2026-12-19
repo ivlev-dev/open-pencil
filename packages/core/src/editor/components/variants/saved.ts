@@ -4,11 +4,8 @@ import type { ComponentPropertyDefinition, SceneGraph, SceneNode } from '@open-p
 import { parseVariantName } from '@open-pencil/scene-graph/variant-name'
 
 import { createFigPopulationWorker } from '#core/kiwi/fig/population/client'
-import {
-  loadReaderVariant,
-  loadReaderVariants,
-  savedReaderVariants
-} from '#core/kiwi/fig/session/document-state'
+import { savedReaderVariants } from '#core/kiwi/fig/session/document-state'
+import { loadReaderVariant, loadReaderVariants } from '#core/kiwi/fig/session/reader/session'
 
 import { findExactVariant, getVariantDefinitions, getVariantOptions, variantValues } from './model'
 

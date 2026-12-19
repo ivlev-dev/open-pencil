@@ -1,10 +1,10 @@
 import type { HTMLEngine } from '@open-pencil/html-engine'
-import { createHTMLEngine } from '@open-pencil/html-engine/styles'
 
-import { hasStylesheet, withStylesheetStyles } from './sheets'
+import type { withStylesheetStyles } from './sheets'
 
 /** The engine SVG import styles stylesheets with, once loaded: one of its own, laid out at once. */
 let engine: HTMLEngine | null = null
+let applyStylesheets: typeof withStylesheetStyles | null = null
 let loading: Promise<void> | null = null
 
 /** The engine that applies SVG stylesheets, or null until `loadSVGStyles` has loaded it. */
@@ -25,7 +25,13 @@ export function loadSVGStyles(): Promise<void> {
 
 async function load(): Promise<void> {
   try {
-    engine = await createHTMLEngine()
+    const [{ createHTMLEngine }, sheets] = await Promise.all([
+      import('@open-pencil/html-engine/styles'),
+      import('./sheets')
+    ])
+    const created = await createHTMLEngine()
+    applyStylesheets = sheets.withStylesheetStyles
+    engine = created
   } catch {
     loading = null
   }
@@ -36,10 +42,11 @@ async function load(): Promise<void> {
  * is until then (`withStylesheetStyles`).
  */
 export function withLoadedStylesheets(markup: string): string {
-  return engine ? withStylesheetStyles(markup, engine) : markup
+  return engine && applyStylesheets ? applyStylesheets(markup, engine) : markup
 }
 
 /** Loads the engine when SVG markup has stylesheets for it to apply (`loadSVGStyles`). */
 export async function prepareSVGStyles(markup: string): Promise<void> {
+  const { hasStylesheet } = await import('./has-stylesheet')
   if (hasStylesheet(markup)) await loadSVGStyles()
 }

@@ -9,7 +9,7 @@ import { convertColor, fitsGamut, toExtendedSRGB } from '@open-pencil/scene-grap
 import type { Color } from '@open-pencil/scene-graph/primitives'
 import { MAX_FORMULA_DEPTH } from '@open-pencil/scene-graph/variables'
 
-import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds'
+import { getPageBackgrounds, pageSourceWithBackgrounds } from '#core/figma-api/page-backgrounds/raw'
 
 let editor: Editor
 

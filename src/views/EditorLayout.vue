@@ -1,24 +1,35 @@
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core'
-import { onMounted, onScopeDispose, onUnmounted, watch } from 'vue'
+import { defineAsyncComponent, onMounted, onScopeDispose, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { provideLibraryAssetSource } from '@open-pencil/vue/controls/library-assets'
 import { useMessages } from '@open-pencil/vue/i18n'
 
+import { setChatTransportOverride } from '@/app/ai/chat/transport-override'
+import { aiSetupDialogOpen } from '@/app/ai/models/settings/onboarding/dialog'
 import { watchCloudAISetup } from '@/app/ai/providers/openpencil/setup'
-import { makeFigmaFromStore } from '@/app/automation/bridge/figma-factory'
-import { createAutomationCommandHandlers } from '@/app/automation/bridge/handlers'
+import { exposeChatTransportOverride } from '@/app/browser-bridge'
+import { promptCampaign } from '@/app/campaigns'
 import { startCloud } from '@/app/cloud/integration'
 import { useAutosaveFeedback } from '@/app/document/autosave/feedback'
+import { closePrompt } from '@/app/document/close/prompt'
 import { useDocumentCloseProtection } from '@/app/document/close/use'
+import { openURLDialogOpen } from '@/app/document/io/url/dialog'
 import { endRecoverySession, startRecoverySession } from '@/app/document/recovery/session'
 import { provideEditorStore, useFollowingEditorStore } from '@/app/editor/active-store'
-import { useLibraryService } from '@/app/libraries'
+import {
+  libraryBrowserRequest,
+  libraryReviewRequest,
+  publishLibraryDialogOpen,
+  useLibraryService
+} from '@/app/libraries'
 import { watchLibraryMainComponents } from '@/app/libraries/main-component'
 import { libraryManagerOpen, libraryManagerSection } from '@/app/libraries/manager'
 import { watchLibraryUpdatesOnOpen } from '@/app/libraries/notice'
 import { offerCrashReports } from '@/app/reports/crash'
+import { reportDialogOpen } from '@/app/reports/state'
+import { settingsDialogOpen } from '@/app/settings/dialog'
 import {
   forgetFrozenSession,
   rememberFrozenSession,
@@ -33,25 +44,81 @@ import { toast } from '@/app/shell/ui'
 import { useRestartApprovals } from '@/app/shell/updater/approvals'
 import { scheduleStartupUpdateCheck } from '@/app/shell/updater/check'
 import { useWebUpdates } from '@/app/shell/updater/web'
-import { openSaveTo } from '@/app/storage/save-to/session'
+import { openSaveTo, saveToSession } from '@/app/storage/save-to/session'
 import { kickSyncEngine } from '@/app/storage/sync'
 import { activeTab, documentStores, prepareForReload } from '@/app/tabs'
-import CampaignPromptHost from '@/components/campaigns/CampaignPromptHost.vue'
+import { usageStatsPrompt } from '@/app/telemetry'
 import { CloudHosts } from '@/components/cloud/integration'
-import OpenURLDialog from '@/components/document/open-url/OpenURLDialog.vue'
-import UnsavedChangesDialog from '@/components/document/UnsavedChangesDialog.vue'
-import LibraryBrowserDialog from '@/components/libraries/browser/LibraryBrowserDialog.vue'
-import LibraryManagerDialog from '@/components/libraries/LibraryManagerDialog.vue'
-import PublishLibraryDialog from '@/components/libraries/PublishLibraryDialog.vue'
-import LibraryUpdateReviewDialog from '@/components/libraries/review/LibraryUpdateReviewDialog.vue'
-import ReportDialogHost from '@/components/reports/ReportDialogHost.vue'
-import SaveToHost from '@/components/save-to/SaveToHost.vue'
-import AISetupDialog from '@/components/settings/ai-setup/AISetupDialog.vue'
-import SettingsDialog from '@/components/settings/SettingsDialog.vue'
-import UsageStatsPrompt from '@/components/sharing/UsageStatsPrompt.vue'
 import AppShell from '@/components/shell/AppShell.vue'
 import AppToaster from '@/components/shell/AppToaster.vue'
 import VoiceCallAudio from '@/components/voice-call/VoiceCallAudio.vue'
+import { IS_BROWSER } from '@/constants'
+
+// Settings, the AI and library dialogs, and the small occasional dialogs load the first time one
+// opens; each group shares one lazy chunk.
+const loadSettingsDialog = () => import('./lazy-dialogs/settings')
+const loadLibraryDialogs = () => import('./lazy-dialogs/library')
+const loadMiscDialogs = () => import('./lazy-dialogs/misc')
+const CampaignPromptHost = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.CampaignPromptHost)
+)
+const OpenURLDialog = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.OpenURLDialog)
+)
+const UnsavedChangesDialog = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.UnsavedChangesDialog)
+)
+const LibraryBrowserDialog = defineAsyncComponent(() =>
+  loadLibraryDialogs().then((module) => module.LibraryBrowserDialog)
+)
+const LibraryManagerDialog = defineAsyncComponent(() =>
+  loadLibraryDialogs().then((module) => module.LibraryManagerDialog)
+)
+const PublishLibraryDialog = defineAsyncComponent(() =>
+  loadLibraryDialogs().then((module) => module.PublishLibraryDialog)
+)
+const LibraryUpdateReviewDialog = defineAsyncComponent(() =>
+  loadLibraryDialogs().then((module) => module.LibraryUpdateReviewDialog)
+)
+const ReportDialogHost = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.ReportDialogHost)
+)
+const SaveToHost = defineAsyncComponent(() => loadMiscDialogs().then((module) => module.SaveToHost))
+const AISetupDialog = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.AISetupDialog)
+)
+const SettingsDialog = defineAsyncComponent(() =>
+  loadSettingsDialog().then((module) => module.SettingsDialog)
+)
+const UsageStatsPrompt = defineAsyncComponent(() =>
+  loadMiscDialogs().then((module) => module.UsageStatsPrompt)
+)
+
+/** Mounts an overlay with its first opening and keeps it afterwards, so closing still animates. */
+function mountOnceOpen(source: () => unknown) {
+  const mounted = ref(Boolean(source()))
+  watch(
+    source,
+    (value) => {
+      if (value) mounted.value = true
+    },
+    { immediate: true }
+  )
+  return mounted
+}
+
+const settingsMounted = mountOnceOpen(() => settingsDialogOpen.value)
+const aiSetupMounted = mountOnceOpen(() => aiSetupDialogOpen.value)
+const saveToMounted = mountOnceOpen(() => saveToSession.value !== null)
+const unsavedMounted = mountOnceOpen(() => closePrompt.value !== null)
+const openURLMounted = mountOnceOpen(() => openURLDialogOpen.value)
+const libraryManagerMounted = mountOnceOpen(() => libraryManagerOpen.value)
+const libraryBrowserMounted = mountOnceOpen(() => libraryBrowserRequest.value !== null)
+const publishLibraryMounted = mountOnceOpen(() => publishLibraryDialogOpen.value)
+const libraryReviewMounted = mountOnceOpen(() => libraryReviewRequest.value !== null)
+const usageStatsMounted = mountOnceOpen(() => usageStatsPrompt.value !== null)
+const campaignMounted = mountOnceOpen(() => promptCampaign.value !== null)
+const reportMounted = mountOnceOpen(() => reportDialogOpen.value)
 
 /**
  * The editor app around its workspace: the services that run while it is open, such as Cloud
@@ -59,6 +126,7 @@ import VoiceCallAudio from '@/components/voice-call/VoiceCallAudio.vue'
  */
 const updates = useMessages('updates')
 const router = useRouter()
+if (IS_BROWSER) exposeChatTransportOverride(setChatTransportOverride)
 
 provideEditorStore(useFollowingEditorStore())
 provideLibraryAssetSource(useLibraryService().assetSource)
@@ -112,7 +180,16 @@ onMounted(() => {
     startCloud({
       leaveLinkAddress: () => router.isReady().then(() => router.replace('/')),
       saveTo: (store, serverId) => openSaveTo(store, { profileId: serverId }),
-      handleAutomationRequest: createAutomationCommandHandlers(makeFigmaFromStore).handleRequest
+      handleAutomationRequest: async (store, command, args, signal) => {
+        const { createAutomationCommandHandlers, makeFigmaFromStore } =
+          await import('@/app/automation/bridge/lazy')
+        return createAutomationCommandHandlers(makeFigmaFromStore).handleRequest(
+          store,
+          command,
+          args,
+          signal
+        )
+      }
     })
   )
   // Signing in to a Cloud plan with AI sets the models up, so nobody has to choose one.
@@ -124,19 +201,23 @@ onMounted(() => {
   <AppShell>
     <RouterView />
   </AppShell>
-  <SettingsDialog />
-  <AISetupDialog />
-  <SaveToHost />
+  <SettingsDialog v-if="settingsMounted" />
+  <AISetupDialog v-if="aiSetupMounted" />
+  <SaveToHost v-if="saveToMounted" />
   <CloudHosts />
-  <UnsavedChangesDialog />
-  <OpenURLDialog />
-  <LibraryManagerDialog v-model="libraryManagerOpen" :initial-section="libraryManagerSection" />
-  <LibraryBrowserDialog />
-  <PublishLibraryDialog />
-  <LibraryUpdateReviewDialog />
-  <UsageStatsPrompt />
-  <CampaignPromptHost />
-  <ReportDialogHost />
+  <UnsavedChangesDialog v-if="unsavedMounted" />
+  <OpenURLDialog v-if="openURLMounted" />
+  <LibraryManagerDialog
+    v-if="libraryManagerMounted"
+    v-model="libraryManagerOpen"
+    :initial-section="libraryManagerSection"
+  />
+  <LibraryBrowserDialog v-if="libraryBrowserMounted" />
+  <PublishLibraryDialog v-if="publishLibraryMounted" />
+  <LibraryUpdateReviewDialog v-if="libraryReviewMounted" />
+  <UsageStatsPrompt v-if="usageStatsMounted" />
+  <CampaignPromptHost v-if="campaignMounted" />
+  <ReportDialogHost v-if="reportMounted" />
   <AppToaster />
   <VoiceCallAudio />
 </template>

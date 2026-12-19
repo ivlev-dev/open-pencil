@@ -1,6 +1,5 @@
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 
-import { buildFigmaClipboardHTML } from '#core/clipboard'
 import type { EditorContext } from '#core/editor/types'
 
 import {
@@ -53,6 +52,7 @@ export function createClipboardCopyActions(ctx: EditorContext) {
     const snapshot = captureClipboardSnapshot(ctx.graph, selectedNodes)
     if (options.properties) snapshot.properties = true
     const plainText = snapshot.nodes.map((node) => node.name).join('\n')
+    const { buildFigmaClipboardHTML } = await import('#core/clipboard')
     const html = await buildFigmaClipboardHTML(
       snapshot.nodes,
       graphForSnapshot(ctx, snapshot),

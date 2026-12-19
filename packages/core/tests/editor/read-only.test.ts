@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createEditor, executeAtomicTool, ReadOnlyDocumentError } from '@open-pencil/core'
+import { createEditor, ReadOnlyDocumentError } from '@open-pencil/core'
+import { executeAtomicTool } from '@open-pencil/core/editor/history/atomic-tool'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
 import { getNodeOrThrow } from '@open-pencil/test-support/assert'
@@ -50,7 +51,7 @@ describe('read-only documents', () => {
     expect(editor.graph.getPages()).toHaveLength(1)
   })
 
-  test('keeps selecting, moving around, and copying', () => {
+  test('keeps selecting, moving around, and copying', async () => {
     const { editor, rect } = setup()
     editor.setReadOnly(true)
 
@@ -59,7 +60,7 @@ describe('read-only documents', () => {
     expect([...editor.state.selectedIds]).toEqual([rect.id])
     editor.zoomToSelection()
     editor.pan(10, 10)
-    expect(editor.copySelectionAsJSX([rect.id])).toContain('Rect')
+    expect(await editor.copySelectionAsJSX([rect.id])).toContain('Rect')
     expect(editor.getNode(rect.id)?.name).toBe('Rect')
     // The unsaved-changes tracker asks this on every node event, read-only or not.
     expect(editor.isSyncingComponents()).toBe(false)

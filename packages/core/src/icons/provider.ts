@@ -1,11 +1,13 @@
-import { getIconData, iconToHTML, iconToSVG, type IconifyIcon } from '@iconify/utils'
+import type { IconifyIcon } from '@iconify/utils'
 import { chunk } from 'es-toolkit'
 
 import type { IconOptions } from '@open-pencil/scene-graph/icons'
 
-import { createIconifyAPIClient } from './api'
-import { buildIconData } from './artwork'
+import type { createIconifyAPIClient } from './api'
+import { parseIconName } from './name'
 import type { IconCollection, IconData, IconSearchResult } from './types'
+
+export { parseIconName } from './name'
 
 export interface IconSearchOptions {
   limit?: number
@@ -40,12 +42,7 @@ export interface IconProvider {
   browse(prefix: string): Promise<string[]>
 }
 
-/** `prefix:name` split, or null when the name has no set. */
-export function parseIconName(name: string): { prefix: string; iconName: string } | null {
-  const colon = name.indexOf(':')
-  if (colon <= 0 || colon === name.length - 1) return null
-  return { prefix: name.slice(0, colon), iconName: name.slice(colon + 1) }
-}
+type IconifyAPIClient = ReturnType<typeof createIconifyAPIClient>
 
 /** Names per request, so the query string of a long list stays well within URL limits. */
 const NAMES_PER_REQUEST = 100
@@ -54,7 +51,11 @@ const NAMES_PER_REQUEST = 100
  * Icons from the Iconify API, fetched one request per set and cached by name, so search
  * previews and placed icons share what was loaded.
  */
-export function createIconifyProvider(client = createIconifyAPIClient()): IconProvider {
+export function createIconifyProvider(providedClient?: IconifyAPIClient): IconProvider {
+  let client = providedClient
+  const api = async (): Promise<IconifyAPIClient> =>
+    (client ??= (await import('./api')).createIconifyAPIClient())
+
   /** Icons with their aliases and the set's defaults resolved, as Iconify draws them. */
   const entries = new Map<string, IconifyIcon>()
   const built = new Map<string, IconData>()
@@ -73,7 +74,8 @@ export function createIconifyProvider(client = createIconifyAPIClient()): IconPr
   const loading = new Map<string, Promise<void>>()
 
   async function request(prefix: string, iconNames: string[]): Promise<void> {
-    const collection = await client.fetchCollection(prefix, iconNames)
+    const collection = await (await api()).fetchCollection(prefix, iconNames)
+    const { getIconData } = await import('@iconify/utils')
     for (const iconName of iconNames) {
       // An alias may flip, turn, or resize its parent; a set may give every icon a box.
       const icon = getIconData(collection, iconName)
@@ -121,7 +123,9 @@ export function createIconifyProvider(client = createIconifyAPIClient()): IconPr
   }
 
   return {
-    search: (query, options) => client.search(query, options),
+    async search(query, options) {
+      return (await api()).search(query, options)
+    },
 
     async icons(names, size) {
       // Placing an icon reports the first failed request at once rather than placing fewer.
@@ -132,24 +136,36 @@ export function createIconifyProvider(client = createIconifyAPIClient()): IconPr
         const parsed = parseIconName(name)
         if (!entry || !parsed) continue
         const key = `${name}@${size}`
-        const icon = built.get(key) ?? buildIconData(entry, parsed.prefix, parsed.iconName, size)
-        built.set(key, icon)
+        let icon = built.get(key)
+        if (!icon) {
+          const { buildIconData } = await import('./artwork')
+          icon = buildIconData(entry, parsed.prefix, parsed.iconName, size)
+          built.set(key, icon)
+        }
         found.set(name, icon)
       }
       return found
     },
 
     collections() {
-      catalogue ??= remember(client.collections(), () => {
-        catalogue = null
-      })
+      if (!catalogue) {
+        catalogue = remember(
+          api().then((source) => source.collections()),
+          () => {
+            catalogue = null
+          }
+        )
+      }
       return catalogue
     },
 
     browse(prefix) {
       const cached = sets.get(prefix)
       if (cached) return cached
-      const listed = remember(client.collectionIcons(prefix), () => sets.delete(prefix))
+      const listed = remember(
+        api().then((source) => source.collectionIcons(prefix)),
+        () => sets.delete(prefix)
+      )
       sets.set(prefix, listed)
       return listed
     },
@@ -157,6 +173,7 @@ export function createIconifyProvider(client = createIconifyAPIClient()): IconPr
     async previews(names) {
       const settled = await Promise.allSettled(load(names))
       const failed = settled.find((result) => result.status === 'rejected')
+      const { iconToHTML, iconToSVG } = await import('@iconify/utils')
       const found = new Map<string, string>()
       for (const name of names) {
         const entry = entries.get(name)

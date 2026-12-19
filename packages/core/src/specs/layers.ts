@@ -1,9 +1,7 @@
 import type { ElementNode } from 'comark/core'
-import { diffArrays } from 'diff'
 import { compact, isEqual, pick } from 'es-toolkit'
 
-import { elementProps } from '@open-pencil/comark'
-import { Instance, instanceElementProps, type NestedRender } from '@open-pencil/design-jsx'
+import type { NestedRender } from '@open-pencil/design-jsx'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   specCodeFrameFields,
@@ -21,7 +19,6 @@ import {
 } from '@open-pencil/scene-graph/specs'
 import { appendAll } from '@open-pencil/std/arrays'
 
-import { renderTree } from '#core/design-jsx/renderer'
 import { codeText } from '#core/text/markdown/read'
 import { markdownAttribute, markdownChildren } from '#core/text/markdown/tree'
 
@@ -82,11 +79,21 @@ async function instanceLayer(
   graph: SceneGraph,
   spec: SceneNode,
   block: ParsedSpecBlock,
-  render: NestedRender = (tree, options) => renderTree(graph, tree, options)
+  render?: NestedRender
 ): Promise<SceneNode> {
   if (!block.node) return rawLayer(graph, spec, block)
   try {
-    const result = await render(Instance(elementProps(block.node)), {
+    const [{ elementProps }, { Instance }] = await Promise.all([
+      import('@open-pencil/comark'),
+      import('@open-pencil/design-jsx/spec')
+    ])
+    const nested: NestedRender =
+      render ??
+      ((tree, options) =>
+        import('#core/design-jsx/renderer').then(({ renderTree }) =>
+          renderTree(graph, tree, options)
+        ))
+    const result = await nested(Instance(elementProps(block.node)), {
       parentId: spec.id,
       deferLayout: true
     })
@@ -235,6 +242,7 @@ export async function drawSpecBlocks(
 ): Promise<void> {
   const spec = graph.getNode(specId)
   if (spec?.type !== 'SPEC') return
+  const { diffArrays } = await import('diff')
   const layers = graph.getChildren(spec.id)
   const changes = diffArrays(
     layers.map((layer) => blockKey(readSpecBlock(layer), layer)),
@@ -333,10 +341,15 @@ export function replaceSpecBlocks(
     const index = spec.childIds.indexOf(ids[0] ?? '')
     const run = spec.childIds.slice(index, index + ids.length)
     // A block changed meanwhile, as by a collaborator, keeps what it was changed to.
-    const changed = replaced.some(({ id, shown }) => {
+    let changed = false
+    for (const { id, shown } of replaced) {
+      if (shown === undefined) continue
       const layer = graph.getNode(id)
-      return shown !== undefined && (!layer || !isEqual(specBlockState(graph, layer), shown))
-    })
+      if (!layer || !isEqual(await specBlockState(graph, layer), shown)) {
+        changed = true
+        break
+      }
+    }
     if (index === -1 || !isEqual(run, ids) || changed)
       throw new Error('The spec changed before its blocks were replaced')
     const removed = compact(run.map((id) => graph.getNode(id)))
@@ -379,9 +392,11 @@ const TEXT_FIELDS = ['text', 'styleRuns', 'textParagraphs'] as const
  * What a block's layer shows, to tell whether it changed: an instance's `<Instance>` props, or
  * the words and styles of its text; null for none.
  */
-export function specBlockState(graph: SceneGraph, layer: SceneNode): unknown {
-  if (readSpecBlock(layer)?.kind === 'instance' && layer.type === 'INSTANCE')
+export async function specBlockState(graph: SceneGraph, layer: SceneNode): Promise<unknown> {
+  if (readSpecBlock(layer)?.kind === 'instance' && layer.type === 'INSTANCE') {
+    const { instanceElementProps } = await import('@open-pencil/design-jsx/spec')
     return instanceElementProps(graph, layer)
+  }
   const text = typedText(graph, layer)
   return text ? pick(text, TEXT_FIELDS) : null
 }
@@ -391,11 +406,12 @@ export function specBlockState(graph: SceneGraph, layer: SceneNode): unknown {
  * props it renders from, named as the block named them, without the name every instance of its
  * component starts with. Null when some cannot be written.
  */
-function instanceAttributes(
+async function instanceAttributes(
   graph: SceneGraph,
   instance: SceneNode,
   written: Record<string, unknown>
-): Record<string, unknown> | null {
+): Promise<Record<string, unknown> | null> {
+  const { instanceElementProps } = await import('@open-pencil/design-jsx/spec')
   const props = instanceElementProps(graph, instance)
   if (!props) return null
   const { name, of, ...rest } = props
@@ -408,14 +424,15 @@ function instanceAttributes(
  * An instance block's tree from its instance as it stands, or null while it draws what its
  * Markdown says, which then stays as written.
  */
-function editedInstance(
+async function editedInstance(
   graph: SceneGraph,
   layer: SceneNode,
   node: ElementNode
-): ElementNode | null {
+): Promise<ElementNode | null> {
   if (layer.type !== 'INSTANCE') return null
+  const { elementProps } = await import('@open-pencil/comark')
   const written = elementProps(node)
-  const attributes = instanceAttributes(graph, layer, written)
+  const attributes = await instanceAttributes(graph, layer, written)
   if (!attributes || isEqual(attributes, written)) return null
   // Comark writes each as the attribute syntax fits it: inline, or a YAML block of props.
   return [node[0], attributes, ...markdownChildren(node)]
@@ -429,12 +446,12 @@ function drawsAs(text: SceneNode, fields: Partial<SceneNode>): boolean {
  * The tree an edited block writes back, or null while its text still draws what its Markdown
  * says, which then stays as written.
  */
-function editedTree(
+async function editedTree(
   graph: SceneGraph,
   layer: SceneNode,
   block: SpecBlock,
   node: ElementNode
-): ElementNode | null {
+): Promise<ElementNode | null> {
   if (block.kind === 'instance') return editedInstance(graph, layer, node)
   const text = typedText(graph, layer)
   if (!text) return null
@@ -492,7 +509,7 @@ async function writtenMarkdown(
 ): Promise<string> {
   // A raw block shows its Markdown as written, so what is typed into it is its Markdown.
   if (block.kind === 'raw' && layer.type === 'TEXT') return layer.text
-  const edited = node ? editedTree(graph, layer, block, node) : null
+  const edited = node ? await editedTree(graph, layer, block, node) : null
   if (!edited) return block.source
   return rewrittenBlockMarkdown(edited, block.source)
 }
@@ -553,7 +570,7 @@ export function recordBlockMarkdown(graph: SceneGraph, layer: SceneNode, source:
 export async function redrawSpecBlock(
   graph: SceneGraph,
   layer: SceneNode,
-  write: (draw: () => void) => void = (draw) => draw()
+  write: (draw: () => void) => void | Promise<void> = (draw) => draw()
 ): Promise<boolean> {
   const block = readSpecBlock(layer)
   if (!block) return false
@@ -564,30 +581,12 @@ export async function redrawSpecBlock(
     const text = typedText(graph, current)
     const code = codeText(node)
     if (!text || text.text === code) return false
-    write(() => graph.updateNode(text.id, { text: code }))
+    await write(() => graph.updateNode(text.id, { text: code }))
     return true
   }
   if (!SPEC_PROSE_KINDS.has(block.kind) || current.type !== 'TEXT') return false
   const fields = proseFields(node, specTokenSegments(graph, current.parentId ?? current.id))
   if (drawsAs(current, fields)) return false
-  write(() => graph.updateNode(current.id, pick(fields, TEXT_FIELDS)))
+  await write(() => graph.updateNode(current.id, pick(fields, TEXT_FIELDS)))
   return true
-}
-
-/**
- * Draws `layer`'s static block again as a new layer in its place, as a token table does once the
- * collection it names appears or goes; null for an instance block, which loads what it draws.
- */
-export function replaceBlockLayer(
-  graph: SceneGraph,
-  spec: SceneNode,
-  layer: SceneNode,
-  block: ParsedSpecBlock
-): SceneNode | null {
-  const index = spec.childIds.indexOf(layer.id)
-  const fresh = appendSpecBlock(graph, spec, block)
-  if (!fresh) return null
-  graph.insertChildAt(fresh.id, spec.id, index)
-  graph.deleteNode(layer.id)
-  return fresh
 }

@@ -9,21 +9,7 @@ import { inlineStyles, isElement } from '#core/icons/svg/presentation'
 import { parseSVGDocument } from '#core/io/formats/svg/document'
 
 import { artworkColor, SVG_STYLE_PROPERTIES, withComputedPaint } from './computed'
-
-function isStylesheet(element: Element): boolean {
-  return element.localName === 'style'
-}
-
-/** The `<style>` elements of an SVG, in document order. */
-function stylesheets(root: Element): Element[] {
-  return Array.from(root.getElementsByTagName('*')).filter(isStylesheet)
-}
-
-/** Whether SVG markup holds a `<style>` element, whose rules only a CSS engine applies. */
-export function hasStylesheet(markup: string): boolean {
-  const root = parseSVGDocument(markup)?.documentElement
-  return root ? stylesheets(root).length > 0 : false
-}
+import { stylesheets } from './has-stylesheet'
 
 /**
  * An SVG element as the engine lays it out: its attributes, inline style, elements, and text, its

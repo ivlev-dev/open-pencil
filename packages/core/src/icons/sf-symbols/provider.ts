@@ -5,8 +5,9 @@ import type { IconOptions } from '@open-pencil/scene-graph/icons'
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path'
 
 import { tintedIconPath } from '#core/icons/artwork'
+import { parseIconName } from '#core/icons/name'
 import { resolveIconOptions } from '#core/icons/options'
-import { parseIconName, type IconProvider } from '#core/icons/provider'
+import type { IconProvider } from '#core/icons/provider'
 import type {
   IconCollection,
   IconData,

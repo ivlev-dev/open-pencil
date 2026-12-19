@@ -1,12 +1,4 @@
-import {
-  figArchiveComponentUsePages,
-  figArchiveRecordPages,
-  patchFigArchive,
-  type FigArchiveRecordInfo,
-  type FigPatchedArchiveInput,
-  type FigRecordPatch
-} from '@open-pencil/fig'
-import { loadFigDataCompressor } from '@open-pencil/kiwi/fig/container'
+import type { FigArchiveRecordInfo, FigPatchedArchiveInput, FigRecordPatch } from '@open-pencil/fig'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { randomHex } from '@open-pencil/std/random'
 
@@ -55,11 +47,24 @@ export function createFigArchiveOperations(bytes: ArrayBuffer, info: () => FigAr
   return {
     original: () => new Uint8Array(bytes.slice(0)),
     info,
-    componentPages: (componentIds: string[]) => figArchiveComponentUsePages(bytes, componentIds),
-    recordPages: (recordIds: string[]) =>
-      figArchiveRecordPages(bytes, recordIds).map((pageId) => pageId ?? null),
-    patch: async (patch: FigRecordPatch, input: FigPatchedArchiveInput) =>
-      patchFigArchive(bytes, patch, input, await loadFigDataCompressor(input.compressionLevel))
+    componentPages: async (componentIds: string[]) =>
+      (await import('@open-pencil/fig')).figArchiveComponentUsePages(bytes, componentIds),
+    recordPages: async (recordIds: string[]) =>
+      (await import('@open-pencil/fig'))
+        .figArchiveRecordPages(bytes, recordIds)
+        .map((pageId) => pageId ?? null),
+    patch: async (patch: FigRecordPatch, input: FigPatchedArchiveInput) => {
+      const [{ patchFigArchive }, { loadFigDataCompressor }] = await Promise.all([
+        import('@open-pencil/fig'),
+        import('@open-pencil/kiwi/fig/container')
+      ])
+      return patchFigArchive(
+        bytes,
+        patch,
+        input,
+        await loadFigDataCompressor(input.compressionLevel)
+      )
+    }
   }
 }
 

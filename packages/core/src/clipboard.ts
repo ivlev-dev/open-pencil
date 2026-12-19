@@ -15,7 +15,7 @@ import {
   makeCanvasNodeChange
 } from '@open-pencil/fig/node-change'
 import type { GUID } from '@open-pencil/kiwi/fig'
-import { initCodec, type NodeChange as KiwiNodeChange } from '@open-pencil/kiwi/fig/codec'
+import type { NodeChange as KiwiNodeChange } from '@open-pencil/kiwi/fig/codec'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import {
   collectionAssetKey,
@@ -46,10 +46,6 @@ import { prepareClipboardImport } from './clipboard/fig-import'
 import { withFigExportRuntime } from './io/formats/fig/export/runtime'
 import { buildFontDigestMap } from './kiwi/fig/node-change/font/digests'
 import { cloneSceneGraphForFigExport } from './kiwi/fig/parse/transfer'
-
-export async function prefetchFigmaSchema(): Promise<void> {
-  await initCodec()
-}
 
 export function importClipboardNodes(
   nodeChanges: KiwiNodeChange[],

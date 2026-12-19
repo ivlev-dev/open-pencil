@@ -7,7 +7,7 @@ import { HEAVY_TEST_TIMEOUT_MS, runsHeavyTests } from '@open-pencil/test-support
 import { readFixtureArrayBuffer } from '@open-pencil/test-support/paths'
 
 import { readerDiagnostics, registerReaderSession } from '#core/kiwi/fig/session/document-state'
-import { openReaderSession } from '#core/kiwi/fig/session/reader'
+import { openReaderSession } from '#core/kiwi/fig/session/reader/index'
 
 // Each full material3.fig graph takes gigabytes, and the collector does not run on its own
 // between steps, so release them explicitly.

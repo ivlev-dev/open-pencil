@@ -3,7 +3,7 @@ import { useElementSize } from '@vueuse/core'
 import { clamp } from 'es-toolkit'
 import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from 'reka-ui'
 import { tv } from 'tailwind-variants'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, useTemplateRef, watch } from 'vue'
 
 import { resolveEditorProfile } from '@open-pencil/core'
 import { formatShortcut } from '@open-pencil/vue/editor/commands'
@@ -24,7 +24,6 @@ import { appMenuShortcut } from '@/app/shell/menu/shortcut'
 import { remToPx } from '@/app/shell/root-font-size'
 import type { Tab } from '@/app/tabs'
 import CanvasSplitRoot from '@/components/canvas/CanvasSplitRoot.vue'
-import FloatingChat from '@/components/chat/FloatingChat.vue'
 import CollabPanel from '@/components/collab-panel/CollabPanel.vue'
 import ActiveRoomOverlay from '@/components/collab-room/ActiveRoomOverlay.vue'
 import { useRoomActions } from '@/components/collab-room/useRoomActions'
@@ -33,20 +32,32 @@ import EditorCanvas from '@/components/EditorCanvas.vue'
 import FontStatusBanner from '@/components/font-status/FontStatusBanner.vue'
 import LayersPanel from '@/components/LayersPanel.vue'
 import LibraryStatusBanner from '@/components/library-status/LibraryStatusBanner.vue'
-import MobileDrawer from '@/components/MobileDrawer.vue'
-import MobileHud from '@/components/MobileHud/MobileHud.vue'
-import MotionTimeline from '@/components/motion/timeline/MotionTimeline.vue'
 import PropertiesPanel from '@/components/PropertiesPanel.vue'
 import PresentButton from '@/components/slides/present/PresentButton.vue'
-import PresentView from '@/components/slides/present/PresentView.vue'
-import SlideNotes from '@/components/slides/SlideNotes.vue'
-import StatusesDialog from '@/components/statuses/StatusesDialog.vue'
 import EditorToolbar from '@/components/toolbar/EditorToolbar.vue'
 import IconButton from '@/components/ui/button/IconButton.vue'
-import VariablesDialog from '@/components/variables/VariablesDialog.vue'
 import splitterTheme from '@/theme/splitter'
 
 import WorkspacePill from './WorkspacePill.vue'
+
+// Overlays and panels that appear only after an interaction share a lazy chunk per kind.
+const loadOverlays = () => import('./lazy-overlays')
+const loadMobile = () => import('./lazy-mobile')
+const loadChat = () => import('@/components/chat/lazy')
+const FloatingChat = defineAsyncComponent(() => loadChat().then((module) => module.FloatingChat))
+const MotionTimeline = defineAsyncComponent(() =>
+  loadOverlays().then((module) => module.MotionTimeline)
+)
+const PresentView = defineAsyncComponent(() => loadOverlays().then((module) => module.PresentView))
+const SlideNotes = defineAsyncComponent(() => loadOverlays().then((module) => module.SlideNotes))
+const StatusesDialog = defineAsyncComponent(() =>
+  loadOverlays().then((module) => module.StatusesDialog)
+)
+const VariablesDialog = defineAsyncComponent(() =>
+  loadOverlays().then((module) => module.VariablesDialog)
+)
+const MobileDrawer = defineAsyncComponent(() => loadMobile().then((module) => module.MobileDrawer))
+const MobileHud = defineAsyncComponent(() => loadMobile().then((module) => module.MobileHud))
 
 const showChrome = appRuntimeConfig.showChrome
 /**
@@ -57,6 +68,20 @@ const showChrome = appRuntimeConfig.showChrome
 const { tab } = defineProps<{ tab: Tab }>()
 const store = tab.store
 provideTabEditorStore(store)
+const variablesMounted = ref(store.state.variablesOpen)
+watch(
+  () => store.state.variablesOpen,
+  (open) => {
+    if (open) variablesMounted.value = true
+  }
+)
+const statusesMounted = ref(store.state.statusesOpen)
+watch(
+  () => store.state.statusesOpen,
+  (open) => {
+    if (open) statusesMounted.value = true
+  }
+)
 const { isMobile } = useViewportKind()
 /** Whether the AI chat floats over the canvas while the panels are hidden; Toggle AI chat opens it too. */
 const floatingChat = floatingChatOpen(store)
@@ -329,7 +354,7 @@ const { pending: roomPending } = useRoomActions()
   </div>
 
   <PresentView v-if="store.state.presentation" />
-  <VariablesDialog />
-  <StatusesDialog />
+  <VariablesDialog v-if="variablesMounted" />
+  <StatusesDialog v-if="statusesMounted" />
   <CommentDeleteDialog />
 </template>

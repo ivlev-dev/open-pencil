@@ -1,6 +1,5 @@
 import type { Ref } from 'vue'
 
-import { openTourFromMenu } from '@/app/demo/document'
 import { donate } from '@/app/donation'
 import { openReportDialog, REPORTS_ENABLED } from '@/app/reports/state'
 import { APP_VERSION } from '@/app/runtime/version'
@@ -54,7 +53,9 @@ export function createHelpMenuActions(updates: Ref<UpdaterMessages>): Record<str
     'help-docs': () => open(DOCS_URL),
     'help-shortcuts': () => open(KEYBOARD_SHORTCUTS_URL),
     'help-whats-new': () => open(releaseNotesURL(APP_VERSION)),
-    'open-tour': openTourFromMenu,
+    'open-tour': () => {
+      void import('@/app/demo/document').then(({ openTourFromMenu }) => openTourFromMenu())
+    },
     'check-updates': () => void checkForAppUpdate({ messages: updates }),
     'report-problem': reportProblem,
     diagnostics: () => openSettingsDialog('diagnostics'),

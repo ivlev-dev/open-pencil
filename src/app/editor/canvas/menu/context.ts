@@ -88,7 +88,9 @@ function copyAction(
     case 'copy-as-png':
       return runAsync(actions.copyAsPNG)
     case 'copy-as-jsx':
-      return runAsync(() => actions.clipboardWrite(editor.copySelectionAsJSX(actions.ids()), 'JSX'))
+      return runAsync(async () =>
+        actions.clipboardWrite(await editor.copySelectionAsJSX(actions.ids()), 'JSX')
+      )
     case 'copy-as-markdown':
       return runAsync(async () =>
         actions.clipboardWrite(await selectedSpecsMarkdown(editor, actions.ids()), 'Markdown')

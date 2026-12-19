@@ -1,4 +1,4 @@
-import { preprocessForVectorize, svgToVectorPaths } from '@open-pencil/core/vector'
+import { preprocessForVectorize, svgToVectorPaths } from '@open-pencil/core/vector/vectorize'
 import type { Fill, SceneNode } from '@open-pencil/scene-graph'
 
 import type { EditorStore } from '@/app/editor/active-store'

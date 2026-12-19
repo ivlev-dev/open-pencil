@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, shallowRef, triggerRef, watch, type ComputedRef } from 'vue'
 
-import type { LayerThumbnail, LayerThumbnailRequest } from '@open-pencil/core'
+import type { LayerThumbnail, LayerThumbnailRequest } from '@open-pencil/core/editor/thumbnails'
 
 import type { EditorStore } from '@/app/editor/active-store'
 import { paintThumbnail } from '@/app/editor/thumbnails/paint'

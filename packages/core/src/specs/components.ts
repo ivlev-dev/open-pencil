@@ -1,7 +1,7 @@
 import { sortBy } from 'es-toolkit'
 
-import { elementProps } from '@open-pencil/comark'
-import { componentReferences, Instance, type TreeNode } from '@open-pencil/design-jsx'
+import type { TreeNode } from '@open-pencil/design-jsx'
+import { componentReferences } from '@open-pencil/design-jsx/spec'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 import { parseSpecBlocks } from './parse'
@@ -36,6 +36,11 @@ export function specComponents(graph: SceneGraph): SpecComponent[] {
 /** The `<Instance>` elements a spec's instance blocks render as. */
 export async function specInstanceElements(markdown: string): Promise<TreeNode[]> {
   const blocks = await parseSpecBlocks(markdown)
+  if (!blocks.some((block) => block.kind === 'instance' && block.node)) return []
+  const [{ elementProps }, { Instance }] = await Promise.all([
+    import('@open-pencil/comark'),
+    import('@open-pencil/design-jsx/spec')
+  ])
   return blocks.flatMap((block) =>
     block.kind === 'instance' && block.node ? [Instance(elementProps(block.node))] : []
   )

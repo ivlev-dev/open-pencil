@@ -2,7 +2,7 @@ import { useEventListener } from '@vueuse/core'
 
 import { IS_BROWSER } from '@open-pencil/core/constants'
 
-import { overrideDocumentChatTransports, settleDocumentChats } from '@/app/ai/chat/document'
+import { settleDocumentChats } from '@/app/ai/chat/document'
 import { propertiesTab } from '@/app/ai/chat/panel'
 import {
   apiKeyStatus,
@@ -18,7 +18,6 @@ import {
   resolveAPIKey,
   setAPIKey
 } from '@/app/ai/chat/storage'
-import { exposeChatTransportOverride } from '@/app/browser-bridge'
 import {
   pexelsKeyStatus,
   unsplashKeyStatus,
@@ -40,10 +39,6 @@ if (IS_BROWSER) {
     // A page kept for back navigation comes back with its chat.
     if (!event.persisted) void settleDocumentChats(true)
   })
-}
-
-if (IS_BROWSER) {
-  exposeChatTransportOverride(overrideDocumentChatTransports)
 }
 
 export function useAIChat() {

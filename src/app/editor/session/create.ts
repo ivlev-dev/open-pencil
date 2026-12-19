@@ -1,6 +1,7 @@
 import { shallowReactive } from 'vue'
 
-import { createEditor, LayerThumbnails } from '@open-pencil/core'
+import { createEditor } from '@open-pencil/core'
+import { LayerThumbnails } from '@open-pencil/core/editor/thumbnails'
 import { BUILTIN_IO_FORMATS, IORegistry } from '@open-pencil/core/io'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { createDeferred } from '@open-pencil/std/async'

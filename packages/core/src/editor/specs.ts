@@ -8,21 +8,19 @@ import { layerEditRefusal } from '#core/editor/read-only'
 import type { EditorContext } from '#core/editor/types'
 import { pushCreatedSubtreesUndo } from '#core/editor/undo'
 import { resolveEditorProfile } from '#core/editor/views'
-import { designSpecMarkdown } from '#core/io/formats/design-md/live'
 import {
   appendSpecBlock,
   assertSpecMarkdownLength,
   blockLayerMarkdown,
-  createSpecNode,
-  parseSpecBlocks,
   queueSpecBlocks,
   readSpecMarkdown,
   recordBlockMarkdown,
   redrawSpecBlock,
-  rebaseEdit,
   specBlockOf,
   specBlockState
-} from '#core/specs'
+} from '#core/specs/layers'
+import { createSpecNode } from '#core/specs/node'
+import { parseSpecBlocks } from '#core/specs/parse'
 
 import { recordEditAsync } from './history/edit'
 
@@ -68,15 +66,17 @@ export function createSpecMarkdownRecorder(ctx: EditorContext) {
     if (!layer) return
     recording.set(layerId, (recording.get(layerId) ?? 0) + 1)
     try {
-      const shown = specBlockState(graph, layer)
+      const shown = await specBlockState(graph, layer)
       const base = bases.get(layerId) ?? readSpecBlock(layer)?.source ?? ''
       const typed = await blockLayerMarkdown(graph, layer)
       const current = graph.getNode(layerId)
       // A block changed again meanwhile was scheduled again, and that pass records it.
-      if (ctx.graph !== graph || !current || !isEqual(specBlockState(graph, current), shown)) return
+      if (ctx.graph !== graph || !current || !isEqual(await specBlockState(graph, current), shown))
+        return
       // A collaborator's typing that arrived meanwhile stays: the typing here is made again on it,
       // and the block draws both once this pass ends.
       const arrived = readSpecBlock(current)?.source ?? base
+      const { rebaseEdit } = await import('#core/specs/merge')
       const source = rebaseEdit(base, typed, arrived)
       graph.runOutsideEdits(() => recordBlockMarkdown(graph, current, source))
       bases.delete(layerId)
@@ -107,10 +107,10 @@ export function createSpecMarkdownRecorder(ctx: EditorContext) {
       waiting.add(layerId)
       return
     }
-    const shown = specBlockState(graph, layer)
-    const changed = await redrawSpecBlock(graph, layer, (draw) => {
+    const shown = await specBlockState(graph, layer)
+    const changed = await redrawSpecBlock(graph, layer, async (draw) => {
       const current = graph.getNode(layerId)
-      if (typing(layerId) || !current || !isEqual(specBlockState(graph, current), shown)) {
+      if (typing(layerId) || !current || !isEqual(await specBlockState(graph, current), shown)) {
         waiting.add(layerId)
         return
       }
@@ -234,8 +234,11 @@ export function createSpecActions(
     const graph = ctx.graph
     assertSpecMarkdownLength(markdown)
     // A DESIGN.md spec keeps its tokens in its front matter.
+    const designSpecMarkdown = designSystem
+      ? (await import('#core/io/formats/design-md/live')).designSpecMarkdown
+      : null
     const blocks = await parseSpecBlocks(
-      designSystem ? await designSpecMarkdown(graph, markdown, name ?? 'Design') : markdown
+      designSpecMarkdown ? await designSpecMarkdown(graph, markdown, name ?? 'Design') : markdown
     )
     assertStillEditable(graph)
     const spec = await recordEditAsync(
@@ -273,7 +276,11 @@ export function createSpecActions(
     if (spec?.type !== 'SPEC' || isDesignSystemSpec(spec) === on) return
     // Made a DESIGN.md, the spec keeps its tokens in its front matter, which follows the document.
     const markdown = await readSpecMarkdown(graph, spec)
-    const designed = on ? await designSpecMarkdown(graph, markdown, spec.name) : markdown
+    const designed = on
+      ? await (
+          await import('#core/io/formats/design-md/live')
+        ).designSpecMarkdown(graph, markdown, spec.name)
+      : markdown
     const blocks = designed === markdown ? null : await parseSpecBlocks(designed)
     assertStillEditable(graph)
     await recordEditAsync(

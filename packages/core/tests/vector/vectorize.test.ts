@@ -5,7 +5,7 @@ import {
   preprocessForVectorize,
   resolveVectorFramePlacement,
   svgToVectorPaths
-} from '@open-pencil/core/vector'
+} from '@open-pencil/core/vector/vectorize'
 import { maxOf, minOf } from '@open-pencil/std/arrays'
 import { expectDefined } from '@open-pencil/test-support/assert'
 import { repoPath } from '@open-pencil/test-support/paths'

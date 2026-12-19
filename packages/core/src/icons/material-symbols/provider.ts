@@ -9,7 +9,8 @@ import {
   MATERIAL_SYMBOLS_SETS,
   type MaterialSymbolsPrefix
 } from '#core/icons/material-symbols/sets'
-import { parseIconName, type IconProvider } from '#core/icons/provider'
+import { parseIconName } from '#core/icons/name'
+import type { IconProvider } from '#core/icons/provider'
 import type { IconCollection, IconData } from '#core/icons/types'
 
 /** The size previews are drawn at, which their SVG scales. */

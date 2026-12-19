@@ -2,7 +2,6 @@ import { reactive } from 'vue'
 
 import { toError } from '@open-pencil/std/errors'
 
-import { connectAutomation } from '@/app/automation/bridge/server'
 import type { EditorStore } from '@/app/editor/active-store'
 import { isTauri } from '@/app/tauri/env'
 
@@ -234,9 +233,30 @@ export function localMCPAvailable(): boolean {
   return import.meta.env.DEV || isTauri()
 }
 
+function connectAutomationWhenLoaded(
+  getStore: () => EditorStore,
+  authToken: string | null
+): () => void {
+  let stopped = false
+  let disconnect: (() => void) | undefined
+  void import('@/app/automation/bridge/lazy')
+    .then(({ connectAutomation }) => {
+      if (stopped) return undefined
+      disconnect = connectAutomation(getStore, authToken, automationWebSocketURL()).disconnect
+      return undefined
+    })
+    .catch((error: unknown) => {
+      console.warn('[MCP] Could not load the automation bridge', error)
+    })
+  return () => {
+    stopped = true
+    disconnect?.()
+    disconnect = undefined
+  }
+}
+
 const appMCPRuntime = createMCPRuntimeService({
-  connect: (getStore, authToken) =>
-    connectAutomation(getStore, authToken, automationWebSocketURL()).disconnect,
+  connect: connectAutomationWhenLoaded,
   canConnect: localMCPAvailable,
   readHealth: readAutomationHealth,
   setToolDescriptors: setMCPToolDescriptors,

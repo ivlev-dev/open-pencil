@@ -14,6 +14,7 @@ import { parseSVGFragment } from '#core/io/formats/svg/document'
 import { parseSVGGradients, type SVGGradients } from '#core/vector/vectorize/svg/gradients'
 import { resolveSVGViewportMapping } from '#core/vector/vectorize/svg/transform'
 
+import { isSVGPathShown } from './path-shown'
 import {
   combinedTransform,
   DEFAULT_PRESENTATION,
@@ -28,6 +29,8 @@ import {
 import { elementLayer, type Scope, type Traversal } from './svg/scope'
 import { textInfo } from './svg/text'
 import type { IconPathInfo, SVGClipPathRegion, SVGElementLayer, SVGTextInfo } from './types'
+
+export { isSVGPathShown } from './path-shown'
 
 interface SVGElementInput {
   type: string
@@ -511,10 +514,6 @@ export function extractSVGContent(svgBody: string): SVGContent {
 }
 
 /** Whether a shape shows: a hidden element hides everything in it, as a hidden layer does. */
-export function isSVGPathShown(path: Pick<IconPathInfo, 'elements'>): boolean {
-  return path.elements.every((element) => element.visible)
-}
-
 /** The shapes an SVG shows, for drawing it as one icon rather than importing its layers. */
 export function extractPaths(svgBody: string): IconPathInfo[] {
   return extractSVGContent(svgBody).paths.filter(isSVGPathShown)
