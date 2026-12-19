@@ -739,7 +739,7 @@ fn is_local_mcp_url(url: &str) -> bool {
     })
 }
 
-/// How OpenCode normalizes an MCP server name into the prefix of its tool names: only ASCII
+/// How `OpenCode` normalizes an MCP server name into the prefix of its tool names: only ASCII
 /// letters, digits, `_`, and `-` survive, everything else becomes `_`. Comparison is
 /// case-insensitive because Windows treats names that way.
 fn normalized_mcp_server_name(name: &str) -> String {
@@ -758,7 +758,7 @@ fn normalized_mcp_server_name(name: &str) -> String {
 /// Whether a tool call goes to OpenPencil's own MCP server, by the way each agent names one;
 /// `isOwnToolCall` in `src/app/ai/agents/acp/events.ts` reads the same reports for the chat.
 /// `already_own` says the call's id was already recorded as an OpenPencil tool in this session,
-/// which lets an OpenCode update that omits `name` keep its identity.
+/// which lets an `OpenCode` update that omits `name` keep its identity.
 fn is_own_tool_call(agent: Agent, call: &Value, already_own: bool) -> bool {
     let input = call.get("rawInput").unwrap_or(&Value::Null);
     let title = str_at(call, "title");
