@@ -56,7 +56,10 @@ export function resizeFreeformOccurrence(
       rect.width === props.size.x &&
       rect.height === props.size.y
     ) {
-      // The child keeps its box and place; its own children's parent size is unchanged.
+      // The child keeps its box and place; its own children's parent size is unchanged. Its
+      // placed transform is still normalized, as a resized descendant always has one.
+      props.size = { x: rect.width, y: rect.height }
+      props.transform = placedTransform(transform, rect)
       continue
     }
     const size = { x: rect.width, y: rect.height }
