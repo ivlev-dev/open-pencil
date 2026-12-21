@@ -1,6 +1,6 @@
 import type { Ref } from 'vue'
 
-import { acpAgentFor, providerKind } from '@open-pencil/core/constants'
+import { acpAgentFor, providerKind } from '@open-pencil/core/ai'
 
 import {
   codingAgentDetection,

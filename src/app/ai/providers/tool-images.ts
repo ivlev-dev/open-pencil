@@ -1,7 +1,7 @@
 import type { LanguageModelMiddleware } from 'ai'
 import { partition } from 'es-toolkit'
 
-import type { AIProviderID } from '@open-pencil/core/constants'
+import type { AIProviderID } from '@open-pencil/core/ai'
 import { appendAll } from '@open-pencil/std/arrays'
 
 /**

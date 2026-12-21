@@ -57,7 +57,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -95,7 +95,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const vector = editor.graph.getNode([...editor.state.selectedIds][0] ?? '')
     const painted = (vector?.vectorNetwork?.regions ?? []).filter((region) =>
@@ -118,7 +118,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -151,7 +151,7 @@ describe('flattenSelected on text', () => {
       })
 
       editor.select([text.id])
-      editor.flattenSelected()
+      await editor.flattenSelected()
 
       const [vectorId] = [...editor.state.selectedIds]
       const vector = editor.graph.getNode(vectorId)
@@ -198,7 +198,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -222,7 +222,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -244,7 +244,7 @@ describe('flattenSelected on text', () => {
     })
 
     editor.select([text.id])
-    const result = editor.flattenSelected()
+    const result = await editor.flattenSelected()
 
     expect(result).toBeNull()
     expect(editor.graph.getNode(text.id)?.type).toBe('TEXT')
@@ -260,7 +260,7 @@ describe('flattenSelected on text', () => {
     const rect = editor.graph.createNode('RECTANGLE', pageId)
 
     editor.select([text.id, rect.id])
-    const result = editor.flattenSelected()
+    const result = await editor.flattenSelected()
 
     expect(result).toBeNull()
     expect(editor.graph.getNode(pageId)?.childIds).toEqual([text.id, rect.id])

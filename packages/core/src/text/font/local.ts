@@ -5,11 +5,11 @@ import { normalizeFontFamily, styleSpelling } from '@open-pencil/scene-graph/fon
 
 import { IS_BROWSER } from '#core/constants'
 import type { FamilyFace } from '#core/text/font/faces'
-import {
+import type {
   describeInstalledFace,
   installedFaceRank,
   installedFaceStyles,
-  type InstalledFaceTraits
+  InstalledFaceTraits
 } from '#core/text/font/installed/faces'
 import { SharedReads } from '#core/text/font/reads'
 import type { FontInfo, LocalFontAccessState } from '#core/text/font/sources'
@@ -20,6 +20,16 @@ import {
   statNamer,
   type NamedInstance
 } from '#core/text/font/variation'
+
+type InstalledFaceTools = {
+  describeInstalledFace: typeof describeInstalledFace
+  installedFaceRank: typeof installedFaceRank
+  installedFaceStyles: typeof installedFaceStyles
+}
+let installedFaceModule: Promise<InstalledFaceTools> | null = null
+function installedFaceTools() {
+  return (installedFaceModule ??= import('#core/text/font/installed/faces'))
+}
 
 /** The fonts installed in the browser's system, read through the Local Font Access API. */
 export class LocalFonts {
@@ -192,7 +202,8 @@ function listedInstance(data: ArrayBuffer, style: string): NamedInstance | undef
 }
 
 /** The faces a font file names, by its own names, as every host lists installed faces. */
-function ownFaces(data: ArrayBuffer): FamilyFace[] {
+async function ownFaces(data: ArrayBuffer): Promise<FamilyFace[]> {
+  const { describeInstalledFace, installedFaceStyles } = await installedFaceTools()
   const traits = describeInstalledFace(data)
   return traits ? installedFaceStyles(traits) : []
 }
@@ -231,7 +242,7 @@ export class OwnFaceNames {
     generation: number
   ): Promise<void> {
     if (generation !== this.learned) return
-    const family = this.learn(fonts, font, data, request)
+    const family = await this.learn(fonts, font, data, request)
     if (family === null) return
     for (const sibling of candidatesFor(fonts, family, '')) {
       if (this.names.has(sibling.postscriptName) || this.ownFace(sibling.family, sibling.style)) {
@@ -240,9 +251,9 @@ export class OwnFaceNames {
       const bytes = await fontBytes(sibling).catch(() => null)
       if (generation !== this.learned) return
       if (!bytes) continue
-      this.remember(sibling, bytes)
+      await this.remember(sibling, bytes)
       const listed = { family: sibling.family, style: sibling.style, listed: true }
-      this.learn(fonts, sibling, bytes, listed)
+      await this.learn(fonts, sibling, bytes, listed)
     }
   }
 
@@ -254,12 +265,12 @@ export class OwnFaceNames {
    * only a named instance of the request's own name: a face found by its weight axis is not it.
    * Returns the family the font names when it is listed under another.
    */
-  private learn(
+  private async learn(
     fonts: FontData[],
     font: FontData,
     data: ArrayBuffer,
     request: LocalFaceRequest
-  ): string | null {
+  ): Promise<string | null> {
     const own = fontFaceName(data)
     if (!own) return null
     const face = { family: own.family, style: listedInstance(data, font.style)?.name ?? own.style }
@@ -297,7 +308,7 @@ export class OwnFaceNames {
     for (const sibling of candidatesFor(fonts, own.family, '')) {
       const named = fullNames.get(styleSpelling(sibling.fullName))
       if (!named || sibling === font) continue
-      if (!this.names.has(sibling.postscriptName)) this.remember(sibling, data)
+      if (!this.names.has(sibling.postscriptName)) await this.remember(sibling, data)
       if (named.length > 1) continue
       const style = named[0].instance.name
       this.translate(sibling.family, sibling.style, { family: own.family, style })
@@ -308,7 +319,7 @@ export class OwnFaceNames {
       faces: []
     }
     const added = differenceWith(
-      ownFaces(data),
+      await ownFaces(data),
       known.faces,
       (candidate, face) =>
         styleSpelling(candidate.style) === styleSpelling(face.style) &&
@@ -363,13 +374,14 @@ export class OwnFaceNames {
    */
   async find(fonts: FontData[], family: string, style: string): Promise<ArrayBuffer | null> {
     const generation = this.learned
+    const { describeInstalledFace, installedFaceRank } = await installedFaceTools()
     let closest: { font: FontData; data: ArrayBuffer; rank: number } | null = null
     let unread: { error: unknown } | null = null
     for (const font of candidatesFor(fonts, family, style)) {
       const known = this.names.get(font.postscriptName)
       if (known === null) continue
       if (known) {
-        const rank = faceRank(known, font, family, style)
+        const rank = faceRank(known, font, family, style, installedFaceRank)
         if (rank === null || (closest && rank >= closest.rank)) continue
       }
       let data: ArrayBuffer
@@ -381,8 +393,10 @@ export class OwnFaceNames {
       }
       const names =
         known ??
-        (generation === this.learned ? this.remember(font, data) : describeInstalledFace(data))
-      const rank = names && faceRank(names, font, family, style)
+        (generation === this.learned
+          ? await this.remember(font, data)
+          : describeInstalledFace(data))
+      const rank = names && faceRank(names, font, family, style, installedFaceRank)
       if (rank === null || (closest && rank >= closest.rank)) continue
       closest = { font, data, rank }
       if (rank === 0) break
@@ -396,7 +410,8 @@ export class OwnFaceNames {
     return closest.data
   }
 
-  private remember(font: FontData, data: ArrayBuffer): InstalledFaceTraits | null {
+  private async remember(font: FontData, data: ArrayBuffer): Promise<InstalledFaceTraits | null> {
+    const { describeInstalledFace } = await installedFaceTools()
     const names = describeInstalledFace(data)
     this.names.set(font.postscriptName, names)
     return names
@@ -431,9 +446,10 @@ function faceRank(
   names: InstalledFaceTraits,
   font: FontData,
   family: string,
-  style: string
+  style: string,
+  rank: (traits: InstalledFaceTraits, style: string) => number | null
 ): number | null {
   const wanted = styleSpelling(family)
   if (styleSpelling(font.family) !== wanted && styleSpelling(names.family) !== wanted) return null
-  return installedFaceRank(names, style)
+  return rank(names, style)
 }

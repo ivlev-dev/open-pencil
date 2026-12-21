@@ -1,7 +1,7 @@
 import type { Chat } from '@ai-sdk/vue'
 import type { UIMessage } from 'ai'
 
-import type { ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentID } from '@open-pencil/core/ai'
 
 import type { AttachmentPresentation } from '@/app/ai/attachment/presentation/types'
 import type { ToolChange } from '@/app/ai/tools/changes/types'

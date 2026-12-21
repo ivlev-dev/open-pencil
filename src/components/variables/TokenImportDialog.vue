@@ -184,13 +184,13 @@ const empty = computed(
   () => !bundle || (bundle.collections.length === 0 && bundle.composites.length === 0)
 )
 
-function importTokens() {
+async function importTokens() {
   // Planned again against the document as it is now, not as it was when the plan was shown.
   const fresh = currentPlan()
   if (!fresh) return
   const count = fresh.counts.added + fresh.counts.updated
   if (count === 0) return
-  const result = store.importDesignTokens(fresh)
+  const result = await store.importDesignTokens(fresh)
   toast.info(notificationMessages.get().designTokensImported({ count }))
   open.value = false
   emit('imported', result)

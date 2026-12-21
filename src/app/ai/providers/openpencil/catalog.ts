@@ -1,5 +1,5 @@
 import type { ChatModel, ServiceCatalog } from '@open-pencil/cloud/contract'
-import type { ModelOption } from '@open-pencil/core/constants'
+import type { ModelOption } from '@open-pencil/core/ai'
 
 /** A model Cloud's AI service offers, as the app describes models. */
 export function cloudCatalogModel(model: ChatModel): ModelOption & {

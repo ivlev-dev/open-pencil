@@ -1,11 +1,8 @@
 import { diffLines, type ChangeObject } from 'diff'
 import { compact, uniq } from 'es-toolkit/array'
 
-import {
-  graphFromDocumentChange,
-  isEmptyDocumentChange,
-  type DocumentChange
-} from '@open-pencil/core'
+import { isEmptyDocumentChange, type DocumentChange } from '@open-pencil/core'
+import { graphFromDocumentChange } from '@open-pencil/core/editor/history/snapshot/graph'
 import { diffPageLayersJSX } from '@open-pencil/core/tools'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 

@@ -20,10 +20,8 @@ import {
   wrapEachParent,
   wrapSelectionInContainer as wrapSelectionInContainerImpl
 } from './structure/container-wrap'
-import { flattenSelected as flattenSelectedImpl } from './structure/flatten'
 import { canUngroupNode, ungroupSelected as ungroupImpl } from './structure/group/ungroup'
 import { createLayerTypeActions } from './structure/layer-type'
-import { outlineStrokeSelected as outlineStrokeSelectedImpl } from './structure/outline-stroke'
 import { previewRenamedNodes, type RenameSelectionOptions } from './structure/rename'
 import { createStructureReorderActions } from './structure/reorder'
 import { handleScaleReplay, scaleLayers } from './structure/scale'
@@ -124,12 +122,14 @@ export function createStructureActions(ctx: EditorContext) {
     return selectedNodes.some((node) => canUngroupNode(ctx, node))
   }
 
-  function flattenSelected(selectedNodes: SceneNode[]) {
-    return flattenSelectedImpl(ctx, selectedNodes)
+  async function flattenSelected(selectedNodes: SceneNode[]) {
+    const { flattenSelected } = await import('./structure/flatten')
+    return flattenSelected(ctx, selectedNodes)
   }
 
-  function outlineStrokeSelected(selectedNodes: SceneNode[]) {
-    return outlineStrokeSelectedImpl(ctx, selectedNodes)
+  async function outlineStrokeSelected(selectedNodes: SceneNode[]) {
+    const { outlineStrokeSelected } = await import('./structure/outline-stroke')
+    return outlineStrokeSelected(ctx, selectedNodes)
   }
 
   function moveToPage(pageId: string) {

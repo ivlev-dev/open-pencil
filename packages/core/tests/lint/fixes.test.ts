@@ -160,7 +160,7 @@ describe('suggestions', () => {
 })
 
 describe('editor.applyLintFixes', () => {
-  test('applies fixes as one undo step', () => {
+  test('applies fixes as one undo step', async () => {
     const editor = createEditor()
     addBlueVariable(editor.graph)
     const pageId = editor.graph.getPages()[0].id
@@ -175,7 +175,7 @@ describe('editor.applyLintFixes', () => {
       config: { rules: { 'no-hardcoded-colors': 'warning', 'pixel-perfect': 'warning' } }
     }).lintGraph(editor.graph).messages
 
-    expect(editor.applyLintFixes(safeFixes(messages))).toBe(2)
+    expect(await editor.applyLintFixes(safeFixes(messages))).toBe(2)
     expect(getNodeOrThrow(editor.graph, card.id).x).toBe(1)
 
     editor.undoAction()
@@ -268,7 +268,7 @@ describe('structure suggestions', () => {
 })
 
 describe('editor structure fixes', () => {
-  test('convert and delete as one undo step that restores layers and selection', () => {
+  test('convert and delete as one undo step that restores layers and selection', async () => {
     const editor = createEditor()
     const pageId = editor.graph.getPages()[0].id
     const group = editor.graph.createNode('GROUP', pageId, { width: 30, height: 30 })
@@ -281,7 +281,7 @@ describe('editor structure fixes', () => {
       config: { rules: { 'no-groups': 'warning', 'no-hidden-layers': 'warning' } }
     }).lintGraph(editor.graph).messages
 
-    expect(editor.applyLintFixes(suggestionRequests(messages))).toBe(2)
+    expect(await editor.applyLintFixes(suggestionRequests(messages))).toBe(2)
     expect(getNodeOrThrow(editor.graph, group.id).type).toBe('FRAME')
     expect(editor.graph.getNode(hidden.id)).toBeUndefined()
     expect([...editor.state.selectedIds]).toEqual([group.id])

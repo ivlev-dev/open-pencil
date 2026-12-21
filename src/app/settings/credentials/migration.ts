@@ -1,4 +1,4 @@
-import { AI_PROVIDERS, type AIProviderID, providerKind } from '@open-pencil/core/constants'
+import { AI_PROVIDERS, type AIProviderID, providerKind } from '@open-pencil/core/ai'
 
 import { appCredentialStore } from '@/app/settings/credentials/app'
 import { credentialKey, credentialRef } from '@/app/settings/credentials/reference'

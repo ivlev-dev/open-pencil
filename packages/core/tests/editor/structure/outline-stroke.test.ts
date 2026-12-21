@@ -71,7 +71,7 @@ describe('outlineStrokeSelected', () => {
       strokes: [stroke()]
     })
     editor.select([box.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     expect(editor.graph.getNode(box.id)).toBeUndefined()
     expect(selected(editor)).toEqual([
@@ -101,7 +101,7 @@ describe('outlineStrokeSelected', () => {
         strokes: [stroke(align)]
       })
       editor.select([rect.id])
-      editor.outlineStrokeSelected()
+      await editor.outlineStrokeSelected()
       return selected(editor).map((layer) => layer.box)
     }
     expect(await outlined('INSIDE')).toEqual([[50, 50, 100, 100]])
@@ -118,7 +118,7 @@ describe('outlineStrokeSelected', () => {
       strokes: [stroke('OUTSIDE')]
     })
     editor.select([ellipse.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     const outline = editor.graph.getNode([...editor.state.selectedIds][0] ?? '')
     const network = outline?.vectorNetwork
     if (!outline || !network) throw new Error('Expected an outline')
@@ -151,7 +151,7 @@ describe('outlineStrokeSelected', () => {
       strokes: [stroke('OUTSIDE')]
     })
     editor.select([ellipse.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     const [fill, outline] = [...editor.state.selectedIds].map((id) => editor.graph.getNode(id))
     for (const layer of [fill, outline]) {
       expect(layer?.rotation).toBeCloseTo(30)
@@ -192,7 +192,7 @@ describe('outlineStrokeSelected', () => {
     })
 
     editor.select([loose.id, group?.id ?? '', frame.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     // A stroke-only layer leaves only its stroke; the group stays; the frame keeps its own stroke.
     expect(selected(editor).map((layer) => `${layer.name} in ${layer.parent}`)).toEqual([
@@ -220,7 +220,7 @@ describe('outlineStrokeSelected', () => {
       strokes: [{ ...stroke('CENTER'), weight: 2 }]
     })
     editor.select([text.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     const groups = [...editor.state.selectedIds].map((id) => editor.graph.getNode(id))
     expect(groups.map((group) => [group?.type, group?.name])).toEqual([
@@ -257,7 +257,7 @@ describe('outlineStrokeSelected', () => {
       ]
     })
     editor.select([text.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     const [group] = [...editor.state.selectedIds].map((id) => editor.graph.getNode(id))
     expect([group?.type, group?.name]).toEqual(['GROUP', 'Hey'])
@@ -283,7 +283,7 @@ describe('outlineStrokeSelected', () => {
       styleRuns: [{ start: 0, length: 2, style: { fills: [solid(RED)] } }]
     })
     editor.select([text.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     expect(editor.graph.getNode(text.id)?.type).toBe('TEXT')
   })
@@ -309,7 +309,7 @@ describe('outlineStrokeSelected', () => {
       })
     }
     editor.select([boolean.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     // The two squares meet in 50 × 50, which an inside stroke stays within.
     expect(selected(editor).map((layer) => layer.box)).toEqual([
       [50, 50, 50, 50],
@@ -337,7 +337,7 @@ describe('outlineStrokeSelected', () => {
     }
     expect(box()).toEqual([50, 50, 100, 100])
 
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     expect(box()).toEqual([46, 46, 108, 108])
 
     editor.undo.undo()
@@ -361,7 +361,7 @@ describe('outlineStrokeSelected', () => {
       opacity: 0.5
     })
     editor.select([rect.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     expect(selected(editor)).toEqual([
       { name: 'R', type: 'VECTOR', parent: 'CANVAS', box: [20, 20, 100, 60], fills: [BLUE] }
@@ -394,7 +394,7 @@ describe('outlineStrokeSelected', () => {
       fills: [solid(RED)]
     })
     editor.select([group.id, frame.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     expect(selected(editor).map(({ name, type, parent }) => [name, type, parent])).toEqual([
       ['A', 'VECTOR', 'GROUP'],
@@ -428,7 +428,7 @@ describe('outlineStrokeSelected', () => {
       ...fill
     })
     editor.select([shape.id, text.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
 
     const sizing = editor.graph
       .getChildren(row.id)
@@ -446,7 +446,7 @@ describe('outlineStrokeSelected', () => {
     const bare = editor.graph.createNode('RECTANGLE', pageId, { fills: [], strokes: [] })
     const frame = editor.graph.createNode('FRAME', pageId, { fills: [solid(BLUE)] })
     editor.select([bare.id, frame.id])
-    expect(editor.outlineStrokeSelected()).toBeNull()
+    expect(await editor.outlineStrokeSelected()).toBeNull()
     expect(editor.graph.getNode(bare.id)?.type).toBe('RECTANGLE')
     expect(editor.graph.getNode(frame.id)?.type).toBe('FRAME')
   })
@@ -469,7 +469,7 @@ describe('outlineStrokeSelected', () => {
     const names = () => editor.graph.getChildren(pageId).map((node) => node.name)
 
     editor.select([first.id, second.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     const outlined = ['Before', 'First', 'First (Stroke)', 'Second (Stroke)', 'After']
     expect(names()).toEqual(outlined)
 

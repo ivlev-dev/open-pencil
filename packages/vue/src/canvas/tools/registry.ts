@@ -127,7 +127,11 @@ export const CANVAS_TOOLS: Readonly<Record<Tool, CanvasTool>> = {
     hover: ({ event, cx, cy }, { editor }) => editor.connectorHover(cx, cy, attachModifiers(event))
   },
   STICKY: { press: ({ cx, cy }, { editor, setDrag }) => startStickyDraw(cx, cy, editor, setDrag) },
-  SPEC: { press: ({ cx, cy }, { editor }) => placeSpec(cx, cy, editor) },
+  SPEC: {
+    press: ({ cx, cy }, { editor }) => {
+      void placeSpec(cx, cy, editor)
+    }
+  },
   FRAME: shape,
   SECTION: shape,
   RECTANGLE: shape,

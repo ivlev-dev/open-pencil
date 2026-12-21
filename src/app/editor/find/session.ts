@@ -2,15 +2,14 @@ import { watchDebounced } from '@vueuse/core'
 import { countBy, isEqual, uniq } from 'es-toolkit'
 import { computed, effectScope, reactive, ref, shallowRef, watch } from 'vue'
 
+import { resolveEditorProfile, type Editor } from '@open-pencil/core'
 import {
   findOnPage,
-  resolveEditorProfile,
   textSearchPattern,
-  type Editor,
   type FindLayerKind,
   type FindMatch,
   type TextSearchOptions
-} from '@open-pencil/core'
+} from '@open-pencil/core/editor/find'
 
 import type { AppEditorState, AppSwitchPage } from '@/app/editor/session/types'
 

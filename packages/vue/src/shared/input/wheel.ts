@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
 import { IS_WEBKITGTK } from '@open-pencil/core/constants'
-import { emitNavigationTrace } from '@open-pencil/core/profiler'
+import { emitNavigationTrace } from '@open-pencil/core/profiler/navigation-trace'
 
 import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
 import { createRafScheduler } from '#vue/shared/input/raf-scheduler'

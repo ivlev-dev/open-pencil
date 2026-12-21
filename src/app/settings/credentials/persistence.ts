@@ -1,4 +1,4 @@
-import { AI_PROVIDERS, providerKind } from '@open-pencil/core/constants'
+import { AI_PROVIDERS, providerKind } from '@open-pencil/core/ai'
 
 import { aiModelSettings, modelConnectionCredentialRef } from '@/app/ai/models'
 import { VECTORIZE_CREDENTIAL_REFS } from '@/app/editor/vectorize/credentials'

@@ -4,3 +4,7 @@
 - Vectorization and SVG rasterization helpers moved from `@open-pencil/core/vector` to `@open-pencil/core/vector/vectorize`.
 - The `copySelectionAsJSX` and `resetLottie` editor actions now return promises, and `specBlockState` is async.
 - `prefetchFigmaSchema` moved from `@open-pencil/core/clipboard` to `@open-pencil/core/clipboard/prefetch`.
+- AI provider and agent definitions (`AI_PROVIDERS`, `ACP_AGENTS`, `providerKind`, and their types) moved from `@open-pencil/core/constants` to `@open-pencil/core/ai`.
+- Find helpers (`findOnPage`, `textSearchPattern`, `FIND_LAYER_KINDS`) moved from `@open-pencil/core` to `@open-pencil/core/editor/find`, eyedropper helpers to `@open-pencil/core/editor/eyedropper`, selection color helpers to `@open-pencil/core/editor/selection/colors`, snapshot graph helpers to `@open-pencil/core/editor/history/snapshot/graph`, and `resolvePlayState` with `InstanceState` to `@open-pencil/core/editor/play/states`.
+- The `flattenSelected`, `outlineStrokeSelected`, `importDesignTokens`, `createSpec`, `applyLintFixes`, `setLintIgnored`, `addBehaviourText`, `addBehaviourVariant`, `addBehaviourPart`, and `addBehaviourStates` editor actions now return promises.
+- Navigation trace hooks and types (`emitNavigationTrace`, `subscribeNavigationTrace`, `NavigationTraceEvent`) moved from `@open-pencil/core/profiler` to `@open-pencil/core/profiler/navigation-trace`.

@@ -9,7 +9,7 @@ import {
 import type { ChatTransport, LanguageModel, ToolExecutionOptions, ToolSet, UIMessage } from 'ai'
 import { compact, isEmptyObject, toMerged } from 'es-toolkit'
 
-import type { AIProviderID, ReasoningEffort } from '@open-pencil/core/constants'
+import type { AIProviderID, ReasoningEffort } from '@open-pencil/core/ai'
 
 import type { ContextLimits } from '@/app/ai/chat/compaction/limits'
 import { messagesSinceCompaction } from '@/app/ai/chat/compaction/marker'

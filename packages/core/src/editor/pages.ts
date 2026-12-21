@@ -14,7 +14,7 @@ import {
 import {
   canUseFigPopulationWorker,
   createFigPopulationWorker
-} from '#core/kiwi/fig/population/client'
+} from '#core/kiwi/fig/population/registry'
 import { isReaderPagePending, pendingReaderPageOfNode } from '#core/kiwi/fig/session/document-state'
 import { computeAllLayouts } from '#core/layout'
 import { prepareGraphFonts } from '#core/text/prepare'

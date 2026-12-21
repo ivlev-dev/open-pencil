@@ -13,8 +13,6 @@ export {
 export { DEFAULT_SNAPPING_PREFERENCES } from './preferences'
 export type { SnappingPreferences } from './preferences'
 export { createDocumentGraph } from './document-settings'
-export { FIND_LAYER_KINDS, findOnPage, textSearchPattern } from './find'
-export type { FindLayerKind, FindMatch, TextReplaceOptions, TextSearchOptions } from './find'
 export { gridNudge } from './nudge'
 export { figJamColoredLayers, figJamToolbarKind, type FigJamToolbarKind } from './figjam/toolbar'
 export { createDefaultEditorSharedState } from './state/shared'
@@ -22,12 +20,6 @@ export { meshPaintChanges } from './mesh/actions'
 export type { SelectionSpacing } from './alignment'
 export type { MovePlace } from './undo'
 export type { AttachModifiers } from './connectors/attach'
-export {
-  replaceSelectionColor,
-  selectionColors,
-  selectionColorsShown,
-  type SelectionColor
-} from './selection/colors'
 export {
   copyEditorViewState,
   createDefaultEditorViewState,
@@ -54,20 +46,13 @@ export type {
   UndoChange
 } from './history/step'
 export type { PageSnapshot } from './history/snapshot/page'
-export { graphFromDocumentChange, graphFromPageSnapshot } from './history/snapshot/graph'
 export type { ClipboardPayload, ClipboardSnapshot, CopyOptions } from './clipboard/copy'
 export type { PastedTextLink } from './clipboard/web'
 export { pastedPropertyChanges } from './clipboard/paste/properties'
 export { resolvePasteTarget } from './clipboard/paste/target'
 export { playIslandRoots, slideIslandRoots } from './play/islands'
-export { resolvePlayState, type InstanceState } from './play/states'
-export {
-  canvasRootId,
-  EDIT_VIEW,
-  NO_HOST_RESTRICTIONS,
-  resolveEditorProfile,
-  stagedSlide
-} from './views'
+export { EDIT_VIEW, NO_HOST_RESTRICTIONS, resolveEditorProfile } from './views/profile'
+export { canvasRootId, stagedSlide } from './views/stage'
 export type {
   CanvasView,
   EditorProfile,
@@ -75,7 +60,7 @@ export type {
   EditorRestrictions,
   LayerEdits,
   PathEdits
-} from './views'
+} from './views/types'
 export type { ShaderRasterizer } from './shaders/types'
 export { editsHandlesOnly } from './vector/limits'
 export type { NodeEditExitOptions, NodeEditOptions, NodeEditState } from './vector/types'
@@ -106,18 +91,10 @@ export {
   EDITOR_TOOLS,
   TOOL_SHORTCUTS
 } from './tool-registry'
-export {
-  applySampledColor,
-  eyedropperChanges,
-  sampleSceneColor,
-  sampleScenePixels,
-  scenePixelColor
-} from './eyedropper'
-export type { EyedropperTarget, ScenePixels } from './eyedropper'
 export type { RenameSelectionOptions, RenameSelectionPreview } from './structure/rename'
 export type { EditorToolDef } from './tool-registry'
-export type { SpecBlockDirection } from './specs/blocks'
-export type { SpecFormatting, SpecMark } from './specs/format'
+export type { SpecBlockDirection } from './specs/editing'
+export type { SpecFormatting, SpecMark } from './specs/editing'
 export type {
   VariantConflict,
   VariantMutationResult,

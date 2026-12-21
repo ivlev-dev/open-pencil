@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import type { SceneNode, StyleRun } from '@open-pencil/scene-graph'
 import { expectDefined, getNodeOrThrow } from '@open-pencil/test-support/assert'
 
-import { createEditor, findOnPage, textSearchPattern } from '#core/editor'
+import { createEditor } from '#core/editor'
+import { findOnPage, textSearchPattern } from '#core/editor/find'
 
 const BOLD = { fontWeight: 700 }
 

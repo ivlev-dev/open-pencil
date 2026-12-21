@@ -7,7 +7,7 @@ import {
   type AIProviderID,
   type ModelOption,
   providerKind
-} from '@open-pencil/core/constants'
+} from '@open-pencil/core/ai'
 
 import { AGENT_CHOICE_CATEGORIES, type AgentChoiceCategory } from '@/app/ai/agents/acp/options'
 import type { AIModelProfileDraft, AIModelCapability } from '@/app/ai/models'

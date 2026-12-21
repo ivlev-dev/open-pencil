@@ -22,7 +22,7 @@ import {
 } from '#core/text/requirements/collect'
 import { missingGraphFontScripts } from '#core/text/requirements/resolved'
 
-import { documentFontStatus, type DocumentFontStatus } from './font/status'
+import type { DocumentFontStatus } from './font/status'
 
 /**
  * The characters of a text its layout falls back to the emoji metrics font for: ones that may be
@@ -189,6 +189,7 @@ export async function prepareGraphFonts(
   if (options.hide) fontManager.blockNodesUntilFontsResolve(graph, nodeIds)
   try {
     const changed = await prepareTextFonts(nodes, options)
+    const { documentFontStatus } = await import('./font/status')
     return { ...documentFontStatus(graph, nodeIds), changed }
   } finally {
     if (options.hide) fontManager.unblockNodes(graph, nodeIds)

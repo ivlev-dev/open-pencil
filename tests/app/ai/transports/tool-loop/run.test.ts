@@ -5,7 +5,7 @@ import { simulateReadableStream } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
 import * as v from 'valibot'
 
-import type { AIProviderID } from '@open-pencil/core/constants'
+import type { AIProviderID } from '@open-pencil/core/ai'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { createDeferred } from '@open-pencil/std/async'
 import { expectDefined } from '@open-pencil/test-support/assert'

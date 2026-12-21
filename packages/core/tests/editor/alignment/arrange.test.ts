@@ -142,6 +142,8 @@ describe('editor arrange actions', () => {
     const ids = rectangles(editor, [0, 0], [20, 10], [40, 20])
 
     const arranged = editor.arrangeNodes(ids, { layout: 'spread' })
+    // The first call loads the layout engine before the arrangement reads the graph.
+    await Bun.sleep(0)
     editor.graph.updateNode(ids[0], { x: 300 })
 
     await expect(arranged).rejects.toThrow('changed while they were being arranged')

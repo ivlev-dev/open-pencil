@@ -1,4 +1,4 @@
-export { SPEC_PROSE_KINDS } from './blocks'
+export { SPEC_PROSE_KINDS } from './prose'
 export {
   appendSpecBlock,
   assertSpecMarkdownLength,
@@ -12,9 +12,9 @@ export {
   renderSpecMarkdown,
   replaceSpecBlocks,
   type ReplacedSpecBlock,
-  specBlockOf,
   specBlockState
 } from './layers'
+export { specBlockOf } from './prose'
 export { createSpecNode, replaceBlockLayer } from './node'
 export {
   parseSpecBlock,

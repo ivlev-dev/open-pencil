@@ -1,6 +1,6 @@
 import { uniq } from 'es-toolkit'
 
-import type { AIProviderID } from '@open-pencil/core/constants'
+import type { AIProviderID } from '@open-pencil/core/ai'
 
 import {
   aiModelSettings,

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 
 import type { SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 
-import { ACP_AGENTS } from '@open-pencil/core/constants'
+import { ACP_AGENTS } from '@open-pencil/core/ai'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import type { AgentChoices } from '@/app/ai/agents/acp/options'

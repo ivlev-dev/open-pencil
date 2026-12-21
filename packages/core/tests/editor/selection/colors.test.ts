@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
+import { createEditor } from '@open-pencil/core'
 import {
-  createEditor,
   replaceSelectionColor,
   selectionColors,
   selectionColorsShown
-} from '@open-pencil/core'
+} from '@open-pencil/core/editor/selection/colors'
 import type { Fill } from '@open-pencil/scene-graph'
 import { createSticky, stickySublayers } from '@open-pencil/scene-graph/generated'
 import type { Color } from '@open-pencil/scene-graph/primitives'

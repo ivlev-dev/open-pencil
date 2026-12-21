@@ -3,8 +3,8 @@ import { createFetch } from 'ofetch'
 import { joinURL } from 'ufo'
 import * as v from 'valibot'
 
-import { REASONING_EFFORTS } from '@open-pencil/core/constants'
-import type { ModelOption, ReasoningEffort } from '@open-pencil/core/constants'
+import { REASONING_EFFORTS } from '@open-pencil/core/ai'
+import type { ModelOption, ReasoningEffort } from '@open-pencil/core/ai'
 import { DAY_MS, DEADLINE_MS } from '@open-pencil/std/timing'
 
 import { modelOptionsSchema } from '@/app/ai/models/catalog/schema'

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { createEditor, graphFromPageSnapshot } from '@open-pencil/core'
+import { createEditor } from '@open-pencil/core'
+import { graphFromPageSnapshot } from '@open-pencil/core/editor/history/snapshot/graph'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { ALL_TOOLS } from '@open-pencil/core/tools'
 import { sceneNodeToJSX } from '@open-pencil/design-jsx'

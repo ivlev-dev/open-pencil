@@ -2,7 +2,7 @@
 import { tv } from 'tailwind-variants'
 import { computed } from 'vue'
 
-import type { FindMatch } from '@open-pencil/core'
+import type { FindMatch } from '@open-pencil/core/editor/find'
 
 import { useEditorStore } from '@/app/editor/active-store'
 import { IconSquare, sceneNodeIcon } from '@/components/icons'

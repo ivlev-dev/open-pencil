@@ -1,4 +1,4 @@
-import { AI_PROVIDERS, type ProviderRoleModels } from '@open-pencil/core/constants'
+import { AI_PROVIDERS, type ProviderRoleModels } from '@open-pencil/core/ai'
 
 /** The catalog's default model, so onboarding tests follow catalog updates. */
 export function defaultModel(providerID: string): string {

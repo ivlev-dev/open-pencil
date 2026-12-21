@@ -1,32 +1,28 @@
-import { createMaterialSymbolsProvider } from './material-symbols/provider'
-import { MATERIAL_SYMBOLS_PREFIXES } from './material-symbols/sets'
-import { createIconifyProvider, type IconProvider } from './provider'
-import { createIconSetsProvider, type IconSetSource } from './sets'
-
-/** Iconify's icons, every set as Iconify serves it. */
-export const iconify: IconProvider = createIconifyProvider()
-
-/** Iconify's copies of Material Symbols: one fixed weight each, without the fonts' axes. */
-const ICONIFY_MATERIAL_SYMBOLS = ['material-symbols', 'material-symbols-light']
+import type { IconProvider } from './provider'
 
 /**
- * Icons from Iconify, with Material Symbols drawn from Google's variable fonts at any of their
- * axes in place of Iconify's copies. `fetcher` reaches Google, as a host's web fonts do; `sources`
- * adds sets only some hosts draw, such as SF Symbols on a Mac.
+ * The icon provider hosts use unless they pass one of their own, created on first use: it is
+ * Iconify, Material Symbols, and the set catalog, which a session that draws no icons never needs.
  */
-export function createIconProvider(
-  fetcher: typeof globalThis.fetch = globalThis.fetch,
-  sources: readonly IconSetSource[] = []
-): IconProvider {
-  return createIconSetsProvider({
-    sources: [
-      { prefixes: MATERIAL_SYMBOLS_PREFIXES, provider: createMaterialSymbolsProvider(fetcher) },
-      ...sources
-    ],
-    fallback: iconify,
-    replaced: ICONIFY_MATERIAL_SYMBOLS
-  })
+let provider: Promise<IconProvider> | null = null
+function defaultProvider(): Promise<IconProvider> {
+  return (provider ??= import('./icon-source').then((module) => module.createIconProvider()))
 }
 
-/** The icons hosts use unless they pass a provider of their own. */
-export const defaultIcons: IconProvider = createIconProvider()
+export const defaultIcons: IconProvider = {
+  async search(query, options) {
+    return (await defaultProvider()).search(query, options)
+  },
+  async icons(names, size, options) {
+    return (await defaultProvider()).icons(names, size, options)
+  },
+  async previews(names) {
+    return (await defaultProvider()).previews(names)
+  },
+  async collections() {
+    return (await defaultProvider()).collections()
+  },
+  async browse(prefix) {
+    return (await defaultProvider()).browse(prefix)
+  }
+}

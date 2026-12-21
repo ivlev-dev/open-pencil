@@ -1,6 +1,6 @@
 import { expect, userEvent, within } from 'storybook/test'
 
-import { ACP_AGENTS, type ACPAgentID } from '@open-pencil/core/constants'
+import { ACP_AGENTS, type ACPAgentID } from '@open-pencil/core/ai'
 
 import type { AgentAccount } from '@/app/ai/agents/setup/accounts'
 import type { DetectedAgent } from '@/app/ai/agents/setup/discovery'

@@ -1,5 +1,8 @@
-import { subscribeNavigationTrace } from '@open-pencil/core/profiler'
-import type { NavigationTraceEvent, RecordedWheelSample } from '@open-pencil/core/profiler'
+import { subscribeNavigationTrace } from '@open-pencil/core/profiler/navigation-trace'
+import type {
+  NavigationTraceEvent,
+  RecordedWheelSample
+} from '@open-pencil/core/profiler/navigation-trace'
 
 export interface NavigationRecording {
   schemaVersion: 1

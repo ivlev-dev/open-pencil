@@ -1,6 +1,6 @@
 import { describe, expect, test, mock } from 'bun:test'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef } from '@open-pencil/core/ai'
 import { createDeferred } from '@open-pencil/std/async'
 // Installed companions report the version of the app under test, as matching ones do.
 import { expectDefined } from '@open-pencil/test-support/assert'

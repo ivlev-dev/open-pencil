@@ -5,7 +5,7 @@ import {
   type InstanceOverrideState
 } from '@open-pencil/scene-graph/instances/overrides'
 
-import { isNodeFontLoaded } from '#core/canvas/text'
+import { isNodeFontLoaded } from '#core/canvas/text/readiness'
 import { textAutoResizeChanges } from '#core/layout/text/auto-resize'
 import { getTextMeasurer, withTextMeasurer } from '#core/layout/text/measurement'
 import type { TextEditorState } from '#core/text/editor'

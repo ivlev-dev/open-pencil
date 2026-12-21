@@ -1,5 +1,6 @@
 export { tintedIconPath } from './artwork'
-export { createIconProvider, defaultIcons, iconify } from './default'
+export { defaultIcons } from './default'
+export { createIconProvider, iconify } from './icon-source'
 export {
   createIconifyProvider,
   parseIconName,

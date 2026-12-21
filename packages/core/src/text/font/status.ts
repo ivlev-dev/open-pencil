@@ -1,6 +1,6 @@
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
-import { drawsSavedText } from '#core/canvas/text/derived'
+import { drawsSavedText } from '#core/canvas/text/saved-text'
 import { DEFAULT_FONT_FAMILY } from '#core/constants'
 import { fontManager, type FontManager } from '#core/text/font/manager'
 import { collectNamedNodeFontFaces } from '#core/text/font/names'

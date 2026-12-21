@@ -3,12 +3,8 @@ import type { UndoEntry, UndoManager } from '@open-pencil/scene-graph/undo'
 
 import type { DecidedMove, MovePolicyActions } from '#core/editor/move-policy'
 import type { EditorContext, Tool } from '#core/editor/types'
-import {
-  offeredTool,
-  resolveEditorProfile,
-  type EditorProfile,
-  type EditorRestrictions
-} from '#core/editor/views'
+import { offeredTool, resolveEditorProfile } from '#core/editor/views/profile'
+import type { EditorProfile, EditorRestrictions } from '#core/editor/views/types'
 
 import {
   MOVE_ACTIONS,

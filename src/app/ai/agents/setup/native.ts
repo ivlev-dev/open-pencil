@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import * as v from 'valibot'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef } from '@open-pencil/core/ai'
 import { createDeferred } from '@open-pencil/std/async'
 import { MINUTE_MS } from '@open-pencil/std/timing'
 

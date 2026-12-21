@@ -22,7 +22,7 @@ import { appendAll } from '@open-pencil/std/arrays'
 import { codeText } from '#core/text/markdown/read'
 import { markdownAttribute, markdownChildren } from '#core/text/markdown/tree'
 
-import { proseFields, SPEC_PROSE_KINDS } from './blocks'
+import { proseFields } from './blocks'
 import {
   markdownDefinitions,
   parseSpecBlock,
@@ -31,6 +31,7 @@ import {
   rewrittenBlockMarkdown,
   type ParsedSpecBlock
 } from './parse'
+import { SPEC_PROSE_KINDS } from './prose'
 import { codeBlock, textBlock } from './text'
 import { specTokenRef, specTokenSegments } from './tokens/inline'
 import { drawTokenTable, tokenTable } from './tokens/table'
@@ -545,15 +546,6 @@ export function recordedSpecMarkdown(graph: SceneGraph, spec: SceneNode): string
 }
 
 /** The spec layer `node` is a block of or sits in a block of, and that block's layer. */
-export function specBlockOf(
-  graph: SceneGraph,
-  node: SceneNode
-): { spec: SceneNode; layer: SceneNode } | null {
-  const spec = graph.closest(node.id, (candidate) => candidate.type === 'SPEC')
-  const layer = spec && graph.closest(node.id, (candidate) => candidate.parentId === spec.id)
-  return spec && layer ? { spec, layer } : null
-}
-
 /** The block's layer with its recorded Markdown replaced, once its text was typed into. */
 export function recordBlockMarkdown(graph: SceneGraph, layer: SceneNode, source: string): void {
   const block = readSpecBlock(layer)

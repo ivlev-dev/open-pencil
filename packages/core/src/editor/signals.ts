@@ -2,10 +2,10 @@ import { createNanoEvents } from 'nanoevents'
 import type { Emitter } from 'nanoevents'
 
 import type { RenderLayer } from '#core/canvas/renderer/pipeline'
-import { emitNavigationTrace } from '#core/profiler'
+import { emitNavigationTrace } from '#core/profiler/navigation-trace'
 
 import type { EditorEventName, EditorEvents, EditorState, RenderVersions } from './types'
-import { offeredTool } from './views'
+import { offeredTool } from './views/profile'
 
 /**
  * The editor's event emitter and the state changes every view follows: the render, scene, and

@@ -18,7 +18,6 @@ import { appendAll } from '@open-pencil/std/arrays'
 
 import {
   BLOCK_TAGS,
-  BOLD,
   HEADING_TAGS,
   markdownParagraphs,
   ownStyle,
@@ -28,6 +27,7 @@ import {
 } from '#core/text/markdown/read'
 import { isMarkdownElement, markdownAttribute, markdownChildren } from '#core/text/markdown/tree'
 
+import { heavierWeight } from './prose'
 import { tokenOf, type SpecTokenWriting } from './tokens/inline'
 import { SPEC_TOKEN_REFERENCE, SPEC_TOKEN_TAG } from './tokens/reference'
 
@@ -49,10 +49,7 @@ export type SpecTextLayer = SpecText &
 /** How a block reads `:token{…}`, from the graph its spec is in (`specTokenSegments`). */
 export type SpecTokenReader = NonNullable<MarkdownStyles['token']>
 
-/** A weight heavier than a block's own `weight`, which its bold words take. */
-export function heavierWeight(weight: number): number {
-  return weight < BOLD ? BOLD : 900
-}
+export { heavierWeight } from './prose'
 
 /**
  * How a spec's block in `weight` styles what Markdown marks: its block sets a heading's size and

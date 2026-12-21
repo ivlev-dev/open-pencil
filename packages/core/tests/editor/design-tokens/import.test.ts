@@ -18,9 +18,9 @@ import {
 } from './helpers'
 
 describe('design token import', () => {
-  test('an export reads back into an empty document as it was', () => {
+  test('an export reads back into an empty document as it was', async () => {
     const graph = new SceneGraph()
-    const { plan } = importInto(graph, exported(designSystem()))
+    const { plan } = await importInto(graph, exported(designSystem()))
 
     expect(plan.counts).toEqual({ added: 7, updated: 0, skipped: 0 })
     const theme = [...graph.variableCollections.values()].find((entry) => entry.name === 'Theme')
@@ -55,9 +55,9 @@ describe('design token import', () => {
     expect(node?.boundVariables.fontFamily).toBe(variableNamed(graph, 'Font/Body').id)
   })
 
-  test('the whole import undoes in one step', () => {
+  test('the whole import undoes in one step', async () => {
     const graph = new SceneGraph()
-    const { editor } = editorImporting(graph, exported(designSystem()))
+    const { editor } = await editorImporting(graph, exported(designSystem()))
 
     try {
       editor.undo.undo()
@@ -70,14 +70,14 @@ describe('design token import', () => {
     }
   })
 
-  test('importing into a document updates variables by name and adds the rest', () => {
+  test('importing into a document updates variables by name and adds the rest', async () => {
     const graph = new SceneGraph()
     const theme = graph.createCollection('Theme')
     graph.renameMode(theme.id, theme.defaultModeId, 'Light')
     const accent = graph.createVariable('Accent', 'COLOR', theme.id, { r: 1, g: 0, b: 0, a: 1 })
     const keep = graph.createVariable('Kept', 'FLOAT', theme.id, 3)
 
-    const { plan } = importInto(graph, exported(designSystem()))
+    const { plan } = await importInto(graph, exported(designSystem()))
 
     expect(graph.variables.get(accent.id)?.valuesByMode[theme.defaultModeId]).toEqual({
       aliasId: variableNamed(graph, 'Blue/500').id
@@ -87,13 +87,13 @@ describe('design token import', () => {
     expect(plan.counts.updated).toBe(1)
   })
 
-  test('a token that names a variable of another type is skipped, not converted', () => {
+  test('a token that names a variable of another type is skipped, not converted', async () => {
     const graph = new SceneGraph()
     const theme = graph.createCollection('Theme')
     graph.renameMode(theme.id, theme.defaultModeId, 'Light')
     const accent = graph.createVariable('Accent', 'FLOAT', theme.id, 4)
 
-    const { plan } = importInto(graph, exported(designSystem()))
+    const { plan } = await importInto(graph, exported(designSystem()))
 
     expect(plan.skipped).toContainEqual({
       name: 'Accent',
@@ -103,7 +103,7 @@ describe('design token import', () => {
     expect(graph.variables.get(accent.id)?.valuesByMode[theme.defaultModeId]).toBe(4)
   })
 
-  test('tokens from another tool leave an updated variable’s unit, scopes, and code syntax', () => {
+  test('tokens from another tool leave an updated variable’s unit, scopes, and code syntax', async () => {
     const graph = new SceneGraph()
     const theme = graph.createCollection('Theme')
     const space = graph.createVariable('Space', 'FLOAT', theme.id, 16)
@@ -111,7 +111,7 @@ describe('design token import', () => {
     space.scopes = ['GAP']
     space.codeSyntax = { WEB: '--space' }
 
-    importInto(graph, [
+    await importInto(graph, [
       {
         path: 'Theme/Mode 1.tokens.json',
         text: JSON.stringify({ Space: { $type: 'number', $value: 24 } })
@@ -126,7 +126,7 @@ describe('design token import', () => {
     })
   })
 
-  test('updating a text style updates the layers that use it', () => {
+  test('updating a text style updates the layers that use it', async () => {
     const graph = designSystem()
     const [style] = getSharedStyles(graph, 'text')
     const layer = graph.createNode('TEXT', graph.getPages()[0].id, {
@@ -148,12 +148,12 @@ describe('design token import', () => {
         : file
     )
 
-    importInto(graph, files)
+    await importInto(graph, files)
 
     expect(graph.getNode(layer.id)).toMatchObject({ fontSize: 40, textStyleId: style.id })
   })
 
-  test('a variable an import binds on a text style reaches the layers using the style', () => {
+  test('a variable an import binds on a text style reaches the layers using the style', async () => {
     function withHeadingSize(graph: SceneGraph) {
       const theme = [...graph.variableCollections.values()].find((item) => item.name === 'Theme')
       const dark = theme?.modes.find((mode) => mode.name === 'Dark')
@@ -181,19 +181,19 @@ describe('design token import', () => {
       textStyleId: style.id
     })
 
-    importInto(graph, exported(source))
+    await importInto(graph, exported(source))
 
     expect(graph.getNode(layer.id)).toMatchObject({ fontSize: 40, textStyleId: style.id })
   })
 
-  test('a style token as OpenPencil wrote it keeps the exact fields its value cannot hold', () => {
+  test('a style token as OpenPencil wrote it keeps the exact fields its value cannot hold', async () => {
     const graph = new SceneGraph()
     const source = designSystem()
     const [heading] = getSharedStyles(source, 'text')
     const node = source.getNode(heading.nodeId)
     if (node) node.textCase = 'UPPER'
 
-    importInto(graph, exported(source))
+    await importInto(graph, exported(source))
 
     const [style] = getSharedStyles(graph, 'text')
     expect(graph.getNode(style.nodeId)).toMatchObject({
@@ -202,20 +202,20 @@ describe('design token import', () => {
     })
   })
 
-  test('a style token keeps small caps', () => {
+  test('a style token keeps small caps', async () => {
     const graph = new SceneGraph()
     const source = designSystem()
     const [heading] = getSharedStyles(source, 'text')
     const node = source.getNode(heading.nodeId)
     if (node) node.textCase = 'SMALL_CAPS_FORCED'
 
-    importInto(graph, exported(source))
+    await importInto(graph, exported(source))
 
     const [style] = getSharedStyles(graph, 'text')
     expect(graph.getNode(style.nodeId)?.textCase).toBe('SMALL_CAPS_FORCED')
   })
 
-  test('an edited shadow takes the place of the exact one, and the blur keeps its own', () => {
+  test('an edited shadow takes the place of the exact one, and the blur keeps its own', async () => {
     const source = new SceneGraph()
     const shadow = (radius: number) => ({
       type: 'DROP_SHADOW' as const,
@@ -250,7 +250,7 @@ describe('design token import', () => {
     )
 
     const graph = new SceneGraph()
-    importInto(graph, files)
+    await importInto(graph, files)
 
     const [style] = getSharedStyles(graph, 'effect')
     expect(graph.getNode(style.nodeId)?.effects).toMatchObject([
@@ -300,14 +300,14 @@ describe('design token import', () => {
       )
     }
 
-    function importedStyle(files: DesignTokenSourceFile[]) {
+    async function importedStyle(files: DesignTokenSourceFile[]) {
       const graph = new SceneGraph()
-      importInto(graph, files)
+      await importInto(graph, files)
       const [style] = getSharedStyles(graph, 'effect')
       return { graph, node: graph.getNode(style.nodeId) }
     }
 
-    test('writes the bound fields as references to their variables’ tokens', () => {
+    test('writes the bound fields as references to their variables’ tokens', async () => {
       const styles = exportDesignTokens(boundShadow()).files.find(
         (file) => file.path === 'styles.tokens.json'
       )
@@ -316,8 +316,8 @@ describe('design token import', () => {
       })
     })
 
-    test('reads the references back as bindings on the same effect', () => {
-      const { graph, node } = importedStyle(exported(boundShadow()))
+    test('reads the references back as bindings on the same effect', async () => {
+      const { graph, node } = await importedStyle(exported(boundShadow()))
 
       expect(node?.boundVariables).toEqual({
         'effects/1/radius': variableNamed(graph, 'Space/Gutter').id,
@@ -329,7 +329,7 @@ describe('design token import', () => {
       ])
     })
 
-    test('binds the references a shadow edited in another tool keeps, and the blur’s own', () => {
+    test('binds the references a shadow edited in another tool keeps, and the blur’s own', async () => {
       const source = boundShadow()
       const soft = source.createVariable(
         'Blur/Soft',
@@ -342,7 +342,7 @@ describe('design token import', () => {
       const files = editedStyles(source, (text) =>
         text.replace('"offsetY":{"value":4', '"offsetY":{"value":8')
       )
-      const { graph, node } = importedStyle(files)
+      const { graph, node } = await importedStyle(files)
 
       expect(node?.effects[1]).toMatchObject({ offset: { x: 0, y: 8 }, radius: 24 })
       expect(node?.boundVariables).toEqual({
@@ -352,10 +352,10 @@ describe('design token import', () => {
       })
     })
 
-    test('lets a variable go when the token writes its field as a value again', () => {
+    test('lets a variable go when the token writes its field as a value again', async () => {
       const source = boundShadow()
-      const { graph } = importedStyle(exported(source))
-      importInto(
+      const { graph } = await importedStyle(exported(source))
+      await importInto(
         graph,
         editedStyles(source, (text) =>
           text.replace('"blur":"{Space.Gutter}"', '"blur":{"value":30,"unit":"px"}')
@@ -370,9 +370,9 @@ describe('design token import', () => {
       })
     })
 
-    test('skips a shadow whose field names a token that does not exist', () => {
+    test('skips a shadow whose field names a token that does not exist', async () => {
       const graph = new SceneGraph()
-      const { plan } = importInto(
+      const { plan } = await importInto(
         graph,
         editedStyles(boundShadow(), (text) => text.replace('{Space.Gutter}', '{Space.Missing}'))
       )
@@ -385,7 +385,7 @@ describe('design token import', () => {
   })
 })
 
-test('a formula token holds its result and keeps the formula with token references', () => {
+test('a formula token holds its result and keeps the formula with token references', async () => {
   const graph = new SceneGraph()
   const space = graph.createCollection('Space')
   const mode = space.defaultModeId
@@ -399,7 +399,7 @@ test('a formula token holds its result and keeps the formula with token referenc
   expect(token).toContain('"formula":"{Base} * 4"')
 })
 
-test('a style bound to one of two variables that share a path reads back bound to the same one', () => {
+test('a style bound to one of two variables that share a path reads back bound to the same one', async () => {
   const source = new SceneGraph()
   const page = source.getPages()[0].id
   const brand = source.createCollection('Brand')
@@ -441,7 +441,7 @@ test('a style bound to one of two variables that share a path reads back bound t
     ])
   )
   const graph = new SceneGraph()
-  importInto(graph, exported(source))
+  await importInto(graph, exported(source))
 
   const productSize = [...graph.variables.values()].find(
     (variable) =>
@@ -478,9 +478,9 @@ describe('style bindings to a path two collections share', () => {
     node.source.id = 'style:heading'
   }
 
-  function importedHeading(files: ReturnType<typeof exported>) {
+  async function importedHeading(files: ReturnType<typeof exported>) {
     const graph = new SceneGraph()
-    importInto(graph, files)
+    await importInto(graph, files)
     const [style] = getSharedStyles(graph, 'text')
     const productSize = [...graph.variables.values()].find(
       (variable) =>
@@ -490,7 +490,7 @@ describe('style bindings to a path two collections share', () => {
     return { node: graph.getNode(style.nodeId), productSize }
   }
 
-  test('a malformed recorded target leaves the rest of the style’s fields and targets', () => {
+  test('a malformed recorded target leaves the rest of the style’s fields and targets', async () => {
     const { source, size } = sharedSize()
     heading(source, size.id)
     const files = exported(source).map((file) =>
@@ -502,13 +502,13 @@ describe('style bindings to a path two collections share', () => {
         : file
     )
 
-    const { node, productSize } = importedHeading(files)
+    const { node, productSize } = await importedHeading(files)
     expect(node?.textCase).toBe('UPPER')
     expect(productSize).toBeDefined()
     expect(node?.boundVariables.lineHeight).toBe(productSize)
   })
 
-  test('recorded targets that are not a record leave the style’s fields', () => {
+  test('recorded targets that are not a record leave the style’s fields', async () => {
     const { source, size } = sharedSize()
     heading(source, size.id)
     const files = exported(source).map((file) =>
@@ -523,10 +523,10 @@ describe('style bindings to a path two collections share', () => {
       '"aliasData":null'
     )
 
-    expect(importedHeading(files).node?.textCase).toBe('UPPER')
+    expect((await importedHeading(files)).node?.textCase).toBe('UPPER')
   })
 
-  test('a style dropped as a duplicate warns about none of its references', () => {
+  test('a style dropped as a duplicate warns about none of its references', async () => {
     const { source, size } = sharedSize()
     heading(source, size.id)
     heading(source, size.id)
@@ -538,7 +538,7 @@ describe('style bindings to a path two collections share', () => {
     ])
   })
 
-  test('a style with no token warns about none of its references', () => {
+  test('a style with no token warns about none of its references', async () => {
     const { source, size } = sharedSize()
     const glass = source.createNode('RECTANGLE', source.getPages()[0].id, {
       name: 'Glass',

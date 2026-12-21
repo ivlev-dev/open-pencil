@@ -8,7 +8,7 @@ import type { EditorContext } from '#core/editor/types'
 import { stagedSlide } from '#core/editor/views/stage'
 import type { ViewportTransform } from '#core/geometry/types'
 import { screenToWorld, worldRectToScreen } from '#core/geometry/viewport'
-import { emitNavigationTrace } from '#core/profiler'
+import { emitNavigationTrace } from '#core/profiler/navigation-trace'
 
 /** Space kept between revealed layers and the viewport edge. */
 const REVEAL_MARGIN = 48

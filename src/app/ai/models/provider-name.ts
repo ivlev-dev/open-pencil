@@ -1,4 +1,4 @@
-import { acpAgentFor, AI_PROVIDERS, providerKind } from '@open-pencil/core/constants'
+import { acpAgentFor, AI_PROVIDERS, providerKind } from '@open-pencil/core/ai'
 
 /** Display name for a provider, agent, or the Pi harness. */
 export function modelProviderName(providerID: string): string {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, shallowRef, useTemplateRef, watch } from 'vue'
 
-import { resolvePlayState } from '@open-pencil/core'
+import { resolvePlayState } from '@open-pencil/core/editor/play/states'
 import { vectorElement } from '@open-pencil/core/io'
 import { autoLineHeight } from '@open-pencil/core/layout'
 import { controlRoles, sceneNodeToDesignDocument } from '@open-pencil/dom-css/export'

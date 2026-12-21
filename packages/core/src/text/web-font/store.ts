@@ -5,7 +5,7 @@ import { untilAborted } from '@open-pencil/std/timing'
 
 import type { WebFontStore } from '#core/text/font/sources'
 import { sfntFont } from '#core/text/font/woff2'
-import type { WebFontFetch } from '#core/text/web-font/resolver'
+import type { WebFontFetch } from '#core/text/web-font/settings'
 
 /** Where Core keeps unifont's entries in a store: its keys as they are, under `fonts:meta:`. */
 export function webFontMetadataKey(key: string): string {

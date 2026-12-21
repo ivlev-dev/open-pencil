@@ -12,13 +12,13 @@ describe('@open-pencil/data/no-provider-id-checks', () => {
     "export const harness = (id: string) => id.startsWith('harness:')",
     "export const pi = (id: string) => id === 'harness:pi'",
     "export const notPi = (id: string) => 'harness:pi' !== id",
-    "import { HARNESS_PROVIDER_ID } from '@open-pencil/core/constants'\nexport const pi = (id: string) => id === HARNESS_PROVIDER_ID"
+    "import {HARNESS_PROVIDER_ID} from '@open-pencil/core/ai'\nexport const pi = (id: string) => id === HARNESS_PROVIDER_ID"
   ])('rejects reading a kind by hand: %s', async (source) => {
     expect(ruleDiagnostics(await lint(source, rules, path), rule)).toHaveLength(1)
   })
 
   test.each([
-    "import { providerKind } from '@open-pencil/core/constants'\nexport const acp = (id: string) => providerKind(id) === 'acp'",
+    "import {providerKind} from '@open-pencil/core/ai'\nexport const acp = (id: string) => providerKind(id) === 'acp'",
     "export const logos = { 'harness:pi': 'bot' }",
     "export const install = (setup: { installAgent(id: string): void }) => setup.installAgent('harness:pi')",
     "export const data = (url: string) => url.startsWith('data:')"

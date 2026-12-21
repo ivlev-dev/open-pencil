@@ -9,7 +9,7 @@ import {
   setDefaultPageBackground
 } from '#core/figma-api/page-backgrounds'
 import { defaultIcons } from '#core/icons/default'
-import { releaseFigPopulationWorker } from '#core/kiwi/fig/population/client'
+import { releaseFigPopulationWorker } from '#core/kiwi/fig/population/registry'
 import { releaseOriginalFigArchive } from '#core/kiwi/fig/session/original-archive'
 import { createLayoutRunner } from '#core/layout/mutations'
 import { fontManager } from '#core/text/font/manager'
@@ -80,7 +80,7 @@ import { createVectorEditActions } from './vector/create'
 import { createVectorizeActions } from './vectorize'
 import { createViewportActions } from './viewport/actions'
 import { createViewportSize } from './viewport/size'
-import { createCanvasViewActions, offeredTool } from './views'
+import { createCanvasViewActions, offeredTool } from './views/actions'
 
 export { createDefaultEditorState } from './state'
 

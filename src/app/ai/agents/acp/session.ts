@@ -10,8 +10,8 @@ import {
 } from '@agentclientprotocol/sdk/unstable'
 import * as v from 'valibot'
 
-import { acpAgentFor } from '@open-pencil/core/constants'
-import type { ACPAgentDef, ACPAgentID, AIProviderID } from '@open-pencil/core/constants'
+import { acpAgentFor } from '@open-pencil/core/ai'
+import type { ACPAgentDef, ACPAgentID, AIProviderID } from '@open-pencil/core/ai'
 
 import {
   AGENT_CHOICE_CATEGORIES,

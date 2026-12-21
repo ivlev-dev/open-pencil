@@ -1,7 +1,7 @@
 import { tool } from 'ai'
 import { isPlainObject } from 'es-toolkit'
 
-import { graphFromPageSnapshot } from '@open-pencil/core'
+import { graphFromPageSnapshot } from '@open-pencil/core/editor/history/snapshot/graph'
 import {
   registerComponentCatalog,
   isAtomicTool,

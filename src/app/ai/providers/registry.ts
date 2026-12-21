@@ -4,8 +4,8 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { wrapLanguageModel } from 'ai'
 
-import { providerKind } from '@open-pencil/core/constants'
-import type { AIProviderID } from '@open-pencil/core/constants'
+import { providerKind } from '@open-pencil/core/ai'
+import type { AIProviderID } from '@open-pencil/core/ai'
 
 import { profileModelID } from '@/app/ai/models/language-model'
 import { chatGPTAdapter } from '@/app/ai/providers/chatgpt/adapter'

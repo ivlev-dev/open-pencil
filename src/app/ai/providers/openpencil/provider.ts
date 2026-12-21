@@ -1,4 +1,4 @@
-import type { AIProviderID } from '@open-pencil/core/constants'
+import type { AIProviderID } from '@open-pencil/core/ai'
 
 /**
  * The provider whose models a Cloud workspace's plan pays for, through the AI service the Home

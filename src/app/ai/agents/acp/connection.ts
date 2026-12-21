@@ -6,7 +6,7 @@ import {
   type SessionNotification
 } from '@agentclientprotocol/sdk/unstable'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef } from '@open-pencil/core/ai'
 import { createDeferred } from '@open-pencil/std/async'
 import { isDeadline, withDeadline } from '@open-pencil/std/timing'
 

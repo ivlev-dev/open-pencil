@@ -1,4 +1,4 @@
-import type { FindMatch } from '@open-pencil/core'
+import type { FindMatch } from '@open-pencil/core/editor/find'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 
 /** How much of the text before a match its row shows, so the match itself stays in view. */

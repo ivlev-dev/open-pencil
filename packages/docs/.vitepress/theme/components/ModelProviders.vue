@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AI_PROVIDERS, HARNESS_PROVIDER_ID, type AIProviderDef } from '@open-pencil/core/constants'
+import { AI_PROVIDERS, HARNESS_PROVIDER_ID, type AIProviderDef } from '@open-pencil/core/ai'
 
 /**
  * The providers the AI chat offers, as the app's own catalog lists them, so the page shows what

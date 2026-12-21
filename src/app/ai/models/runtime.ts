@@ -1,8 +1,8 @@
 import type { LanguageModel } from 'ai'
 import { ref } from 'vue'
 
-import { acpAgentFor, providerKind } from '@open-pencil/core/constants'
-import type { ACPAgentDef, ReasoningEffort } from '@open-pencil/core/constants'
+import { acpAgentFor, providerKind } from '@open-pencil/core/ai'
+import type { ACPAgentDef, ReasoningEffort } from '@open-pencil/core/ai'
 
 import {
   createLanguageModel,

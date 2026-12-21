@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 
-import type { ModelOption } from '@open-pencil/core/constants'
+import type { ModelOption } from '@open-pencil/core/ai'
 
 import type { AIModelProfileDraft } from '@/app/ai/models'
 import { cloudCatalogModels } from '@/app/ai/providers/openpencil/catalog'

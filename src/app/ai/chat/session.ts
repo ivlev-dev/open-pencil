@@ -3,8 +3,8 @@ import type { ChatTransport, FinishReason, UIMessage } from 'ai'
 import { ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 
-import { acpAgentFor, AI_PROVIDERS } from '@open-pencil/core/constants'
-import type { AIProviderID } from '@open-pencil/core/constants'
+import { acpAgentFor, AI_PROVIDERS } from '@open-pencil/core/ai'
+import type { AIProviderID } from '@open-pencil/core/ai'
 import { randomHex } from '@open-pencil/std/random'
 
 import { agentOwnChoices, type AgentChoices } from '@/app/ai/agents/acp/options'

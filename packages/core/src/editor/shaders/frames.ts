@@ -15,7 +15,13 @@ import { randomHex } from '@open-pencil/std/random'
 
 import type { EditorContext, EditorOptions } from '#core/editor/types'
 
-import { clipShaderEffectFrame, renderShaderEffectInput } from './input'
+import type { clipShaderEffectFrame, renderShaderEffectInput } from './input'
+
+type ShaderInputs = {
+  renderShaderEffectInput: typeof renderShaderEffectInput
+  clipShaderEffectFrame: typeof clipShaderEffectFrame
+}
+
 import type { ShaderRasterizer } from './types'
 
 /** How long a layer must keep its size before its frames are drawn again. */
@@ -208,18 +214,22 @@ export function createShaderFrames(
    * What a Shader effect takes in, drawn by one of the editor's renderers; null without one, and
    * the effect keeps the frame it has.
    */
-  function effectInput(id: string, pixels: Size): Uint8Array | null {
+  function effectInput(id: string, pixels: Size, render: ShaderInputs): Uint8Array | null {
     for (const renderer of ctx.getRenderers())
-      return renderShaderEffectInput(renderer, ctx.graph, id, pixels)
+      return render.renderShaderEffectInput(renderer, ctx.graph, id, pixels)
     return null
   }
 
   /** A Shader effect's `frame` kept within its layer's shape, by one of the editor's renderers. */
-  function effectFrameInShape(id: string, frame: Uint8Array): Uint8Array {
+  function effectFrameInShape(id: string, frame: Uint8Array, clip: ShaderInputs): Uint8Array {
     for (const renderer of ctx.getRenderers())
-      return clipShaderEffectFrame(renderer, ctx.graph, id, frame)
+      return clip.clipShaderEffectFrame(renderer, ctx.graph, id, frame)
     return frame
   }
+
+  /** Rasterizing a Shader effect's input loads the raster codec only while a frame draws. */
+  let shaderInputs: Promise<ShaderInputs> | null = null
+  const loadShaderInputs = () => (shaderInputs ??= import('./input'))
 
   async function drawFrame(id: string, shown: ShownShader, active: ShaderRasterizer) {
     const graph = ctx.graph
@@ -229,14 +239,15 @@ export function createShaderFrames(
     const key = frameKey(shown, node)
     const size = { width: node.width, height: node.height }
     const pixels = stillFramePixels(size)
-    const input = shown.input ? effectInput(id, pixels) : undefined
+    const shaderInput = await loadShaderInputs()
+    const input = shown.input ? effectInput(id, pixels, shaderInput) : undefined
     if (input === null) return
     const bytes = await active.render(shown.preset, pixels, input)
     // The preset, the layer, or the document may have changed while the frame was drawn.
     const now = graph === ctx.graph ? graph.getNode(id) : undefined
     const current = now && shownShaders(now).find((item) => item.shader.image === shader.image)
     if (!bytes || !now || !current || frameKey(current, now) !== key) return
-    const frame = shown.input ? effectFrameInShape(id, bytes) : bytes
+    const frame = shown.input ? effectFrameInShape(id, bytes, shaderInput) : bytes
     // A copy of a layer shows its shaders' images until one of them draws a frame of its own.
     const image = shownElsewhere(graph, id, shader.image).length > 0 ? randomHex(20) : shader.image
     const renamed = image === shader.image ? null : withShaderImage(now, shader.image, image)

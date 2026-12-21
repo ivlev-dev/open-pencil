@@ -1,6 +1,6 @@
 import { shallowRef, toValue, watch, type MaybeRefOrGetter } from 'vue'
 
-import { acpAgentFor, type ACPAgentDef, type AIProviderID } from '@open-pencil/core/constants'
+import { acpAgentFor, type ACPAgentDef, type AIProviderID } from '@open-pencil/core/ai'
 
 import {
   HOST_AGENT_MODELS,

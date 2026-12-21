@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import type { generateText, LanguageModel } from 'ai'
 
-import type { ReasoningEffort } from '@open-pencil/core/constants'
+import type { ReasoningEffort } from '@open-pencil/core/ai'
 import { asDouble } from '@open-pencil/test-support/doubles'
 
 import { TITLE_ANSWER } from '@/app/ai/chat/history/title'

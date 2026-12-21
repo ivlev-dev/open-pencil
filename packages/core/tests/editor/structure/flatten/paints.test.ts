@@ -119,7 +119,7 @@ async function flattenBesideEmpty(
   const painted = graph.createNode('RECTANGLE', pageId, source)
   const before = { ...painted, fills: painted.fills.map((fill) => ({ ...fill })) }
   editor.select([empty.id, painted.id])
-  editor.flattenSelected()
+  await editor.flattenSelected()
   const vector = expectDefined(graph.getNode([...editor.state.selectedIds][0]), 'vector')
   const regionFills = (vector.vectorNetwork?.regions ?? []).flatMap((region) => region.fills ?? [])
   return { before, vector, fill: expectDefined(regionFills[0], 'region fill') }
@@ -227,7 +227,7 @@ describe('flatten keeps paint placement', () => {
         fills
       })
       editor.select([rect.id])
-      editor.flattenSelected()
+      await editor.flattenSelected()
       const vector = editor.graph.getNode([...editor.state.selectedIds][0])
       expect(vector?.fills).toEqual(fills)
     })
@@ -253,9 +253,9 @@ function regionsLeftToRight(vector: SceneNode): VectorRegion[] {
   return network.regions.toSorted((a, b) => regionLeft(network, a) - regionLeft(network, b))
 }
 
-function flattenSelection(editor: Editor, ids: string[]): SceneNode {
+async function flattenSelection(editor: Editor, ids: string[]): Promise<SceneNode> {
   editor.select(ids)
-  editor.flattenSelected()
+  await editor.flattenSelected()
   return expectDefined(editor.graph.getNode([...editor.state.selectedIds][0]), 'vector')
 }
 
@@ -271,12 +271,12 @@ async function sideBySide(left: Fill[], right: Fill[]) {
     })
   )
   const before = rects.map((rect) => ({ ...rect, fills: rect.fills.map((fill) => ({ ...fill })) }))
-  const once = flattenSelection(
+  const once = await flattenSelection(
     editor,
     rects.map((rect) => rect.id)
   )
   const onceSnapshot = structuredClone({ fills: once.fills, network: once.vectorNetwork })
-  const twice = flattenSelection(editor, [once.id])
+  const twice = await flattenSelection(editor, [once.id])
   return { before, onceSnapshot, twice }
 }
 

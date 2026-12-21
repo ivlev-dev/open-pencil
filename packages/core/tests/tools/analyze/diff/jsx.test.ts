@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import { createEditor, graphFromPageSnapshot } from '@open-pencil/core'
+import { createEditor } from '@open-pencil/core'
+import { graphFromPageSnapshot } from '@open-pencil/core/editor/history/snapshot/graph'
 import { diffPageLayersJSX } from '@open-pencil/core/tools'
 import { expectDefined } from '@open-pencil/test-support/assert'
 

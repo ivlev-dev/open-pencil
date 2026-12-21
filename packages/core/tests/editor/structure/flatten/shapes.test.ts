@@ -27,7 +27,7 @@ describe('flattenSelected', () => {
     })
 
     editor.select([first.id, second.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -58,7 +58,7 @@ describe('flattenSelected', () => {
     editor.graph.createNode('RECTANGLE', frame.id, { x: 30, y: 2, width: 8, height: 8 })
 
     editor.select([frame.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const vector = editor.graph.getNode([...editor.state.selectedIds][0])
     expect([vector?.x, vector?.y, vector?.width, vector?.height]).toEqual([50, 22, 8, 8])
@@ -79,7 +79,7 @@ describe('flattenSelected', () => {
     })
 
     editor.select([ellipse.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const vector = editor.graph.getNode([...editor.state.selectedIds][0])
     const network = vector?.vectorNetwork
@@ -102,9 +102,9 @@ describe('flattenSelected', () => {
     // curved segments, an ellipse to 4 curves; Skia's own SVG text would give 32 quads a corner.
     const { editor } = await createEditorWithRenderer()
     const pageId = editor.state.currentPageId
-    const counts = (node: SceneNode) => {
+    const counts = async (node: SceneNode) => {
       editor.select([node.id])
-      editor.flattenSelected()
+      await editor.flattenSelected()
       const network = editor.graph.getNode([...editor.state.selectedIds][0] ?? '')?.vectorNetwork
       const curved = network?.segments.filter(
         ({ tangentStart, tangentEnd }) =>
@@ -118,8 +118,8 @@ describe('flattenSelected', () => {
       cornerRadius: 40
     })
     const ellipse = editor.graph.createNode('ELLIPSE', pageId, { x: 300, width: 120, height: 80 })
-    expect(counts(rect)).toEqual([8, 4])
-    expect(counts(ellipse)).toEqual([4, 4])
+    expect(await counts(rect)).toEqual([8, 4])
+    expect(await counts(ellipse)).toEqual([4, 4])
   })
 
   test('names a vector made of several shapes "Vector"', async () => {
@@ -134,7 +134,7 @@ describe('flattenSelected', () => {
     })
 
     editor.select([a.id, b.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     expect(editor.graph.getNode(vectorId)?.name).toBe('Vector')
@@ -161,7 +161,7 @@ describe('flattenSelected', () => {
     editor.groupSelected()
     const [groupId] = [...editor.state.selectedIds]
 
-    const result = editor.flattenSelected()
+    const result = await editor.flattenSelected()
 
     const vector = result ? editor.graph.getNode(result) : undefined
     expect(vector?.type).toBe('VECTOR')
@@ -191,7 +191,7 @@ describe('flattenSelected', () => {
     editor.groupSelected()
     const [groupId] = [...editor.state.selectedIds]
 
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -215,7 +215,7 @@ describe('flattenSelected', () => {
     })
 
     editor.select([rect.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
 
     const [vectorId] = [...editor.state.selectedIds]
     const vector = editor.graph.getNode(vectorId)
@@ -242,7 +242,7 @@ describe('flattenSelected', () => {
     async function flattened(build: (graph: SceneGraph, pageId: string) => SceneNode[]) {
       const { editor } = await createEditorWithRenderer()
       editor.select(build(editor.graph, editor.state.currentPageId).map((node) => node.id))
-      editor.flattenSelected()
+      await editor.flattenSelected()
       return editor.graph.getNode([...editor.state.selectedIds][0])
     }
 
@@ -380,7 +380,7 @@ describe('flattenSelected', () => {
     const after = editor.graph.createNode('RECTANGLE', pageId, { name: 'After' })
 
     editor.select([first.id, second.id])
-    editor.flattenSelected()
+    await editor.flattenSelected()
     const [vectorId] = [...editor.state.selectedIds]
     expect(editor.graph.getNode(pageId)?.childIds).toEqual([before.id, vectorId, after.id])
 

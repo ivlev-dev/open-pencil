@@ -4,3 +4,6 @@
 - Panning, zooming, and hovering in large documents stays smooth, and the layers tree, the minimap, and selecting many layers at once keep up without stutter.
 - Selecting layers and changing their properties in panels no longer triggers extra redraws or copies of document data, so the interface reacts immediately.
 - Importing `@open-pencil/core` and creating an editor loads fewer modules and starts faster: `.fig`, design JSX, DOM/CSS, HTML engine, Markdown, icon, web-font, and vectorization code now load only when first used.
+- Importing `@open-pencil/core` loads fewer modules and starts faster: layout arranging, specs, token import, flatten and outline stroke, lint, icon, clipboard asset, and web-font/stand-in code now load on demand, and the OpenCC dictionary is replaced by a compact Traditional-only Han table.
+- Opening and materializing large `.fig` files is faster and uses about a quarter less memory.
+- Exporting PNG in the browser no longer freezes the editor: PNG encoding runs in a background worker.

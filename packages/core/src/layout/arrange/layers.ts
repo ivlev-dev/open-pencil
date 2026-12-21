@@ -1,25 +1,14 @@
-import { uniq } from 'es-toolkit'
-
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { connectorsAffectedBy, layoutConnector } from '@open-pencil/scene-graph/connectors'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import { minOf } from '@open-pencil/std/arrays'
 
 import { applyArrangement } from './apply'
-import {
-  arrangeBoxes,
-  type ArrangeDirection,
-  type ArrangeEdge,
-  type ArrangeInput,
-  type BoxLayout
-} from './boxes'
+import { arrangeBoxes, type ArrangeDirection, type ArrangeEdge, type ArrangeInput } from './boxes'
+import { arrangeProblem, chosenLayers, isLine, type LayerLayout } from './problem'
 import { connectorLabelSize } from './routes'
 
-/**
- * How layers are arranged: an ELK layout (see `BoxLayout`), or in a grid, a row, or a column in
- * the order given, starting where the first layer is.
- */
-export type LayerLayout = BoxLayout | 'grid' | 'row' | 'column'
+export type { LayerLayout } from './problem'
 
 export interface ArrangeLayersOptions {
   layout: LayerLayout
@@ -42,42 +31,6 @@ export interface LayerArrangement {
 }
 
 const SPACING = 40
-
-/**
- * A chosen section lays out around its children when all of them were chosen too; a section
- * holding anything else moves as one box, so what was not chosen stays as it was.
- */
-function groupsAmong(graph: SceneGraph, chosen: Set<string>): Set<string> {
-  const groups = new Set<string>()
-  for (const id of chosen) {
-    const node = graph.getNode(id)
-    if (node?.type !== 'SECTION') continue
-    const children = graph.getChildren(id).filter((child) => child.type !== 'CONNECTOR')
-    if (children.length > 0 && children.every((child) => chosen.has(child.id))) groups.add(id)
-  }
-  return groups
-}
-
-/**
- * Whether a chosen layer sits inside another chosen layer that moves as one box, rather than one
- * laid out around its children, and so moves with it.
- */
-function movesWithAncestor(
-  graph: SceneGraph,
-  node: SceneNode,
-  given: SceneNode[],
-  groups: Set<string>
-): boolean {
-  const ids = new Set(given.map((candidate) => candidate.id))
-  for (
-    let ancestor = node.parentId ? graph.getNode(node.parentId) : undefined;
-    ancestor;
-    ancestor = ancestor.parentId ? graph.getNode(ancestor.parentId) : undefined
-  ) {
-    if (ids.has(ancestor.id) && !groups.has(ancestor.id)) return true
-  }
-  return false
-}
 
 /** The chosen layer a connector end joins: the layer itself, or the nearest chosen ancestor. */
 function chosenOwner(graph: SceneGraph, nodeId: string, chosen: Set<string>): string | null {
@@ -169,50 +122,6 @@ function readFrom(
     nodes.map((node) => layer(node.id)),
     connectorEdges(graph, pageId, chosen).edges.map((edge) => connector(edge.id))
   ])
-}
-
-/**
- * Arranges the layers `ids` in `options.layout`. ELK layouts take the connectors that join the
- * layers into account: each layer is a box at its own size, each chosen section is laid out
- * around the chosen layers it holds, and the whole keeps its top-left corner. Layers not inside a
- * chosen section must share a parent. Connectors are found, not chosen: those joined to the
- * layers are joined anew, routed when they flow, and any other connector on what moved follows.
- * Throws, moving nothing, when the layers change while the layout runs.
- */
-function chosenLayers(graph: SceneGraph, ids: string[]) {
-  const given = uniq(ids)
-    .map((id) => graph.getNode(id))
-    .filter(
-      (node): node is SceneNode =>
-        node !== undefined && node.type !== 'CONNECTOR' && node.type !== 'CANVAS'
-    )
-  const groups = groupsAmong(graph, new Set(given.map((node) => node.id)))
-  // A layer inside another chosen layer that is not laid out around it moves with that layer.
-  const nodes = given.filter((node) => !movesWithAncestor(graph, node, given, groups))
-  const inGroup = (node: SceneNode) => node.parentId !== null && groups.has(node.parentId)
-  return { nodes, groups, inGroup, top: nodes.filter((node) => !inGroup(node)) }
-}
-
-function isLine(layout: LayerLayout) {
-  return layout === 'grid' || layout === 'row' || layout === 'column'
-}
-
-/** Why `arrangeLayers` would refuse these layers with `layout`, or null when it takes them. */
-export function arrangeProblem(
-  graph: SceneGraph,
-  ids: string[],
-  layout: LayerLayout
-): string | null {
-  const { nodes, top } = chosenLayers(graph, ids)
-  // Grid, row, and column place layers in their parents' axes, so the layers must share one.
-  if (isLine(layout)) {
-    return new Set(nodes.map((node) => node.parentId)).size > 1
-      ? 'Layers to place in a grid, row, or column must share a parent'
-      : null
-  }
-  return new Set(top.map((node) => node.parentId)).size > 1
-    ? 'Layers to arrange must share a parent, apart from those in chosen sections'
-    : null
 }
 
 /**

@@ -2,7 +2,7 @@ import { computedAsync } from '@vueuse/core'
 import type { UIMessage } from 'ai'
 import { computed, type Ref } from 'vue'
 
-import { providerKind, type AIProviderID } from '@open-pencil/core/constants'
+import { providerKind, type AIProviderID } from '@open-pencil/core/ai'
 
 import { contextTokensOf, usageOf } from '@/app/ai/chat/metadata'
 import { resolveModelsDevModel } from '@/app/ai/models/catalog'

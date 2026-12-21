@@ -79,7 +79,7 @@ describe('ignoring in the editor', () => {
   let editor: Editor | undefined
   afterEach(() => editor?.dispose())
 
-  test('is one undo step and reports how many layers changed', () => {
+  test('is one undo step and reports how many layers changed', async () => {
     editor = createEditor()
     const pageId = editor.state.currentPageId
     const card = editor.graph.createNode('FRAME', pageId, { name: 'Card' })
@@ -90,8 +90,8 @@ describe('ignoring in the editor', () => {
       { nodeId: badge.id, ruleId: EMPTY_FRAME }
     ]
 
-    expect(editor.setLintIgnored([...both, both[0]], true)).toBe(2)
-    expect(editor.setLintIgnored(both, true)).toBe(0)
+    expect(await editor.setLintIgnored([...both, both[0]], true)).toBe(2)
+    expect(await editor.setLintIgnored(both, true)).toBe(0)
     expect([ignores(card.id), ignores(badge.id)]).toEqual([[EMPTY_FRAME], [EMPTY_FRAME]])
 
     editor.undo.undo()
@@ -99,14 +99,14 @@ describe('ignoring in the editor', () => {
     editor.undo.redo()
     expect(ignores(badge.id)).toEqual([EMPTY_FRAME])
 
-    expect(editor.setLintIgnored([both[0]], false)).toBe(1)
+    expect(await editor.setLintIgnored([both[0]], false)).toBe(1)
     expect([ignores(card.id), ignores(badge.id)]).toEqual([[], [EMPTY_FRAME]])
   })
 
-  test('goes with the layer when it is duplicated', () => {
+  test('goes with the layer when it is duplicated', async () => {
     editor = createEditor()
     const card = editor.graph.createNode('FRAME', editor.state.currentPageId, { name: 'Card' })
-    editor.setLintIgnored([{ nodeId: card.id, ruleId: EMPTY_FRAME }], true)
+    await editor.setLintIgnored([{ nodeId: card.id, ruleId: EMPTY_FRAME }], true)
 
     editor.select([card.id])
     editor.duplicateSelected()

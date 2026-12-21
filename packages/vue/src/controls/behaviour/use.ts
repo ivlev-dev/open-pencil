@@ -177,19 +177,19 @@ export function useBehaviour() {
       }),
     /** Add a text layer and text property for a text value, named `name`, and bind it. */
     createText: (valueId: string, name: string) => {
-      if (owner.value) editor.addBehaviourText(owner.value.id, valueId, name)
+      if (owner.value) void editor.addBehaviourText(owner.value.id, valueId, name)
     },
     /** Add an Off/On variant property named `name` for a boolean value, and bind it. */
     createVariant: (valueId: string, name: string) => {
-      if (owner.value) editor.addBehaviourVariant(owner.value.id, valueId, name)
+      if (owner.value) void editor.addBehaviourVariant(owner.value.id, valueId, name)
     },
     /** Add a slot frame named `name` for a part, and bind it. */
     createPart: (partId: string, name: string) => {
-      if (owner.value) editor.addBehaviourPart(owner.value.id, partId, name)
+      if (owner.value) void editor.addBehaviourPart(owner.value.id, partId, name)
     },
     /** Add a variant for each interaction state, making a lone component a set, and bind them. */
     createStates: () => {
-      if (owner.value) editor.addBehaviourStates(owner.value.id)
+      if (owner.value) void editor.addBehaviourStates(owner.value.id)
     },
     /**
      * Draw interaction states with a variant property, its values named like states (Hover,

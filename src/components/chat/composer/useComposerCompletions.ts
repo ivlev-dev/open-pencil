@@ -1,6 +1,6 @@
 import { onMounted } from 'vue'
 
-import { acpAgentFor } from '@open-pencil/core/constants'
+import { acpAgentFor } from '@open-pencil/core/ai'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { agentCommands } from '@/app/ai/agents/acp/commands'

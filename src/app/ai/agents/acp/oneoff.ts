@@ -6,7 +6,7 @@ import {
 } from '@agentclientprotocol/sdk/unstable'
 import { fromUint8Array } from 'js-base64'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef } from '@open-pencil/core/ai'
 
 import {
   connectAgent,

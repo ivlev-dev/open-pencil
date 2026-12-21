@@ -16,7 +16,7 @@ import IconLayers from '~icons/lucide/layers'
 import IconShapes from '~icons/lucide/shapes'
 import IconType from '~icons/lucide/type'
 
-import { FIND_LAYER_KINDS, type FindLayerKind } from '@open-pencil/core'
+import { FIND_LAYER_KINDS, type FindLayerKind } from '@open-pencil/core/editor/find'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { useEditorStore } from '@/app/editor/active-store'

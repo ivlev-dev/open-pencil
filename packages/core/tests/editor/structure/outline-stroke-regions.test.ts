@@ -56,7 +56,7 @@ describe('outlineStrokeSelected on a vector network', () => {
       strokes: [stroke(align)]
     })
     editor.select([vector.id])
-    editor.outlineStrokeSelected()
+    await editor.outlineStrokeSelected()
     const children = editor.graph.getChildren(editor.state.currentPageId)
     const outline = children.find((node) => node.name === 'V (Stroke)')
     const fill = children.find((node) => node.name === 'V')

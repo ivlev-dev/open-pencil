@@ -1,4 +1,4 @@
-import { emitNavigationTrace } from '#core/profiler'
+import { emitNavigationTrace } from '#core/profiler/navigation-trace'
 
 import type { TileSchedulerMetrics } from './scheduler'
 

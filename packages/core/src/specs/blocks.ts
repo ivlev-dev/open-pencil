@@ -6,19 +6,10 @@ import {
   SPEC_FONT_WEIGHT,
   specHeadingFields
 } from '@open-pencil/scene-graph/generated'
-import type { SpecBlockKind } from '@open-pencil/scene-graph/specs'
 
 import { HEADING_TAGS } from '#core/text/markdown/read'
 
 import { blockText, type SpecTokenReader } from './text'
-
-/** Blocks whose words are a text typed into in place. */
-export const SPEC_PROSE_KINDS: ReadonlySet<SpecBlockKind> = new Set([
-  'heading',
-  'paragraph',
-  'list',
-  'quote'
-])
 
 /**
  * The fields of the text a prose block is drawn as, from Comark's tree of it: a heading's size

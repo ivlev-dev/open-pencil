@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 
-import type { InstanceState } from '@open-pencil/core'
+import type { InstanceState } from '@open-pencil/core/editor/play/states'
 import { booleanOf, type ControlModel } from '@open-pencil/dom-css/export'
 import { numberSettings, type InteractionState } from '@open-pencil/scene-graph/behaviours'
 

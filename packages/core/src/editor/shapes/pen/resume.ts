@@ -11,7 +11,7 @@ import { transformVectorNetwork } from '@open-pencil/scene-graph/vector-network'
 
 import type { EditorContext, EditorState, ResumedPath } from '#core/editor/types'
 import { editsHandlesOnly, pathEditable } from '#core/editor/vector/limits'
-import { offeredTool } from '#core/editor/views'
+import { offeredTool } from '#core/editor/views/profile'
 
 type PenStateInit = NonNullable<EditorState['penState']>
 

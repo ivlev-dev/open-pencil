@@ -17,7 +17,7 @@ function headingSizeInDark(graph: SceneGraph) {
   return { modes: { [theme.id]: dark.modeId }, size }
 }
 
-test('a text style field a token writes as a literal lets its variable go', () => {
+test('a text style field a token writes as a literal lets its variable go', async () => {
   const graph = designSystem()
   const { modes, size } = headingSizeInDark(graph)
   const [style] = getSharedStyles(graph, 'text')
@@ -33,7 +33,7 @@ test('a text style field a token writes as a literal lets its variable go', () =
   const [sourceStyle] = getSharedStyles(source, 'text')
   source.updateNode(sourceStyle.nodeId, { fontSize: 24 })
 
-  importInto(graph, exported(source))
+  await importInto(graph, exported(source))
 
   expect(graph.getNode(style.nodeId)?.boundVariables.fontSize).toBeUndefined()
   reconcileVariableBindings(graph, { subtrees: [frame.id] })

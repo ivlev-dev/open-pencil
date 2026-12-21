@@ -12,7 +12,7 @@ import {
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 describe('setBehaviour', () => {
-  test('adds, edits, and removes as single undo steps', () => {
+  test('adds, edits, and removes as single undo steps', async () => {
     const editor = createEditor()
     const set = editor.graph.createNode('COMPONENT_SET', editor.state.currentPageId, {
       name: 'Switch'
@@ -47,10 +47,13 @@ describe('completing a behaviour', () => {
     return { editor, component, behaviour }
   }
 
-  test('a textarea drawn as a rectangle gets a text layer and property in one step', () => {
+  test('a textarea drawn as a rectangle gets a text layer and property in one step', async () => {
     const { editor, component, behaviour } = bareComponent('textarea')
     const undoDepth = editor.undo.undoLabel
-    const id = expectDefined(editor.addBehaviourText(component.id, 'value', 'Text'), 'property id')
+    const id = expectDefined(
+      await editor.addBehaviourText(component.id, 'value', 'Text'),
+      'property id'
+    )
     if (!id) throw new Error('No text property')
 
     const text = editor.graph.getChildren(component.id).find((child) => child.type === 'TEXT')
@@ -68,10 +71,13 @@ describe('completing a behaviour', () => {
     expect(editor.graph.getNode(component.id)?.componentPropertyDefinitions).toEqual([])
   })
 
-  test('an existing text layer becomes the text instead of a new one', () => {
+  test('an existing text layer becomes the text instead of a new one', async () => {
     const { editor, component } = bareComponent('textField')
     const label = editor.graph.createNode('TEXT', component.id, { name: 'Label', text: 'Email' })
-    const id = expectDefined(editor.addBehaviourText(component.id, 'value', 'Text'), 'property id')
+    const id = expectDefined(
+      await editor.addBehaviourText(component.id, 'value', 'Text'),
+      'property id'
+    )
     expect(
       editor.graph.getChildren(component.id).filter((child) => child.type === 'TEXT')
     ).toHaveLength(1)
@@ -83,7 +89,7 @@ describe('completing a behaviour', () => {
     )
   })
 
-  test('a switch set gets Off and On variants of each variant in one step', () => {
+  test('a switch set gets Off and On variants of each variant in one step', async () => {
     const editor = createEditor()
     const set = editor.graph.createNode('COMPONENT_SET', editor.state.currentPageId, {
       name: 'Switch'
@@ -92,7 +98,7 @@ describe('completing a behaviour', () => {
     editor.setBehaviour(set.id, emptyBehaviour('switch'))
     const undoDepth = editor.undo.undoLabel
 
-    const id = expectDefined(editor.addBehaviourVariant(set.id, 'value', 'On'), 'property id')
+    const id = expectDefined(await editor.addBehaviourVariant(set.id, 'value', 'On'), 'property id')
     const variants = editor.graph.getChildren(set.id)
     expect(variants.map((variant) => variant.componentPropertyValues.On)).toEqual(['Off', 'On'])
     expect(readBehaviour(editor.graph.getNode(set.id) ?? set)?.booleans.value).toEqual({
@@ -106,9 +112,12 @@ describe('completing a behaviour', () => {
     expect(editor.graph.getChildren(set.id)).toHaveLength(1)
   })
 
-  test('a slider gets a new slot frame for a missing part', () => {
+  test('a slider gets a new slot frame for a missing part', async () => {
     const { editor, component, behaviour } = bareComponent('slider')
-    const id = expectDefined(editor.addBehaviourPart(component.id, 'track', 'Track'), 'property id')
+    const id = expectDefined(
+      await editor.addBehaviourPart(component.id, 'track', 'Track'),
+      'property id'
+    )
     const frame = editor.graph.getChildren(component.id).find((child) => child.name === 'Track')
     expect(frame?.componentPropertyReferences).toEqual([{ propertyId: id, field: 'SLOT_CONTENT' }])
     expect(behaviour()?.parts.track).toBe(id)
@@ -116,16 +125,16 @@ describe('completing a behaviour', () => {
     expect(editor.graph.getChildren(component.id).map((child) => child.name)).toEqual(['Box'])
   })
 
-  test('a lone slider gets state variants as a new set that keeps its behaviour, in one step', () => {
+  test('a lone slider gets state variants as a new set that keeps its behaviour, in one step', async () => {
     const { editor, component } = bareComponent('slider')
     const track = expectDefined(
-      editor.addBehaviourPart(component.id, 'track', 'Track'),
+      await editor.addBehaviourPart(component.id, 'track', 'Track'),
       'property id'
     )
     const page = editor.state.currentPageId
     const undoDepth = editor.undo.undoLabel
 
-    const id = expectDefined(editor.addBehaviourStates(component.id), 'property id')
+    const id = expectDefined(await editor.addBehaviourStates(component.id), 'property id')
     const set = editor.graph.getNode(component.parentId ?? '')
     if (set?.type !== 'COMPONENT_SET' || !id) throw new Error('No set')
     const variants = editor.graph.getChildren(set.id)
@@ -158,15 +167,15 @@ describe('completing a behaviour', () => {
     expect(readBehaviour(editor.graph.getNode(component.id) ?? component)?.parts.track).toBe(track)
   })
 
-  test('a states property takes a free name when the set already has State', () => {
+  test('a states property takes a free name when the set already has State', async () => {
     const editor = createEditor()
     const set = editor.graph.createNode('COMPONENT_SET', editor.state.currentPageId, {
       name: 'Switch'
     })
     editor.graph.createNode('COMPONENT', set.id, { name: 'Default', width: 40, height: 20 })
     editor.setBehaviour(set.id, emptyBehaviour('switch'))
-    editor.addBehaviourVariant(set.id, 'value', 'State')
-    editor.addBehaviourStates(set.id)
+    await editor.addBehaviourVariant(set.id, 'value', 'State')
+    await editor.addBehaviourStates(set.id)
     const names = editor.graph
       .getNode(set.id)
       ?.componentPropertyDefinitions.map((item) => item.name)
@@ -176,9 +185,12 @@ describe('completing a behaviour', () => {
     expect(readBehaviour(editor.graph.getNode(set.id) ?? set)?.states?.invalid).toBe('Invalid')
   })
 
-  test('a lone switch gets Off and On variants as a new set', () => {
+  test('a lone switch gets Off and On variants as a new set', async () => {
     const { editor, component } = bareComponent('switch')
-    const id = expectDefined(editor.addBehaviourVariant(component.id, 'value', 'On'), 'property id')
+    const id = expectDefined(
+      await editor.addBehaviourVariant(component.id, 'value', 'On'),
+      'property id'
+    )
     const set = editor.graph.getNode(component.parentId ?? '')
     expect(set?.type).toBe('COMPONENT_SET')
     expect(set && readBehaviour(set)?.booleans.value).toEqual({
@@ -188,12 +200,12 @@ describe('completing a behaviour', () => {
     })
   })
 
-  test('a part added to a set is one slot in every variant', () => {
+  test('a part added to a set is one slot in every variant', async () => {
     const { editor, component } = bareComponent('slider')
-    editor.addBehaviourStates(component.id)
+    await editor.addBehaviourStates(component.id)
     const set = editor.graph.getNode(component.parentId ?? '')
     if (!set) throw new Error('No set')
-    const id = expectDefined(editor.addBehaviourPart(set.id, 'thumb', 'Thumb'), 'property id')
+    const id = expectDefined(await editor.addBehaviourPart(set.id, 'thumb', 'Thumb'), 'property id')
     const slots = editor.graph
       .getChildren(set.id)
       .map((variant) =>
@@ -250,7 +262,7 @@ describe('setListingPart', () => {
     expect(options()).toEqual(['Me', 'Profile', 'Log out'])
   })
 
-  test('an item clears the mark, and setting the same role adds no step', () => {
+  test('an item clears the mark, and setting the same role adds no step', async () => {
     const { editor, heading } = menu()
     editor.setListingPart(heading.id, 'separator')
     editor.setListingPart(heading.id, 'separator')
@@ -263,7 +275,7 @@ describe('setListingPart', () => {
   })
 })
 
-test('setListingPart marks the same layer in every variant of a set, in one undo step', () => {
+test('setListingPart marks the same layer in every variant of a set, in one undo step', async () => {
   const editor = createEditor()
   const set = editor.graph.createNode('COMPONENT_SET', editor.state.currentPageId, {
     name: 'Menu'

@@ -1,6 +1,5 @@
 import { readMeshPaints } from '@open-pencil/scene-graph/mesh'
 
-import { drawNodeMeshFrames, nodesWithStaleMeshFrames } from '#core/canvas/mesh/frame'
 import type { EditorContext } from '#core/editor/types'
 
 /** How long a layer must keep its mesh and size before its frame is drawn again. */
@@ -31,7 +30,10 @@ export function createMeshFrames(ctx: EditorContext) {
   }
 
   async function drawPending() {
-    const { getCanvasKit } = await import('#core/canvaskit')
+    const [{ getCanvasKit }, { drawNodeMeshFrames }] = await Promise.all([
+      import('#core/canvaskit'),
+      import('#core/canvas/mesh/frame')
+    ])
     const ck = await getCanvasKit()
     for (const id of pending) {
       if (disposed) return
@@ -71,7 +73,10 @@ export function createMeshFrames(ctx: EditorContext) {
   // A document read from a file, such as a `.pen` one, may hold meshes without frames.
   const stopReplaced = ctx.onEditorEvent('graph:replaced', () => {
     pending.clear()
-    for (const id of nodesWithStaleMeshFrames(ctx.graph)) schedule(id)
+    void import('#core/canvas/mesh/frame').then(({ nodesWithStaleMeshFrames }) => {
+      for (const id of nodesWithStaleMeshFrames(ctx.graph)) schedule(id)
+      return undefined
+    })
   })
 
   /** Resolves once every mesh frame waiting to be drawn has been drawn. */
@@ -80,6 +85,7 @@ export function createMeshFrames(ctx: EditorContext) {
       clearTimeout(timer)
       timer = null
     }
+    const { nodesWithStaleMeshFrames } = await import('#core/canvas/mesh/frame')
     for (const id of nodesWithStaleMeshFrames(ctx.graph)) pending.add(id)
     await drain()
   }

@@ -41,7 +41,6 @@ import {
   type LocalFontAccessState,
   type WebFontStore
 } from '#core/text/font/sources'
-import { fontStandIn, standInFont } from '#core/text/font/stand-in'
 import {
   fontAxes,
   hasNamedInstance,
@@ -50,10 +49,15 @@ import {
   type FontAxis,
   type NamedInstance
 } from '#core/text/font/variation'
-import { sfntFont } from '#core/text/font/woff2'
 import { collectGraphFontKeys } from '#core/text/requirements/collect'
-import { normalizedCoverageText, WebFontResolver } from '#core/text/web-font/resolver'
-import type { WebFontFetch, WebFontProviderId } from '#core/text/web-font/resolver'
+import type { WebFontResolver } from '#core/text/web-font/resolver'
+import {
+  DEFAULT_WEB_FONT_PROVIDER_SETTINGS,
+  normalizedCoverageText,
+  WEB_FONT_PROVIDER_IDS,
+  type WebFontFetch,
+  type WebFontProviderId
+} from '#core/text/web-font/settings'
 
 export type { BundledFontLocator } from '#core/text/font/bundled'
 
@@ -107,7 +111,15 @@ export class FontManager {
   private hostFontLoader: HostFontLoader | null = null
   private hostPostScriptLookup: HostPostScriptLookup | null = null
   private readonly hostFontRequests = new SharedReads()
-  private webFonts = new WebFontResolver()
+  private webFonts: WebFontResolver | null = null
+  private webFontsPromise: Promise<WebFontResolver> | null = null
+  private webFontSettings: Partial<Record<WebFontProviderId, boolean>> | null = null
+  private webFontStore: WebFontStore | null = null
+  private webFontFetch: WebFontFetch | null = null
+  private webFontResets: Array<{ family?: string; style?: string }> = []
+  private webFontEnabled = new Set<WebFontProviderId>(
+    WEB_FONT_PROVIDER_IDS.filter((provider) => DEFAULT_WEB_FONT_PROVIDER_SETTINGS[provider])
+  )
   private readonly faceListeners = new Set<(family: string, style: string) => void>()
   private readonly blockListeners = new Set<
     (graph: SceneGraph, nodeIds: readonly string[]) => void
@@ -120,7 +132,7 @@ export class FontManager {
   private readonly faces = new FamilyFaceCatalog({
     localFonts: () => this.localFonts.list(),
     ownLocalFaces: (family) => this.localFonts.ownFamilyFaces(family),
-    webFaces: (family) => this.webFonts.familyFaces(family),
+    webFaces: async (family) => (await this.resolveWebFonts()).familyFaces(family),
     bundledStyles: (family) => this.bundled.styles(family)
   })
   private cjkFallbackFamilies: string[] = []
@@ -135,6 +147,22 @@ export class FontManager {
   constructor() {
     // A local font read that names a family of its own gives the family's faces anew.
     this.localFonts.onOwnFamiliesChanged(() => this.faces.forget())
+  }
+
+  /** Resolves the web font providers only when a face, family, or file needs them. */
+  private resolveWebFonts(): Promise<WebFontResolver> {
+    if (this.webFontsPromise) return this.webFontsPromise
+    this.webFontsPromise = import('#core/text/web-font/resolver').then(({ WebFontResolver }) => {
+      const resolver = new WebFontResolver()
+      if (this.webFontSettings) resolver.setEnabled(this.webFontSettings)
+      if (this.webFontStore) resolver.setStore(this.webFontStore)
+      if (this.webFontFetch) resolver.setRemoteFetch(this.webFontFetch)
+      for (const reset of this.webFontResets.splice(0))
+        resolver.resetFailures(reset.family, reset.style)
+      this.webFonts = resolver
+      return resolver
+    })
+    return this.webFontsPromise
   }
 
   /**
@@ -268,7 +296,8 @@ export class FontManager {
 
   /** Keeps downloaded faces and provider metadata between sessions; see {@link WebFontStore}. */
   setWebFontStore(store: WebFontStore | null): void {
-    this.webFonts.setStore(store)
+    this.webFontStore = store
+    this.webFonts?.setStore(store)
   }
 
   setFallbackUserAgent(userAgent: string | undefined): void {
@@ -309,7 +338,11 @@ export class FontManager {
   }
 
   setOnlineFontProviders(settings: Partial<Record<WebFontProviderId, boolean>>): void {
-    this.webFonts.setEnabled(settings)
+    this.webFontSettings = settings
+    this.webFontEnabled = new Set(
+      WEB_FONT_PROVIDER_IDS.filter((provider) => settings[provider] === true)
+    )
+    this.webFonts?.setEnabled(settings)
     this.faces.forget()
   }
 
@@ -330,8 +363,8 @@ export class FontManager {
    * Whether a font file is one an enabled web font provider serves for the family, so the
    * editor's own copy of it is the same design; see `WebFontResolver.servesFontFile`.
    */
-  servesFontFile(family: string, url: string): Promise<boolean> {
-    return this.webFonts.servesFontFile(family, url)
+  async servesFontFile(family: string, url: string): Promise<boolean> {
+    return (await this.resolveWebFonts()).servesFontFile(family, url)
   }
 
   /** The faces `familyFaces` found for a family, once it has; `undefined` before. */
@@ -360,15 +393,17 @@ export class FontManager {
   }
 
   setWebFontFetch(fetcher: WebFontFetch | null): void {
-    this.webFonts.setRemoteFetch(fetcher)
+    this.webFontFetch = fetcher
+    this.webFonts?.setRemoteFetch(fetcher)
   }
 
   resetWebFontFailures(family?: string, style?: string): void {
-    this.webFonts.resetFailures(family, style)
+    if (this.webFonts) this.webFonts.resetFailures(family, style)
+    else this.webFontResets.push({ family, style })
   }
 
   enabledOnlineFontProviders(): WebFontProviderId[] {
-    return this.webFonts.enabledProviders()
+    return WEB_FONT_PROVIDER_IDS.filter((provider) => this.webFontEnabled.has(provider))
   }
 
   async requestLocalFontAccess(): Promise<FontInfo[]> {
@@ -401,10 +436,11 @@ export class FontManager {
   /** Every family the picker offers, sorted for `locale`, the language the list is shown in. */
   async listFamilyOptions(locale = 'en'): Promise<FontFamilyOption[]> {
     const fonts = this.localFonts.list() ?? (await this.requestLocalFontAccess())
+    const webFonts = await this.resolveWebFonts()
     const webFontFamilies = await Promise.all(
       this.enabledOnlineFontProviders().map(async (provider) => ({
         provider,
-        families: await this.webFonts.listFamilies(provider)
+        families: await webFonts.listFamilies(provider)
       }))
     )
     const byFamily = new Map<string, FontFamilyOption>()
@@ -424,7 +460,7 @@ export class FontManager {
   }
 
   preloadWebFontFamilies(): void {
-    this.webFonts.preloadFamilies()
+    void this.resolveWebFonts().then((resolver) => resolver.preloadFamilies())
   }
 
   /** Reads a bundled font; concurrent loads of one file share a request. */
@@ -504,15 +540,11 @@ export class FontManager {
       // A font is a real download, so it gets a transfer's time before it counts as failed. The
       // deadline's signal goes on only with the caller's: without one, concurrent loads of a face
       // share one download, which a signal of its own would split.
+      const webFonts = await this.resolveWebFonts()
       const resolved = await withDeadline(
         DEADLINE_MS.transfer,
         (bounded) =>
-          this.webFonts.fetchFont(
-            families,
-            style,
-            requestedCharacters,
-            signal ? bounded : undefined
-          ),
+          webFonts.fetchFont(families, style, requestedCharacters, signal ? bounded : undefined),
         signal
       )
       if (!resolved || resolved.buffers.length === 0) return null
@@ -594,11 +626,13 @@ export class FontManager {
    * under the family's own name, so text is laid out and drawn alike wherever it is read from.
    */
   private async loadStandIn(family: string, style: string): Promise<ArrayBuffer | null> {
+    const { fontStandIn, standInFont } = await import('#core/text/font/stand-in')
     const standIn = fontStandIn(family)
     if (!standIn) return null
     try {
       const file = await this.fetchBundledFont(standIn.file)
       if (!file) return null
+      const { sfntFont } = await import('#core/text/font/woff2')
       const font = standInFont(await sfntFont(file), standIn)
       return font ? this.registerAndCache(family, style, font, 'stand-in') : null
     } catch (e) {

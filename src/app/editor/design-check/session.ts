@@ -265,13 +265,13 @@ export function createDesignCheck(
   }
 
   /** Applies fixes as one undo step and re-checks right away, so fixed rows leave at once. */
-  function applyFixes(requests: readonly LintFixRequest[]) {
-    if (editor.applyLintFixes(requests) > 0) run()
+  async function applyFixes(requests: readonly LintFixRequest[]) {
+    if ((await editor.applyLintFixes(requests)) > 0) run()
   }
 
   /** Ignores findings on their layers, or stops ignoring them, and re-checks right away. */
-  function setIgnored(targets: readonly LintTarget[], ignored: boolean) {
-    if (editor.setLintIgnored(targets, ignored) > 0) run()
+  async function setIgnored(targets: readonly LintTarget[], ignored: boolean) {
+    if ((await editor.setLintIgnored(targets, ignored)) > 0) run()
   }
 
   function dispose() {

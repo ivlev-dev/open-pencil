@@ -1,4 +1,4 @@
-import type { ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentID } from '@open-pencil/core/ai'
 
 import type { AgentChoiceCategory } from './options'
 

@@ -8,7 +8,7 @@ import {
   DEFAULT_AI_PROVIDER,
   type AIProviderID,
   providerKind
-} from '@open-pencil/core/constants'
+} from '@open-pencil/core/ai'
 
 import type { AgentChoices } from '@/app/ai/agents/acp/options'
 import { agentCapabilities, isAgentProvider } from '@/app/ai/models/agent'

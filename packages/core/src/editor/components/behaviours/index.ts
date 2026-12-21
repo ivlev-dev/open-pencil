@@ -11,7 +11,7 @@ import {
 import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
 
-import { createBehaviourCompletionActions } from './complete'
+import type { createBehaviourCompletionActions } from './complete'
 
 type VariantActions = Parameters<typeof createBehaviourCompletionActions>[2]
 
@@ -53,9 +53,20 @@ export function createBehaviourActions(ctx: EditorContext, variants: VariantActi
     ctx.requestRender()
   }
 
+  const complete = () =>
+    import('./complete').then(({ createBehaviourCompletionActions }) =>
+      createBehaviourCompletionActions(ctx, setBehaviour, variants)
+    )
+
   return {
     setBehaviour,
     setListingPart,
-    ...createBehaviourCompletionActions(ctx, setBehaviour, variants)
+    addBehaviourText: async (ownerId: string, valueId: string, name: string) =>
+      (await complete()).addBehaviourText(ownerId, valueId, name),
+    addBehaviourVariant: async (ownerId: string, valueId: string, name: string) =>
+      (await complete()).addBehaviourVariant(ownerId, valueId, name),
+    addBehaviourPart: async (ownerId: string, partId: string, name: string) =>
+      (await complete()).addBehaviourPart(ownerId, partId, name),
+    addBehaviourStates: async (ownerId: string) => (await complete()).addBehaviourStates(ownerId)
   }
 }

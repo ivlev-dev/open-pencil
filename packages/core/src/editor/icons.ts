@@ -13,11 +13,20 @@ import { recordEdit } from '#core/editor/history/edit'
 import type { EditorContext } from '#core/editor/types'
 import { pushCreatedSubtreesUndo } from '#core/editor/undo'
 import { screenCenterInWorld } from '#core/geometry/viewport'
-import { parseIconName } from '#core/icons/name'
-import { detachIcon, placeIcon, recolorIcon, swapIcon } from '#core/icons/render'
+import { detachIcon, recolorIcon } from '#core/icons/paint'
+import type { placeIcon, swapIcon } from '#core/icons/render'
 import type { IconData } from '#core/icons/types'
 
-import { canvasRootId } from './views'
+import { canvasRootId } from './views/stage'
+
+type IconRenderModule = {
+  placeIcon: typeof placeIcon
+  swapIcon: typeof swapIcon
+}
+let iconRenderModule: Promise<IconRenderModule> | null = null
+function loadIconRender() {
+  return (iconRenderModule ??= import('#core/icons/render'))
+}
 
 /** The size a picked icon is placed at, as Iconify sets draw them. */
 const ICON_SIZE = 24
@@ -59,6 +68,7 @@ export function createIconActions(ctx: EditorContext) {
     const center = screenCenterInWorld(ctx.state, width, height)
     const x = center.x - origin.x - ICON_SIZE / 2
     const y = center.y - origin.y - ICON_SIZE / 2
+    const { placeIcon } = await loadIconRender()
     const previousSelection = new Set(ctx.state.selectedIds)
     const frame = placeIcon(ctx.graph, parentId, icon, {
       size: ICON_SIZE,
@@ -93,6 +103,7 @@ export function createIconActions(ctx: EditorContext) {
     // drawing then gives way, so it never discards edits made after it was asked for.
     if (ctx.graph !== graph || graph.getNode(frameId) !== frame) return
     if (!isEqual(readIcon(frame), drawn) || editedSince()) return
+    const { swapIcon } = await loadIconRender()
     changeIcon(label, frameId, () => swapIcon(graph, frameId, icon))
   }
 
@@ -131,6 +142,7 @@ export function createIconActions(ctx: EditorContext) {
    */
   function swapIconGlyph(frameId: string, name: string): Promise<void> {
     return queueRedraw(frameId, async (current, edited) => {
+      const { parseIconName } = await import('#core/icons/name')
       const sameSet = parseIconName(current.name)?.prefix === parseIconName(name)?.prefix
       await drawIcon('Swap icon', frameId, name, sameSet ? current.options : undefined, edited)
     })

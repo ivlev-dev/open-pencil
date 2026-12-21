@@ -1,6 +1,7 @@
 import type { McpServer, SessionUpdate } from '@agentclientprotocol/sdk/unstable'
 
-import { OPEN_PENCIL_MCP_SERVER, type ACPAgentDef } from '@open-pencil/core/constants'
+import { type ACPAgentDef } from '@open-pencil/core/ai'
+import { OPEN_PENCIL_MCP_SERVER } from '@open-pencil/core/constants'
 
 import { buildACPMCPServers } from '@/app/integrations/mcp'
 import { linkChatAgent } from '@/app/integrations/mcp/link'

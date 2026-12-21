@@ -1,4 +1,4 @@
-import { acpAgentFor, AI_PROVIDERS } from '@open-pencil/core/constants'
+import { acpAgentFor, AI_PROVIDERS } from '@open-pencil/core/ai'
 
 import { agentModelName } from '@/app/ai/agents/acp/offers'
 import { profileModelID } from '@/app/ai/models/language-model'

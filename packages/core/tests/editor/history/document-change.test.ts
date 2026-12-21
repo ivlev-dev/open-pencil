@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createEditor, graphFromDocumentChange, isEmptyDocumentChange } from '@open-pencil/core'
+import { createEditor, isEmptyDocumentChange } from '@open-pencil/core'
+import { graphFromDocumentChange } from '@open-pencil/core/editor/history/snapshot/graph'
 import type { CommentThread } from '@open-pencil/scene-graph'
 import { readComments, writeComments } from '@open-pencil/scene-graph/comments'
 import { expectDefined } from '@open-pencil/test-support/assert'

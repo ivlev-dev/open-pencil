@@ -1,6 +1,6 @@
 import { uniq } from 'es-toolkit'
 
-import { AI_PROVIDERS } from '@open-pencil/core/constants'
+import { AI_PROVIDERS } from '@open-pencil/core/ai'
 
 import { isAgentProvider } from '@/app/ai/models/agent'
 import { profileModelID } from '@/app/ai/models/language-model'

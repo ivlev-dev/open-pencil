@@ -20,7 +20,7 @@ import {
 } from '@open-pencil/scene-graph/components'
 import { cloneNodeProps } from '@open-pencil/scene-graph/copy'
 
-import { becomesComponent, componentWrapProps } from '#core/editor/components/create'
+import { becomesComponent, componentWrapProps } from '#core/editor/components'
 import { measurePropertyText } from '#core/editor/components/properties'
 import { wrapNodes } from '#core/editor/structure/container-wrap'
 import { graphOf } from '#core/figma-api/graph'

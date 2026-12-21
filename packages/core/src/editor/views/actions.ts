@@ -6,6 +6,8 @@ import type { EditorContext } from '#core/editor/types'
 import { createMotionActions } from './motion'
 import { previewMoving, previewPage, previewSeconds, previewTimelineTime } from './preview'
 import { EDIT_VIEW, resolveEditorProfile } from './profile'
+
+export { offeredTool } from './profile'
 import type { CanvasView, PreviewMotion } from './types'
 
 /** Records a change to a layer as one undo step, as the editor's own edits do. */

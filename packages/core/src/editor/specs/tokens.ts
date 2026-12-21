@@ -1,9 +1,11 @@
+import { isEqual } from 'es-toolkit'
+
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { readSpecBlock } from '@open-pencil/scene-graph/specs'
 
 import type { EditorContext } from '#core/editor/types'
 import type { TokenImportPlan } from '#core/io/formats/design-tokens/plan'
-import { redrawSpecTokens } from '#core/specs/tokens/redraw'
+import { specBlockOf } from '#core/specs/prose'
 
 /** How the editor imports tokens: as one undo step, as the Variables window's import does. */
 export interface SpecTokenImport {
@@ -14,6 +16,130 @@ export interface SpecTokenImport {
 function touchesFrontmatter(node: SceneNode): boolean {
   const block = readSpecBlock(node)
   return block?.kind === 'raw' && block.source.startsWith('---')
+}
+
+/** The text fields a prose or code block's Markdown is written from. */
+const TEXT_FIELDS: ReadonlySet<string> = new Set(['text', 'styleRuns', 'textParagraphs'])
+
+/** Whether `changes` to a layer in a block can change the Markdown the block writes. */
+function changesMarkdown(block: SceneNode, changes: object): boolean {
+  const fields = Object.keys(changes)
+  // An instance's Markdown is written from all it sets; the record itself is plugin data.
+  if (readSpecBlock(block)?.kind === 'instance')
+    return fields.some((field) => field !== 'pluginData')
+  return fields.some((field) => TEXT_FIELDS.has(field))
+}
+
+/**
+ * Keeps the Markdown each spec block records in step with what it shows, for readers that cannot
+ * wait for Comark, such as design JSX export and the clipboard. Whenever a block's text, or an
+ * instance block's variant, properties, or overrides, change, by editing, undo and redo, a
+ * script, or a collaborator, Comark writes the block's Markdown again and the block records it. The record is derived from the text, so it is written outside every edit
+ * and takes no undo step of its own: undo restores a text with the Markdown it had.
+ */
+export function createSpecMarkdownRecorder(ctx: EditorContext) {
+  const pending = new Set<string>()
+  /** Blocks a collaborator's change reached, drawn again from their merged Markdown. */
+  const merged = new Set<string>()
+  /** Blocks whose typing Comark is still writing, by how many passes are writing it. */
+  const recording = new Map<string, number>()
+  /** Blocks a collaborator's change reached while their own typing was still being recorded. */
+  const waiting = new Set<string>()
+  /**
+   * The Markdown each block's unrecorded typing started from, which a collaborator's change that
+   * arrives before it is recorded is merged against.
+   */
+  const bases = new Map<string, string>()
+
+  async function record(layerId: string) {
+    const graph = ctx.graph
+    const layer = graph.getNode(layerId)
+    if (!layer) return
+    recording.set(layerId, (recording.get(layerId) ?? 0) + 1)
+    try {
+      const { blockLayerMarkdown, recordBlockMarkdown, specBlockState } =
+        await import('#core/specs/layers')
+      const shown = await specBlockState(graph, layer)
+      const base = bases.get(layerId) ?? readSpecBlock(layer)?.source ?? ''
+      const typed = await blockLayerMarkdown(graph, layer)
+      const current = graph.getNode(layerId)
+      // A block changed again meanwhile was scheduled again, and that pass records it.
+      if (ctx.graph !== graph || !current || !isEqual(await specBlockState(graph, current), shown))
+        return
+      // A collaborator's typing that arrived meanwhile stays: the typing here is made again on it,
+      // and the block draws both once this pass ends.
+      const arrived = readSpecBlock(current)?.source ?? base
+      const { rebaseEdit } = await import('#core/specs/merge')
+      const source = rebaseEdit(base, typed, arrived)
+      graph.runOutsideEdits(() => recordBlockMarkdown(graph, current, source))
+      bases.delete(layerId)
+      if (source !== typed) waiting.add(layerId)
+    } finally {
+      const left = (recording.get(layerId) ?? 1) - 1
+      if (left > 0) recording.set(layerId, left)
+      else recording.delete(layerId)
+      if (left === 0 && waiting.delete(layerId)) schedule(merged, layerId)
+    }
+  }
+
+  /** Whether typing in the block is still to be recorded, which a redraw would draw over. */
+  function typing(layerId: string): boolean {
+    return pending.has(layerId) || recording.has(layerId)
+  }
+
+  /**
+   * A collaborator's change brings the block's Markdown, merged character by character with this
+   * peer's, so the block is drawn from it rather than recording its text over it. Typing here
+   * that is not recorded yet is recorded first, and the block is drawn after it.
+   */
+  async function redraw(layerId: string) {
+    const graph = ctx.graph
+    const layer = graph.getNode(layerId)
+    if (!layer) return
+    if (typing(layerId)) {
+      waiting.add(layerId)
+      return
+    }
+    const { redrawSpecBlock, specBlockState } = await import('#core/specs/layers')
+    const shown = await specBlockState(graph, layer)
+    const changed = await redrawSpecBlock(graph, layer, async (draw) => {
+      const current = graph.getNode(layerId)
+      if (typing(layerId) || !current || !isEqual(await specBlockState(graph, current), shown)) {
+        waiting.add(layerId)
+        return
+      }
+      graph.runOutsideEdits(draw)
+    })
+    if (!changed || ctx.graph !== graph) return
+    if (layer.parentId) ctx.runLayoutForNode(layer.parentId)
+    ctx.requestRender()
+  }
+
+  function flush() {
+    const ids = [...pending]
+    const fromPeers = [...merged]
+    pending.clear()
+    merged.clear()
+    for (const id of ids) void record(id)
+    for (const id of fromPeers) void redraw(id)
+  }
+
+  function schedule(into: Set<string>, layerId: string) {
+    if (pending.size === 0 && merged.size === 0) queueMicrotask(flush)
+    into.add(layerId)
+  }
+
+  ctx.onEditorEvent('node:updated', (id, changes) => {
+    const node = ctx.graph.getNode(id)
+    const found = node && specBlockOf(ctx.graph, node)
+    if (!found) return
+    const peer = ctx.graph.isApplyingPeerChanges
+    if (!peer && !changesMarkdown(found.layer, changes)) return
+    // Typing starts from the Markdown the block records now, before any collaborator changes it.
+    if (!peer && !bases.has(found.layer.id))
+      bases.set(found.layer.id, readSpecBlock(found.layer)?.source ?? '')
+    schedule(peer ? merged : pending, found.layer.id)
+  })
 }
 
 /**
@@ -65,7 +191,7 @@ export function createSpecTokenSync(ctx: EditorContext, tokens: SpecTokenImport)
       written.delete(front.layer.id)
       const plan = await designFrontmatterImport(graph, front.source, synced.get(front.layer.id))
       synced.set(front.layer.id, front.source)
-      if (plan && ctx.graph === graph) tokens.importDesignTokens(plan)
+      if (plan && ctx.graph === graph) await tokens.importDesignTokens(plan)
     }
   }
 
@@ -77,6 +203,7 @@ export function createSpecTokenSync(ctx: EditorContext, tokens: SpecTokenImport)
     const specs = [...graph.getAllNodes()].filter((node) => node.type === 'SPEC')
     if (specs.length === 0) return
     const editing = ctx.state.editingTextId
+    const { redrawSpecTokens } = await import('#core/specs/tokens/redraw')
     const changed = await redrawSpecTokens(graph, specs, {
       skip: new Set(editing ? [editing] : []),
       write: (draw) => graph.runOutsideEdits(draw),

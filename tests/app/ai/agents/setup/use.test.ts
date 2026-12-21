@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'bun:test'
 
 import { nextTick, ref } from 'vue'
 
-import { ACP_AGENTS, type ACPAgentDef } from '@open-pencil/core/constants'
+import { ACP_AGENTS, type ACPAgentDef } from '@open-pencil/core/ai'
 
 import { createAgentAccounts, type AgentAccount } from '@/app/ai/agents/setup/accounts'
 import { createAgentDiscovery, type DetectedAgent } from '@/app/ai/agents/setup/discovery'

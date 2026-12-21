@@ -99,10 +99,20 @@
       "import": "./dist/tools/index.js",
       "default": "./dist/tools/index.js"
     },
+    "./ai": {
+      "types": "./dist/ai/index.d.ts",
+      "import": "./dist/ai/index.js",
+      "default": "./dist/ai/index.js"
+    },
     "./profiler": {
       "types": "./dist/profiler/index.d.ts",
       "import": "./dist/profiler/index.js",
       "default": "./dist/profiler/index.js"
+    },
+    "./profiler/navigation-trace": {
+      "types": "./dist/profiler/navigation-trace.d.ts",
+      "import": "./dist/profiler/navigation-trace.js",
+      "default": "./dist/profiler/navigation-trace.js"
     },
     "./library": {
       "bun": "./src/library/index.ts",
@@ -204,6 +214,31 @@
       "types": "./dist/editor/thumbnails/index.d.ts",
       "import": "./dist/editor/thumbnails/index.js",
       "default": "./dist/editor/thumbnails/index.js"
+    },
+    "./editor/eyedropper": {
+      "types": "./dist/editor/eyedropper.d.ts",
+      "import": "./dist/editor/eyedropper.js",
+      "default": "./dist/editor/eyedropper.js"
+    },
+    "./editor/find": {
+      "types": "./dist/editor/find/index.d.ts",
+      "import": "./dist/editor/find/index.js",
+      "default": "./dist/editor/find/index.js"
+    },
+    "./editor/play/states": {
+      "types": "./dist/editor/play/states.d.ts",
+      "import": "./dist/editor/play/states.js",
+      "default": "./dist/editor/play/states.js"
+    },
+    "./editor/history/snapshot/graph": {
+      "types": "./dist/editor/history/snapshot/graph.d.ts",
+      "import": "./dist/editor/history/snapshot/graph.js",
+      "default": "./dist/editor/history/snapshot/graph.js"
+    },
+    "./editor/selection/colors": {
+      "types": "./dist/editor/selection/colors.d.ts",
+      "import": "./dist/editor/selection/colors.js",
+      "default": "./dist/editor/selection/colors.js"
     },
     "./editor/handles": {
       "types": "./dist/editor/handles/index.d.ts",

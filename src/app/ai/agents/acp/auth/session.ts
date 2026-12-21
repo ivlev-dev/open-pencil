@@ -5,7 +5,7 @@ import {
   type SessionUpdate
 } from '@agentclientprotocol/sdk/unstable'
 
-import type { ACPAgentDef } from '@open-pencil/core/constants'
+import type { ACPAgentDef } from '@open-pencil/core/ai'
 import { createDeferred, type Deferred } from '@open-pencil/std/async'
 import { errorMessage } from '@open-pencil/std/errors'
 

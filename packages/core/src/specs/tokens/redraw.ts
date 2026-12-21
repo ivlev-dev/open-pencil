@@ -9,10 +9,10 @@ import {
   type SpecBlock
 } from '@open-pencil/scene-graph/specs'
 
-import { SPEC_PROSE_KINDS } from '#core/specs/blocks'
 import { redrawSpecBlock } from '#core/specs/layers'
 import { replaceBlockLayer } from '#core/specs/node'
 import { parseSpecBlock } from '#core/specs/parse'
+import { SPEC_PROSE_KINDS } from '#core/specs/prose'
 import { isMarkdownElement, markdownAttribute, markdownChildren } from '#core/text/markdown/tree'
 
 import { drawnTokenTableText, drawTokenTable, tokenTable, tokenTableText } from './table'

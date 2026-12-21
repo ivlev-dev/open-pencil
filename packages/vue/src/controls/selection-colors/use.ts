@@ -5,7 +5,7 @@ import {
   selectionColors,
   selectionColorsShown,
   type SelectionColor
-} from '@open-pencil/core'
+} from '@open-pencil/core/editor/selection/colors'
 
 import { useUndoBatch } from '#vue/controls/undo-batch/use'
 import { useEditor } from '#vue/editor/context'

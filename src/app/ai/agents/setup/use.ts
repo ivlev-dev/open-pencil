@@ -1,11 +1,6 @@
 import { computed, ref, toValue, watch, type MaybeRefOrGetter } from 'vue'
 
-import {
-  acpAgentFor,
-  type ACPAgentDef,
-  type ACPAgentID,
-  providerKind
-} from '@open-pencil/core/constants'
+import { acpAgentFor, type ACPAgentDef, type ACPAgentID, providerKind } from '@open-pencil/core/ai'
 
 import { readPiAccount } from '@/app/ai/agents/pi/settings'
 

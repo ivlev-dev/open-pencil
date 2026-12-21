@@ -1,4 +1,4 @@
-import { type ACPAgentDef } from '@open-pencil/core/constants'
+import { type ACPAgentDef } from '@open-pencil/core/ai'
 
 import { isSignedIn } from '@/app/ai/agents/acp/auth/status'
 import { MCP_INSTALL_COMMAND } from '@/app/automation/mcp/failure'

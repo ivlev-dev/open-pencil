@@ -1,7 +1,7 @@
 import { mapValues, omit, pickBy } from 'es-toolkit'
 import { computed, shallowRef } from 'vue'
 
-import { acpAgentFor, type ACPAgentID } from '@open-pencil/core/constants'
+import { acpAgentFor, type ACPAgentID } from '@open-pencil/core/ai'
 
 import { agentModelChoicesOffered } from '@/app/ai/agents/acp/offers'
 import type {

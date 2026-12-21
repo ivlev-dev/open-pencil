@@ -51,10 +51,10 @@ test("draws set_spec's Markdown over the spec it rewrites before it changes", as
   await setupCanvas(chat.page)
   const specs = specDriver(() => chat.page)
   // A new spec starts as one heading.
-  const specId = await chat.page.evaluate(() => {
+  const specId = await chat.page.evaluate(async () => {
     const store = window.openPencil?.getStore?.()
     if (!store) throw new Error('Editor unavailable')
-    const { spec } = store.createSpec(store.state.currentPageId, { x: 80, y: 80 })
+    const { spec } = await store.createSpec(store.state.currentPageId, { x: 80, y: 80 })
     store.clearSelection()
     store.undo.clear()
     return spec.id

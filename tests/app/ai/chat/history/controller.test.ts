@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test'
 import type { ChatStatus, UIMessage } from 'ai'
 import { nextTick, reactive, watch } from 'vue'
 
-import type { ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentID } from '@open-pencil/core/ai'
 import { createDeferred } from '@open-pencil/std/async'
 import { expectDefined } from '@open-pencil/test-support/assert'
 

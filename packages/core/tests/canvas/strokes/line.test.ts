@@ -6,7 +6,7 @@ import { SceneGraph, type SceneNode, type Stroke } from '@open-pencil/scene-grap
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { silhouetteBounds } from '#core/canvas/shadows/silhouette'
-import { makeLineStrokeOutline } from '#core/canvas/strokes/line'
+import { makeLineStrokeOutline } from '#core/canvas/strokes/stroke-geometry'
 const SIZE = 400
 
 const ck = await getCanvasKit()

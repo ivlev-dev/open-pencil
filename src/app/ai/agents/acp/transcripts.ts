@@ -2,7 +2,7 @@ import type { SessionUpdate, SubagentUpdate } from '@agentclientprotocol/sdk/uns
 import { readUIMessageStream, type UIMessageChunk } from 'ai'
 import { throttle } from 'es-toolkit'
 
-import type { ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentID } from '@open-pencil/core/ai'
 
 import { SUBAGENT_PART, subagentState, type SubagentTranscript } from '@/app/ai/chat/subagents'
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import { IS_TAURI, type AIProviderID } from '@open-pencil/core/constants'
+import { type AIProviderID } from '@open-pencil/core/ai'
+import { IS_TAURI } from '@open-pencil/core/constants'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { aiModelSettings, modelConnection } from '@/app/ai/models'

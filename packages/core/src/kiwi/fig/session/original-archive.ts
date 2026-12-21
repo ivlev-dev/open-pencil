@@ -1,7 +1,5 @@
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
-import { requestOriginalArchive } from '#core/kiwi/fig/population/client'
-
 const originalFigArchives = new WeakMap<SceneGraph, () => Promise<Uint8Array>>()
 
 export function registerOriginalFigArchive(
@@ -12,7 +10,10 @@ export function registerOriginalFigArchive(
 }
 
 export async function originalFigArchive(graph: SceneGraph): Promise<Uint8Array | null> {
-  return (await originalFigArchives.get(graph)?.()) ?? (await requestOriginalArchive(graph))
+  const local = await originalFigArchives.get(graph)?.()
+  if (local) return local
+  const { requestOriginalArchive } = await import('#core/kiwi/fig/population/client')
+  return requestOriginalArchive(graph)
 }
 
 export function releaseOriginalFigArchive(graph: SceneGraph): void {

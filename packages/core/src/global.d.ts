@@ -20,9 +20,3 @@ declare module '*?url' {
   const url: string
   export default url
 }
-
-/** opencc-js types its converters only; a dictionary module is `key value…` entries joined by `|`. */
-declare module 'opencc-js/dict/TSCharacters' {
-  const entries: string
-  export default entries
-}

@@ -2,7 +2,7 @@ import type { ElementNode } from 'comark/core'
 import { compact } from 'es-toolkit'
 
 import type { CharacterStyleOverride, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
-import { readSpecBlock, type SpecBlock } from '@open-pencil/scene-graph/specs'
+import type { SpecBlock } from '@open-pencil/scene-graph/specs'
 import {
   paragraphCount,
   paragraphIndexAt,
@@ -14,7 +14,6 @@ import { HEADING_TAGS, markdownParagraphs } from '#core/text/markdown/read'
 import { isMarkdownElement, markdownChildren } from '#core/text/markdown/tree'
 import { adjustRunsForDelete, applyStyleToRange, getStyleAt } from '#core/text/style-runs'
 
-import { SPEC_PROSE_KINDS } from './blocks'
 import {
   blockDefinitions,
   blockMarkdown,
@@ -24,6 +23,7 @@ import {
   specBlockKind,
   type ParsedSpecBlock
 } from './parse'
+import { isEmptyLine, lastLineStart, proseBlock, type ProseBlock } from './prose'
 import {
   codeBlock,
   emptyTaskList,
@@ -33,7 +33,7 @@ import {
   textForBlock,
   type SpecTextLayer
 } from './text'
-import { SPEC_TOKEN_FIELD, specTokenRef, TOKEN_SWATCH } from './tokens/inline'
+import { SPEC_TOKEN_FIELD, TOKEN_SWATCH } from './tokens/inline'
 import { SPEC_TOKENS_COMPONENT } from './tokens/table'
 
 /**
@@ -47,24 +47,6 @@ export interface SpecBlockEdit {
   count: number
   blocks: ParsedSpecBlock[]
   focus: { block: number; tail: number } | null
-}
-
-/** A prose block of a spec, with the text typed into it and the tree it was recorded as. */
-export interface ProseBlock {
-  layer: SceneNode
-  block: SpecBlock
-  text: SpecTextLayer
-  index: number
-}
-
-/** The prose block a layer of a spec draws, and the text typed into it; null for any other. */
-export function proseBlock(graph: SceneGraph, layer: SceneNode): ProseBlock | null {
-  const block = readSpecBlock(layer)
-  if (!block || !SPEC_PROSE_KINDS.has(block.kind) || layer.type !== 'TEXT') return null
-  const spec = layer.parentId ? graph.getNode(layer.parentId) : undefined
-  if (spec?.type !== 'SPEC') return null
-  const text = { ...layer, tokenRef: specTokenRef(graph, spec.id) }
-  return { layer, block, text, index: spec.childIds.indexOf(layer.id) }
 }
 
 /** Characters `from` to `to` of a text, with their styles and the styles of their lines. */
@@ -124,16 +106,6 @@ async function written(
 }
 
 const EMPTY_PARAGRAPH: ElementNode = ['p', {}]
-
-/** Whether a line of a list or quote holds no words; a checklist item's box is drawn, not typed. */
-export function isEmptyLine(line: string): boolean {
-  return line.trim() === ''
-}
-
-/** The last line of a text, from the character after its last line break. */
-export function lastLineStart(text: string): number {
-  return text.lastIndexOf('\n') + 1
-}
 
 /**
  * Enter at `caret` in a prose block, with nothing selected. A paragraph or heading splits there,

@@ -5,7 +5,7 @@ import type { Keyframe, KeyframeTrack } from '@open-pencil/scene-graph/motion'
 import { easingPreset } from '@open-pencil/scene-graph/variables'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
-import { drawnPoints } from '#core/editor/selection/drawn-hit'
+import { drawnPoints } from '#core/editor/selection'
 import { motionAtPlayhead } from '#core/geometry/motion'
 
 const at = (time: number, value: number): Keyframe => ({

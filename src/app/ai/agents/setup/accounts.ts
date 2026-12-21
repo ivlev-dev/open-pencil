@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 
-import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/ai'
 
 import {
   checkAgentAuth,

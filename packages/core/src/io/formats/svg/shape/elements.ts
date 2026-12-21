@@ -6,8 +6,8 @@ import { looseSegments, regionSVGPaths } from '@open-pencil/scene-graph/vector-n
 import { appendAll } from '@open-pencil/std/arrays'
 
 import { normalizeDashPattern } from '#core/canvas/strokes/draw'
-import { lineStrokePath } from '#core/canvas/strokes/line'
 import { fittedDashPattern } from '#core/canvas/strokes/sides'
+import { lineStrokePath } from '#core/canvas/strokes/stroke-geometry'
 import { arrowHeadElements, openPathElements, vectorArrowHeads } from '#core/io/formats/svg/arrows'
 import { booleanOutlines } from '#core/io/formats/svg/boolean/outline'
 import type { SVGExportContext } from '#core/io/formats/svg/defs'

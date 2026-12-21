@@ -1,11 +1,9 @@
 import type { SceneGraph } from '@open-pencil/scene-graph'
 import { randomHex } from '@open-pencil/std/random'
 
-import { releaseFigArchive } from '#core/kiwi/fig/session/archive/access'
 import { archiveChanges, trackArchiveChanges } from '#core/kiwi/fig/session/archive/changes'
 import {
   registerReaderWorkerStop,
-  releaseReaderRecovery,
   updateReaderRecovery
 } from '#core/kiwi/fig/session/document-state'
 import type {
@@ -16,6 +14,23 @@ import type {
 
 import { beginFigPopulation, type FigPopulation, type FigPopulationRebase } from './delta'
 import { trackFigGraphEdits } from './edits'
+import {
+  forgetPopulationWorker,
+  originalArchiveRequestFor,
+  registerOriginalArchiveRequestEntry,
+  registerPopulationWorker,
+  stopFigReaderWorker,
+  type FigPopulationWorker,
+  type OriginalArchiveRequest
+} from './registry'
+
+export {
+  canUseFigPopulationWorker,
+  createFigPopulationWorker,
+  releaseFigPopulationWorker,
+  stopFigReaderWorker
+} from './registry'
+export type { FigPopulationWorker } from './registry'
 
 /** The responses this client acts on, taken from the session protocol itself. */
 type WorkerResult = Extract<
@@ -29,13 +44,6 @@ const MAX_FIG_POPULATION_WORKER_NODES = 200_000
  * large page legitimately takes longer than this; it reports progress as it goes.
  */
 const FIG_POPULATION_WORKER_STALL_MS = 30_000
-const populationWorkers = new WeakMap<SceneGraph, FigPopulationWorker>()
-interface OriginalArchiveRequest {
-  request: () => Promise<Uint8Array>
-  valid: boolean
-  unbind: () => void
-}
-const originalArchiveRequests = new WeakMap<SceneGraph, OriginalArchiveRequest>()
 
 export interface FigPopulationWorkerTelemetry {
   event: 'registered' | 'populate' | 'fallback' | 'stale' | 'terminated'
@@ -68,17 +76,13 @@ export function registerFigPopulationWorker(
       worker.terminate()
       return
     }
-    populationWorkers.set(graph, createRetiredWorker(worker, port, stopWorker))
+    registerPopulationWorker(graph, createRetiredWorker(worker, port, stopWorker))
     return
   }
   const client = createPopulationWorkerClient(graph, worker, port, stopWorker)
-  populationWorkers.set(graph, client)
+  registerPopulationWorker(graph, client)
   registerReaderWorkerStop(graph, () => stopFigReaderWorker(graph))
   emitTelemetry({ event: 'registered' })
-}
-
-export function canUseFigPopulationWorker(graph: SceneGraph): boolean {
-  return populationWorkers.has(graph)
 }
 
 export function registerOriginalArchiveRequest(
@@ -97,7 +101,7 @@ export function registerOriginalArchiveRequest(
     reparented: invalidate,
     reordered: invalidate
   })
-  originalArchiveRequests.set(graph, entry)
+  registerOriginalArchiveRequestEntry(graph, entry)
   trackArchiveChanges(graph)
 }
 
@@ -111,52 +115,13 @@ function divergedOutsideLayers(graph: SceneGraph): boolean {
 }
 
 export async function requestOriginalArchive(graph: SceneGraph): Promise<Uint8Array | null> {
-  const entry = originalArchiveRequests.get(graph)
+  const entry = originalArchiveRequestFor(graph)
   if (!entry?.valid || divergedOutsideLayers(graph)) return null
   const archive = await entry.request()
-  return originalArchiveRequests.get(graph)?.valid === true &&
-    originalArchiveRequests.get(graph) === entry
+  return originalArchiveRequestFor(graph)?.valid === true &&
+    originalArchiveRequestFor(graph) === entry
     ? archive
     : null
-}
-
-/**
- * Stops the reader worker a document opened with, as an abandoned page load does: the document
- * then loads its pages and writes its archive on this thread, from the copy it keeps. A reload
- * calls this before reading the file again, since a large document does not fit in a page twice.
- */
-export function stopFigReaderWorker(graph: SceneGraph): void {
-  populationWorkers.get(graph)?.stop()
-  populationWorkers.delete(graph)
-}
-
-export function releaseFigPopulationWorker(graph: SceneGraph): void {
-  releaseReaderRecovery(graph)
-  populationWorkers.get(graph)?.terminate()
-  populationWorkers.delete(graph)
-  originalArchiveRequests.get(graph)?.unbind()
-  originalArchiveRequests.delete(graph)
-  releaseFigArchive(graph)
-}
-
-export interface FigPopulationWorker {
-  /**
-   * Loads a page in the worker. `onEnd` runs once its layers are all applied here or taken back,
-   * which may be after an aborted call has rejected: the worker loads into its copy all the same.
-   */
-  populate: (pageId: string, signal?: AbortSignal, onEnd?: () => void) => Promise<boolean | null>
-  /**
-   * Builds components no page brought, such as variants of a set no instance uses, in the
-   * worker: false when one needs a layer the user deleted, null when the worker cannot.
-   */
-  loadComponents: (componentIds: readonly string[], signal?: AbortSignal) => Promise<boolean | null>
-  /**
-   * Stop loading pages through the worker. The worker itself keeps serving the document's
-   * archive until the document closes, which releases it with the archive.
-   */
-  terminate: () => void
-  /** Stop the worker itself: the archive carries on from this thread's copy. */
-  stop: () => void
 }
 
 /** A worker too large to load pages through; one nothing else holds is disposed with it. */
@@ -186,11 +151,6 @@ function createRetiredWorker(
     stop: () => (stopWorker ? stopWorker() : terminate()),
     terminate
   }
-}
-
-export function createFigPopulationWorker(graph: SceneGraph): FigPopulationWorker | null {
-  if (!canUseFigPopulationWorker(graph)) return null
-  return populationWorkers.get(graph) ?? null
 }
 
 /**
@@ -267,7 +227,7 @@ export function createPopulationWorkerClient(
     releaseSubscription()
     if (stop || !sharedWorker) stopWorkerNow()
     else port?.postMessage({ type: 'retire' })
-    populationWorkers.delete(graph)
+    forgetPopulationWorker(graph)
   }
   const watchForStall = () => setTimeout(() => fail(), FIG_POPULATION_WORKER_STALL_MS)
   const receive = (result: WorkerResult) => {

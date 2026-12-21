@@ -1,5 +1,6 @@
-import { sampleScenePixels } from '@open-pencil/core'
-import type { Editor, ScenePixels } from '@open-pencil/core'
+import type { Editor } from '@open-pencil/core'
+import { sampleScenePixels } from '@open-pencil/core/editor/eyedropper'
+import type { ScenePixels } from '@open-pencil/core/editor/eyedropper'
 
 /** The screen pixels around a world point at the view's zoom, the centre one sampled. */
 export function sampleEyedropperPixels(

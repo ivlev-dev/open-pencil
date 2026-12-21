@@ -4,7 +4,7 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { createInstanceOverrideState } from '@open-pencil/scene-graph/instances/overrides'
 import { expectDefined, getNodeOrThrow } from '@open-pencil/test-support/assert'
 
-import { collectSubtrees } from '#core/editor/history/subtree'
+import { collectSubtrees } from '#core/editor/clipboard'
 
 function pageId(graph: SceneGraph): string {
   return graph.getPages()[0].id

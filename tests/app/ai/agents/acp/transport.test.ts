@@ -7,7 +7,7 @@ import type {
 } from '@agentclientprotocol/sdk/unstable'
 import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 
-import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/ai'
 import { appendAll } from '@open-pencil/std/arrays'
 import { expectDefined } from '@open-pencil/test-support/assert'
 

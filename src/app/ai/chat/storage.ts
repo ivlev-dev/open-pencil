@@ -1,7 +1,7 @@
 import { isEqual } from 'es-toolkit'
 import { computed, ref, watch } from 'vue'
 
-import { providerKind } from '@open-pencil/core/constants'
+import { providerKind } from '@open-pencil/core/ai'
 
 import { refreshGenerators } from '@/app/ai/generation'
 import {

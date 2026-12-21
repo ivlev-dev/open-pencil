@@ -1,7 +1,7 @@
 import { compact } from 'es-toolkit/array'
 import { computed } from 'vue'
 
-import { providerKind } from '@open-pencil/core/constants'
+import { providerKind } from '@open-pencil/core/ai'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import {

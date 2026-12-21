@@ -3,8 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import type { LanguageModel } from 'ai'
 import * as v from 'valibot'
 
-import { AI_PROVIDERS, providerKind } from '@open-pencil/core/constants'
-import type { AIProviderID } from '@open-pencil/core/constants'
+import { AI_PROVIDERS, providerKind } from '@open-pencil/core/ai'
+import type { AIProviderID } from '@open-pencil/core/ai'
 
 import { resolveLanguageModelID } from '@/app/ai/models/language-model'
 import { resolveProviderModel } from '@/app/ai/models/reasoning/floors'

@@ -16,13 +16,13 @@ import { makeSceneGraph } from '@open-pencil/test-support/scene'
 import {
   insertSpecBlock,
   joinSpecBlock,
-  proseBlock,
   shorthandSpecBlock,
   splitSpecBlock,
   turnSpecBlockInto,
   typedMark,
   type SpecBlockEdit
 } from '#core/specs/edit'
+import { proseBlock } from '#core/specs/prose'
 
 async function spec(markdown: string) {
   const graph = makeSceneGraph()

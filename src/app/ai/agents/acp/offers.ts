@@ -1,7 +1,7 @@
 import * as v from 'valibot'
 import { shallowRef } from 'vue'
 
-import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentDef, ACPAgentID } from '@open-pencil/core/ai'
 import { DAY_MS } from '@open-pencil/std/timing'
 
 import { readCacheJSON, writeCacheJSON } from '@/app/cache'

@@ -1,4 +1,4 @@
-import type { AIProviderID } from '@open-pencil/core/constants'
+import type { AIProviderID } from '@open-pencil/core/ai'
 import { randomHex } from '@open-pencil/std/random'
 
 /** The header Go routes and caches a conversation's requests by. */

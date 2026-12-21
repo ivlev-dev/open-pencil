@@ -10,7 +10,7 @@ import type {
 } from 'unifont'
 
 import type { WebFontStore } from '#core/text/font/sources'
-import type { WebFontProviderId } from '#core/text/web-font/resolver'
+import type { WebFontProviderId } from '#core/text/web-font/settings'
 import { webFontMetadataKey, webFontProviderKey } from '#core/text/web-font/store'
 
 type UnifontProviders = typeof providers

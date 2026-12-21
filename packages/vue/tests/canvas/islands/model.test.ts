@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { resolvePlayState } from '@open-pencil/core'
+import { resolvePlayState } from '@open-pencil/core/editor/play/states'
 import {
   controlRoles,
   isShadowCarrier,

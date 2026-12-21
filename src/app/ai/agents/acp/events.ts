@@ -3,7 +3,8 @@ import type { UIMessageChunk } from 'ai'
 import { isEmptyObject, omit } from 'es-toolkit'
 import * as v from 'valibot'
 
-import { OPEN_PENCIL_MCP_SERVER, type ACPAgentID } from '@open-pencil/core/constants'
+import { type ACPAgentID } from '@open-pencil/core/ai'
+import { OPEN_PENCIL_MCP_SERVER } from '@open-pencil/core/constants'
 import { appendAll } from '@open-pencil/std/arrays'
 import type { JSONObject } from '@open-pencil/std/json'
 

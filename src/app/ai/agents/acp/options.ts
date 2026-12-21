@@ -9,7 +9,7 @@ import {
 import { mapValues, omit } from 'es-toolkit'
 import * as v from 'valibot'
 
-import type { ModelOption } from '@open-pencil/core/constants'
+import type { ModelOption } from '@open-pencil/core/ai'
 
 /**
  * What an agent says about a session's options: when it opens or resumes one, and after each

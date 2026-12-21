@@ -3,7 +3,7 @@ import { uniq } from 'es-toolkit/array'
 import type { ComponentPropertyDefinition, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { parseVariantName } from '@open-pencil/scene-graph/variant-name'
 
-import { createFigPopulationWorker } from '#core/kiwi/fig/population/client'
+import { createFigPopulationWorker } from '#core/kiwi/fig/population/registry'
 import { savedReaderVariants } from '#core/kiwi/fig/session/document-state'
 import { loadReaderVariant, loadReaderVariants } from '#core/kiwi/fig/session/reader/session'
 

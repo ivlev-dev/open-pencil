@@ -1,6 +1,6 @@
 import type { FontFaceStyle } from '@open-pencil/scene-graph/font-style'
 
-import type { WebFontProviderId } from '#core/text/web-font/resolver'
+import type { WebFontProviderId } from '#core/text/web-font/settings'
 
 export interface FontInfo {
   family: string

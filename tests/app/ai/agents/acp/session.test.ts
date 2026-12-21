@@ -10,7 +10,7 @@ import {
   type ResumeSessionResponse
 } from '@agentclientprotocol/sdk/unstable'
 
-import { ACP_AGENTS } from '@open-pencil/core/constants'
+import { ACP_AGENTS } from '@open-pencil/core/ai'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { isModeRefusal } from '@/app/ai/agents/acp/options'

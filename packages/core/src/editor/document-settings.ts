@@ -4,7 +4,7 @@ import { SceneGraph, type DocumentKind, type EnabledLibraryBinding } from '@open
 import { createSlide, createSlideGrid, createSlideRow } from '@open-pencil/scene-graph/slides'
 
 import { BOARD_PAGE_BACKGROUND, type InterfaceTheme } from '#core/constants'
-import { offeredTool } from '#core/editor/views'
+import { offeredTool } from '#core/editor/views/profile'
 import { setDefaultPageBackground, setPageBackgrounds } from '#core/figma-api/page-backgrounds'
 
 import type { EditorContext } from './types'

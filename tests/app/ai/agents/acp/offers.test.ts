@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { ACP_AGENTS } from '@open-pencil/core/constants'
+import { ACP_AGENTS } from '@open-pencil/core/ai'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { agentModelName, rememberAgentOffer } from '@/app/ai/agents/acp/offers'

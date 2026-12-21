@@ -1,39 +1,38 @@
 import { uniq } from 'es-toolkit'
 
+import type { DesignDocument } from '@open-pencil/dom-css'
 import { CommittedGraphEventError, type SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 import { attachedConnectors } from '@open-pencil/scene-graph/connectors'
 import {
   getAxisAlignedBoundsInParent,
   getNodeLocalMatrix
 } from '@open-pencil/scene-graph/coordinate'
+import { computeImageHash } from '@open-pencil/scene-graph/images'
 import { keepUsedMainComponents, usedMainComponents } from '@open-pencil/scene-graph/instances'
 import type { Rect, Vector } from '@open-pencil/scene-graph/primitives'
 import { layerImageHashes } from '@open-pencil/scene-graph/transfer'
 import { keepPastedBoundPaints, type AppliedBoundPaints } from '@open-pencil/scene-graph/variables'
 
+import type { IconMatcher } from '#core/icons/match'
+import type { PageFontFamilies } from '#core/io/formats/html/fonts'
 import type { FigReaderDiagnostic } from '#core/kiwi/fig/session/options'
 import { computeAllLayouts } from '#core/layout'
 
-import { createClipboardAssetActions } from './clipboard/assets'
-import { createClipboardCopyActions } from './clipboard/copy'
-import type { ClipboardSnapshot } from './clipboard/copy'
+import type { ClipboardPayload, ClipboardSnapshot, CopyOptions } from './clipboard/copy'
 import { importClipboardDependenciesWithUndo } from './clipboard/dependencies'
-import { createClipboardExportActions } from './clipboard/export'
-import { createClipboardFontActions } from './clipboard/fonts'
-import { replaceTargetsWithCreated, selectedReplacementTargets } from './clipboard/paste/replace'
 import {
   cycleSafePasteTarget,
   livePastedComponent,
+  replaceTargetsWithCreated,
   requestedPasteTarget,
-  resolvePasteTarget
+  resolvePasteTarget,
+  selectedReplacementTargets
 } from './clipboard/paste/target'
 import { createClipboardPlacementActions, type ClipboardPlacement } from './clipboard/placement'
-import { createClipboardSketchActions } from './clipboard/sketch'
 import type { ClipboardNodeTree } from './clipboard/snapshot'
-import { createClipboardWebActions } from './clipboard/web'
+import type { PastedTextLink } from './clipboard/web'
 import { acceptsChildren, prepareSlotEdits } from './components/slots'
 import { recordEdit } from './history/edit'
-import { collectSubtrees } from './history/subtree'
 import { fitEnclosingGroupsWithUndo } from './structure/group/bounds'
 import type { EditorContext } from './types'
 import { pushCreatedSubtreesUndo } from './undo'
@@ -64,6 +63,18 @@ export function duplicateNode(
     return ctx.graph.createInstance(node.id, parentId, { name: node.name, ...position })
   }
   return ctx.graph.cloneTree(node.id, parentId, { name: node.name, ...position })
+}
+
+export function collectSubtrees(graph: SceneGraph, rootIds: string[]): SceneNode[] {
+  const result: SceneNode[] = []
+  function walk(id: string) {
+    const node = graph.getNode(id)
+    if (!node) return
+    result.push(structuredClone(node))
+    for (const childId of node.childIds) walk(childId)
+  }
+  for (const id of rootIds) walk(id)
+  return result
 }
 
 export function createClipboardActions(ctx: EditorContext) {
@@ -153,7 +164,7 @@ export function createClipboardActions(ctx: EditorContext) {
         sameDocument
       )
     })
-    await fontActions.loadFontsForNodes(created)
+    await loadFontsForNodes(created)
   }
 
   /**
@@ -215,7 +226,7 @@ export function createClipboardActions(ctx: EditorContext) {
       if (deliveryError) throw deliveryError
       await Promise.all([
         hydrateFigmaClipboardImages(figma.meta.fileKey, created),
-        fontActions.loadFontsForNodes(created)
+        loadFontsForNodes(created)
       ])
       ctx.requestRender()
     }
@@ -416,32 +427,132 @@ export function createClipboardActions(ctx: EditorContext) {
     deleteNodes(ctx.state.selectedIds, new Set())
   }
 
-  const copyActions = createClipboardCopyActions(ctx)
-  const exportActions = createClipboardExportActions(ctx)
-  const fontActions = createClipboardFontActions(ctx)
-  const assetActions = createClipboardAssetActions(ctx, pushCreatedNodesUndo)
   const placementActions = createClipboardPlacementActions(ctx)
-  const webActions = createClipboardWebActions(ctx, {
-    pushCreatedNodesUndo,
-    loadFontsForNodes: fontActions.loadFontsForNodes
-  })
+
+  /** Stores `bytes` as an image of the document, by their hash. */
+  function storeImage(bytes: Uint8Array): string {
+    const hash = computeImageHash(bytes)
+    ctx.graph.images.set(hash, bytes)
+    return hash
+  }
+
+  // Paste helpers that pull in codecs, layout presets, or big importers load only when used.
+  async function prepareCopy(
+    selectedNodes: SceneNode[],
+    options: CopyOptions = {}
+  ): Promise<ClipboardPayload> {
+    const { createClipboardCopyActions } = await import('./clipboard/copy')
+    return createClipboardCopyActions(ctx).prepareCopy(selectedNodes, options)
+  }
+
+  async function loadFontsForNodes(nodeIds: string[]) {
+    const { createClipboardFontActions } = await import('./clipboard/fonts')
+    return createClipboardFontActions(ctx).loadFontsForNodes(nodeIds)
+  }
+
+  async function placeFiles(files: File[], cx: number, cy: number): Promise<boolean> {
+    const { createClipboardAssetActions } = await import('./clipboard/assets')
+    return createClipboardAssetActions(ctx, pushCreatedNodesUndo).placeFiles(files, cx, cy)
+  }
+
+  async function placeImageFiles(files: File[], cx: number, cy: number): Promise<boolean> {
+    const { createClipboardAssetActions } = await import('./clipboard/assets')
+    return createClipboardAssetActions(ctx, pushCreatedNodesUndo).placeImageFiles(files, cx, cy)
+  }
+
+  async function pasteSVG(markup: string, cx: number, cy: number): Promise<boolean> {
+    const { createClipboardAssetActions } = await import('./clipboard/assets')
+    return createClipboardAssetActions(ctx, pushCreatedNodesUndo).pasteSVG(markup, cx, cy)
+  }
+
+  async function pasteMermaid(text: string, cx: number, cy: number): Promise<boolean> {
+    const { createClipboardAssetActions } = await import('./clipboard/assets')
+    return createClipboardAssetActions(ctx, pushCreatedNodesUndo).pasteMermaid(text, cx, cy)
+  }
+
+  async function pasteText(
+    text: string,
+    cx: number,
+    cy: number,
+    links: readonly PastedTextLink[] = []
+  ): Promise<string | null> {
+    const { createClipboardWebActions } = await import('./clipboard/web')
+    return createClipboardWebActions(ctx, { pushCreatedNodesUndo, loadFontsForNodes }).pasteText(
+      text,
+      cx,
+      cy,
+      links
+    )
+  }
+
+  async function prepareStyledHTML(
+    styled: DesignDocument,
+    options: { matchIcon?: IconMatcher; pageFamilies?: PageFontFamilies } = {}
+  ): Promise<ClipboardSnapshot | null> {
+    const { createClipboardWebActions } = await import('./clipboard/web')
+    return createClipboardWebActions(ctx, {
+      pushCreatedNodesUndo,
+      loadFontsForNodes
+    }).prepareStyledHTML(styled, options)
+  }
+
+  /** Where pasted HTML goes, and the width it is laid out in there. */
+  function htmlPasteTarget(): { id: string; width: number | null } {
+    const id = resolvePasteTarget(ctx)
+    const target = ctx.graph.getNode(id)
+    if (!target || target.type === 'CANVAS') return { id, width: null }
+    const inset = target.layoutMode === 'NONE' ? 0 : target.paddingLeft + target.paddingRight
+    return { id, width: Math.max(0, target.width - inset) }
+  }
+
+  async function prepareSketchClipboard(bytes: Uint8Array): Promise<ClipboardSnapshot | null> {
+    const { createClipboardSketchActions } = await import('./clipboard/sketch')
+    return createClipboardSketchActions().prepareSketchClipboard(bytes)
+  }
+
+  /** The characters of one selected text layer, as Figma copies them; anything else copies nothing. */
+  function copySelectionAsText(ids: string[]): string | null {
+    const node = ids.length === 1 ? ctx.graph.getNode(ids[0]) : undefined
+    return node?.type === 'TEXT' ? node.text : null
+  }
+
+  async function copySelectionAsSVG(ids: string[]): Promise<string | null> {
+    const nodeIds =
+      ids.length > 0 ? ids : ctx.graph.getChildren(ctx.state.currentPageId).map((n) => n.id)
+    const { renderNodesToLaidOutSVG } = await import('#core/io/formats/svg/text/layout')
+    return renderNodesToLaidOutSVG(ctx.graph, ctx.state.currentPageId, nodeIds)
+  }
+
+  async function copySelectionAsJSX(ids: string[]): Promise<string | null> {
+    if (ids.length === 0) return null
+    const { selectionToJSX } = await import('@open-pencil/design-jsx')
+    return selectionToJSX(ids, ctx.graph)
+  }
 
   return {
     collectSubtrees,
     ...placementActions,
-    ...fontActions,
     duplicateSelected,
     duplicateNode: (node: SceneNode, parentId: string, position: Vector) =>
       duplicateNode(ctx, node, parentId, position),
-    ...copyActions,
+    prepareCopy,
     pasteSnapshot,
     pasteFromHTML,
     warnMissingImages,
     deleteNodes,
     deleteSelected,
-    ...assetActions,
-    ...webActions,
-    ...createClipboardSketchActions(),
-    ...exportActions
+    storeImage,
+    placeFiles,
+    placeImageFiles,
+    pasteSVG,
+    pasteMermaid,
+    pasteText,
+    prepareStyledHTML,
+    htmlPasteTarget,
+    prepareSketchClipboard,
+    loadFontsForNodes,
+    copySelectionAsText,
+    copySelectionAsSVG,
+    copySelectionAsJSX
   }
 }

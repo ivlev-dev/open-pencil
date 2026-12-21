@@ -4,8 +4,7 @@ import type { createClipboardActions } from '#core/editor/clipboard'
 import type { createNodeActions } from '#core/editor/nodes/actions'
 import type { createStructureActions } from '#core/editor/structure'
 import type { EditorContext } from '#core/editor/types'
-import { applyLintFixes as applyFixes, type LintFixRequest } from '#core/lint/fixes'
-import { pluginDataIgnoring } from '#core/lint/ignores'
+import type { LintFixRequest } from '#core/lint/fixes'
 import type { LintTarget } from '#core/lint/types'
 
 type NodeActions = ReturnType<typeof createNodeActions>
@@ -19,7 +18,8 @@ export function createLintFixBridge(
   clipboard: ClipboardActions
 ) {
   /** Applies lint fixes that still hold as one undo step; returns how many applied. */
-  function applyLintFixes(requests: readonly LintFixRequest[]): number {
+  async function applyLintFixes(requests: readonly LintFixRequest[]): Promise<number> {
+    const { applyLintFixes: applyFixes } = await import('#core/lint/fixes')
     return ctx.undo.runBatch('Fix design issues', () =>
       applyFixes(
         {
@@ -38,7 +38,8 @@ export function createLintFixBridge(
    * Ignores findings, or stops ignoring them, on their layers as one undo step; returns how many
    * layers changed. An ignore is the layer's own, so it moves, copies and goes with the layer.
    */
-  function setLintIgnored(targets: readonly LintTarget[], ignored: boolean): number {
+  async function setLintIgnored(targets: readonly LintTarget[], ignored: boolean): Promise<number> {
+    const { pluginDataIgnoring } = await import('#core/lint/ignores')
     const changes = Object.entries(groupBy(targets, (target) => target.nodeId)).flatMap(
       ([nodeId, onNode]) => {
         const node = ctx.graph.getNode(nodeId)

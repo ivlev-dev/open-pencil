@@ -15,9 +15,9 @@ import {
   getStrokeJoinEntity,
   normalizeDashPattern
 } from '#core/canvas/strokes/draw'
-import { makeLineSegmentPath } from '#core/canvas/strokes/line'
 import { dashPath } from '#core/canvas/strokes/outlined-dashes'
 import { sideStrokeRingPath } from '#core/canvas/strokes/sides'
+import { makeLineSegmentPath } from '#core/canvas/strokes/stroke-geometry'
 import { isOpenVector } from '#core/vector/connectivity'
 
 import { appendVerb, forEachVerb } from './verbs'

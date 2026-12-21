@@ -489,7 +489,7 @@ export function createSelectionCommands({
         return t.value.flattenSelection
       },
       enabled: capabilities.canFlatten,
-      run: () => editor.flattenSelected()
+      run: () => void editor.flattenSelected()
     },
     'selection.outlineStroke': {
       id: 'selection.outlineStroke',
@@ -497,7 +497,7 @@ export function createSelectionCommands({
         return t.value.outlineStroke
       },
       enabled: capabilities.canOutlineStroke,
-      run: () => editor.outlineStrokeSelected()
+      run: () => void editor.outlineStrokeSelected()
     },
     'selection.moveToPage': {
       id: 'selection.moveToPage',

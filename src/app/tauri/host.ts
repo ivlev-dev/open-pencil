@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import * as v from 'valibot'
 
-import type { ACPAgentID } from '@open-pencil/core/constants'
+import type { ACPAgentID } from '@open-pencil/core/ai'
 
 import type { MCPDirectory } from '@/app/automation/mcp/preferences'
 

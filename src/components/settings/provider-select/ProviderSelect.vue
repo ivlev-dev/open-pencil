@@ -6,10 +6,10 @@ import {
   ACP_AGENTS,
   acpAgentFor,
   AI_PROVIDERS,
-  IS_TAURI,
   type AIProviderID,
   providerKind
-} from '@open-pencil/core/constants'
+} from '@open-pencil/core/ai'
+import { IS_TAURI } from '@open-pencil/core/constants'
 import { DEADLINE_MS } from '@open-pencil/std/timing'
 import { useLocale, useMessages } from '@open-pencil/vue/i18n'
 

@@ -16,7 +16,7 @@ import { stagedSlide } from '#core/editor/views/stage'
 import type { EditorProfile } from '#core/editor/views/types'
 import { worldRectToScreen } from '#core/geometry'
 import { drawPresentation } from '#core/present/draw'
-import { emitNavigationTrace } from '#core/profiler'
+import { emitNavigationTrace } from '#core/profiler/navigation-trace'
 
 import { documentSurfaceFor, presentDocumentSurface } from './document-surface'
 import { navigating } from './navigation'

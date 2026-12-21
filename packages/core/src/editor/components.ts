@@ -1,9 +1,9 @@
 import type { SceneNode } from '@open-pencil/scene-graph'
 
+import { newLayerDefaults } from '#core/editor/shapes/defaults'
+
 import { createComponentAuthoringActions } from './components/authoring'
 import { createBehaviourActions } from './components/behaviours'
-import { becomesComponent, componentWrapProps } from './components/create'
-import { createComponentFocusActions } from './components/focus'
 import { createComponentInstanceActions } from './components/instances'
 import { createComponentPropertyActions } from './components/properties'
 import { createSlotActions } from './components/slots'
@@ -12,6 +12,23 @@ import { createVariantActions } from './components/variants'
 import { applyVariantProperties, variantSetProps } from './components/variants/set'
 import { recordEdit } from './history/edit'
 import type { EditorContext } from './types'
+
+/**
+ * Whether making a component from this layer turns the layer itself into the component. Figma
+ * converts a frame or a group in place, from the canvas and from the plugin API, and wraps any
+ * other layer.
+ */
+export function becomesComponent(node: SceneNode): boolean {
+  return node.type === 'FRAME' || node.type === 'GROUP'
+}
+
+/** Look of a component wrapped around layers: white like a new component, named after one layer. */
+export function componentWrapProps(nodes: readonly SceneNode[]): Partial<SceneNode> {
+  return {
+    ...newLayerDefaults('COMPONENT'),
+    ...(nodes.length === 1 ? { name: nodes[0].name } : {})
+  }
+}
 
 export function createComponentActions(ctx: EditorContext) {
   function createComponentFromSelection(
@@ -61,7 +78,6 @@ export function createComponentActions(ctx: EditorContext) {
     applyVariantProperties(ctx.graph, selectedNodes, containerId)
   }
 
-  const focusActions = createComponentFocusActions(ctx)
   const instanceActions = createComponentInstanceActions(ctx)
   const variantActions = createVariantActions(ctx)
   const componentPropertyActions = createComponentPropertyActions(
@@ -73,7 +89,17 @@ export function createComponentActions(ctx: EditorContext) {
     createComponentFromSelection,
     createComponentSetFromComponents,
     ...instanceActions,
-    ...focusActions,
+    focusComponent: (componentId: string, switchPage: (pageId: string) => Promise<void>) =>
+      import('./components/focus').then(({ createComponentFocusActions }) =>
+        createComponentFocusActions(ctx).focusComponent(componentId, switchPage)
+      ),
+    goToMainComponent: (
+      selectedNode: SceneNode | undefined,
+      switchPage: (pageId: string) => Promise<void>
+    ) =>
+      import('./components/focus').then(({ createComponentFocusActions }) =>
+        createComponentFocusActions(ctx).goToMainComponent(selectedNode, switchPage)
+      ),
     ...variantActions,
     ...componentPropertyActions,
     ...createSlotActions(ctx),
