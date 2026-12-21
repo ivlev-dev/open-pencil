@@ -12,6 +12,7 @@ import {
   createCanvasKitRasterCodec,
   readCachedThumbnail,
   renderCachedThumbnail,
+  renderCachedThumbnailAsync,
   renderThumbnail
 } from '@open-pencil/core/io/formats/raster'
 import { expectDefined } from '@open-pencil/test-support/assert'
@@ -120,6 +121,21 @@ describe('thumbnail from cached tiles', () => {
 
     expect([fromTiles.width, fromTiles.height]).toEqual([400, 225])
     expect(differenceRatio(fromTiles.data, fromScene.data)).toBeLessThan(0.02)
+  })
+
+  test('encodes the same cached cover through the async path', async () => {
+    const scene = shownGrid()
+    renderUntilSettled(scene.controller, scene)
+
+    const sync = decode(expectDefined(cachedCover(scene.renderer, scene), 'cached cover'))
+    const asyncImage = decode(
+      expectDefined(
+        await renderCachedThumbnailAsync(scene.renderer, scene.graph, scene.pageId, COVER, 1),
+        'async cached cover'
+      )
+    )
+
+    expect(asyncImage.data).toEqual(sync.data)
   })
 
   test('neither a fresh cover nor a cover from settled tiles contains frame layout guides', () => {

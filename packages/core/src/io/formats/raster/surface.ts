@@ -11,7 +11,7 @@ import { documentImageInfo, skColorSpace } from '#core/canvas/renderer/colors'
 import type { RenderOverlays } from '#core/canvas/renderer/types'
 
 import { ckImageFormat, type RGBAImage } from './pixels'
-import { canEncodePNG, encodePNG } from './png'
+import { canEncodePNG, canEncodePNGAsync, encodePNG, encodePNGAsync } from './png'
 import type { ExportFormat } from './render'
 
 /**
@@ -70,6 +70,60 @@ export function renderToBytes(
   return drawRaster(ck, renderer, target, (surface) =>
     encodeSurface(ck, surface, target.width, target.height, encoding, colorSpace)
   )
+}
+
+/** An encode that starts synchronously while the raster surface is live and may finish later. */
+export type RasterEncodeJob =
+  | { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer> | null }
+  | { kind: 'encode'; encode: () => Promise<Uint8Array<ArrayBuffer> | null> }
+
+/** Draws `target` and encodes it, leaving browser zlib compression off the main thread. */
+export async function renderToBytesAsync(
+  ck: CanvasKit,
+  renderer: SkiaRenderer,
+  target: RasterTarget,
+  encoding: RasterEncoding
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const job = drawRasterForEncoding(ck, renderer, target, encoding)
+  if (!job) return null
+  return job.kind === 'encode' ? job.encode() : job.bytes
+}
+
+/**
+ * Draws `target` and returns either its encoded bytes or an async encode to await, so callers
+ * can keep `withoutTextEdit` around only the synchronous drawing.
+ */
+export function drawRasterForEncoding(
+  ck: CanvasKit,
+  renderer: SkiaRenderer,
+  target: RasterTarget,
+  encoding: RasterEncoding
+): RasterEncodeJob | null {
+  const colorSpace = target.colorSpace ?? target.graph.documentColorSpace
+  return drawRaster(ck, renderer, target, (surface): RasterEncodeJob => {
+    if (encoding.format === 'PNG' && colorSpace === 'srgb' && canEncodePNGAsync()) {
+      const pixels = readSRGBPixels(ck, surface, target.width, target.height)
+      if (!pixels) {
+        return {
+          kind: 'bytes',
+          bytes: encodeSurface(ck, surface, target.width, target.height, encoding, colorSpace)
+        }
+      }
+      const found = encoding.trimTransparent
+        ? alphaBoundsOf(pixels, target.width, target.height)
+        : null
+      const alphaBounds =
+        found && shouldTrimAlphaBounds(found, target.width, target.height) ? found : undefined
+      return {
+        kind: 'encode',
+        encode: () => encodeSRGBPixelsPNGAsync(ck, pixels, target.width, target.height, alphaBounds)
+      }
+    }
+    return {
+      kind: 'bytes',
+      bytes: encodeSurface(ck, surface, target.width, target.height, encoding, colorSpace)
+    }
+  })
 }
 
 /** Draws `target` and reads its pixels back without encoding them, to show them as they are. */
@@ -244,13 +298,12 @@ function encodeSurface(
   }
 }
 
-function encodeSRGBPNG(
+function readSRGBPixels(
   ck: CanvasKit,
   surface: Surface,
   width: number,
-  height: number,
-  trimTransparent: boolean
-): Uint8Array<ArrayBuffer> | null {
+  height: number
+): Uint8Array | null {
   const pixels = surface.getCanvas().readPixels(0, 0, {
     alphaType: ck.AlphaType.Unpremul,
     colorType: ck.ColorType.RGBA_8888,
@@ -258,10 +311,82 @@ function encodeSRGBPNG(
     width,
     height
   })
-  if (!(pixels instanceof Uint8Array)) return null
+  return pixels instanceof Uint8Array ? pixels : null
+}
+
+function encodeSRGBPNG(
+  ck: CanvasKit,
+  surface: Surface,
+  width: number,
+  height: number,
+  trimTransparent: boolean
+): Uint8Array<ArrayBuffer> | null {
+  const pixels = readSRGBPixels(ck, surface, width, height)
+  if (!pixels) return null
   const found = trimTransparent ? alphaBoundsOf(pixels, width, height) : null
   const alphaBounds = found && shouldTrimAlphaBounds(found, width, height) ? found : undefined
   return encodePNG(pixels, width, height, alphaBounds)
+}
+
+/**
+ * The async browser PNG path: pixels are already read, so compression and chunk assembly happen
+ * in a worker; CanvasKit encodes the same pixels if no stream is available.
+ */
+export async function encodeSRGBPixelsPNGAsync(
+  ck: CanvasKit,
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  alphaBounds?: TileBounds
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const encoded = await encodePNGAsync(pixels, width, height, alphaBounds)
+  if (encoded) return encoded
+  return encodePixelsWithCanvasKit(ck, pixels, width, height, alphaBounds)
+}
+
+type TileBounds = NonNullable<ReturnType<typeof alphaBoundsOf>>
+
+function croppedPixels(
+  pixels: Uint8Array,
+  width: number,
+  bounds: TileBounds
+): { data: Uint8Array; width: number; height: number } {
+  const cropWidth = bounds.maxX - bounds.minX
+  const cropHeight = bounds.maxY - bounds.minY
+  const data = new Uint8Array(cropWidth * cropHeight * 4)
+  for (let y = 0; y < cropHeight; y++) {
+    const source = ((bounds.minY + y) * width + bounds.minX) * 4
+    data.set(pixels.subarray(source, source + cropWidth * 4), y * cropWidth * 4)
+  }
+  return { data, width: cropWidth, height: cropHeight }
+}
+
+function encodePixelsWithCanvasKit(
+  ck: CanvasKit,
+  pixels: Uint8Array,
+  width: number,
+  height: number,
+  bounds?: TileBounds
+): Uint8Array<ArrayBuffer> | null {
+  const source = bounds ? croppedPixels(pixels, width, bounds) : { data: pixels, width, height }
+  const image = ck.MakeImage(
+    {
+      alphaType: ck.AlphaType.Unpremul,
+      colorType: ck.ColorType.RGBA_8888,
+      colorSpace: ck.ColorSpace.SRGB,
+      width: source.width,
+      height: source.height
+    },
+    source.data,
+    source.width * 4
+  )
+  if (!image) return null
+  try {
+    const encoded = image.encodeToBytes(ck.ImageFormat.PNG, 100)
+    return encoded ? new Uint8Array(encoded) : null
+  } finally {
+    image.delete()
+  }
 }
 
 function findAlphaBounds(ck: CanvasKit, canvas: Canvas, width: number, height: number) {

@@ -14,8 +14,13 @@ import {
 import { makeOffscreenSurface } from '#core/canvas/renderer/tiles/surface-pool'
 import { getPageColor } from '#core/figma-api/page-backgrounds'
 
-import { canEncodePNG, encodePNG } from './png'
-import { readSurfacePixels, type RasterPixels } from './surface'
+import { canEncodePNG, canEncodePNGAsync, encodePNG } from './png'
+import {
+  encodeSRGBPixelsPNGAsync,
+  readSurfacePixels,
+  type RasterEncodeJob,
+  type RasterPixels
+} from './surface'
 import { thumbnailFrame, type ThumbnailFit, type ThumbnailFrame } from './thumbnail'
 
 function finalTilesWithoutDotGrid(
@@ -87,6 +92,19 @@ function drawCachedThumbnail<T>(
   }
 }
 
+function encodeCachedPNGBlob(
+  renderer: SkiaRenderer,
+  surface: Surface
+): { kind: 'bytes'; bytes: Uint8Array<ArrayBuffer> | null } {
+  const image = surface.makeImageSnapshot()
+  try {
+    const encoded = image.encodeToBytes(renderer.ck.ImageFormat.PNG, 100)
+    return { kind: 'bytes', bytes: encoded ? new Uint8Array(encoded) : null }
+  } finally {
+    image.delete()
+  }
+}
+
 /** A page's thumbnail as a PNG in sRGB, drawn from the canvas's tiles, or null until they hold it. */
 export function renderCachedThumbnail(
   renderer: SkiaRenderer,
@@ -108,15 +126,40 @@ export function renderCachedThumbnail(
         const encoded = pixels ? encodePNG(pixels.data, width, height) : null
         if (encoded) return encoded
       }
-      const image = surface.makeImageSnapshot()
-      try {
-        const encoded = image.encodeToBytes(renderer.ck.ImageFormat.PNG, 100)
-        return encoded ? new Uint8Array(encoded) : null
-      } finally {
-        image.delete()
-      }
+      return encodeCachedPNGBlob(renderer, surface).bytes
     }
   )
+}
+
+/** Like `renderCachedThumbnail`, with browser PNG compression off the main thread. */
+export async function renderCachedThumbnailAsync(
+  renderer: SkiaRenderer,
+  graph: SceneGraph,
+  pageId: string,
+  size: CachedThumbnailSize,
+  contentGeneration: number
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const job = drawCachedThumbnail<RasterEncodeJob>(
+    renderer,
+    graph,
+    pageId,
+    size,
+    contentGeneration,
+    'srgb',
+    (surface, { width, height }) => {
+      if (canEncodePNGAsync()) {
+        const pixels = readSurfacePixels(renderer.ck, surface, width, height, 'srgb')
+        if (!pixels) return { kind: 'bytes', bytes: null }
+        return {
+          kind: 'encode',
+          encode: () => encodeSRGBPixelsPNGAsync(renderer.ck, pixels.data, width, height)
+        }
+      }
+      return encodeCachedPNGBlob(renderer, surface)
+    }
+  )
+  if (!job) return null
+  return job.kind === 'encode' ? job.encode() : job.bytes
 }
 
 /**

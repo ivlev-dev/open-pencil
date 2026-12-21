@@ -5,7 +5,7 @@ import type { Color } from '@open-pencil/scene-graph/primitives'
 
 import { withOffscreenRenderer } from '#core/canvas/renderer/offscreen'
 
-import { drawRegionToImage } from './render'
+import { drawRegionToImageAsync } from './region/raster'
 
 export interface RegionRenderOptions {
   /** Background behind the page content; the live canvas's page colour by default. */
@@ -30,6 +30,6 @@ export async function renderRegionToImage(
   return withOffscreenRenderer(ck, async (renderer) => {
     if (options.pageColor) renderer.pageColor = options.pageColor
     await renderer.prepareForExport(graph, pageId, graph.getNode(pageId)?.childIds ?? [])
-    return drawRegionToImage(ck, renderer, graph, pageId, bounds, scale)
+    return drawRegionToImageAsync(ck, renderer, graph, pageId, bounds, scale)
   })
 }

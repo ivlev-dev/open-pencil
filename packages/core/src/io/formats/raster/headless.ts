@@ -7,8 +7,9 @@ import { createOffscreenRenderer } from '#core/canvas/renderer/offscreen'
 import { getCanvasKit } from '#core/canvaskit'
 import { withTextInkMeasurer } from '#core/text/ink'
 
-import { graphImagesVersion, renderNodesToImage, type ExportFormat } from './render'
-import { renderCover, renderThumbnail } from './thumbnail'
+import { graphImagesVersion, type ExportFormat } from './render'
+import { renderNodesToImageAsync } from './render/async'
+import { renderCoverAsync, renderThumbnailAsync } from './thumbnail'
 
 let cachedRenderer: Promise<SkiaRenderer> | null = null
 /** The headless export holding the renderer, which the next one waits for. */
@@ -132,7 +133,7 @@ export async function headlessRenderNodes(
     return withTextInkMeasurer(
       (node) => renderer.measureTextInk(node),
       () =>
-        renderNodesToImage(ck, renderer, graph, pageId, nodeIds, {
+        renderNodesToImageAsync(ck, renderer, graph, pageId, nodeIds, {
           scale: options.scale ?? 1,
           format: options.format ?? 'PNG',
           quality: options.quality,
@@ -154,8 +155,11 @@ function headlessDrawPage(
   graph: SceneGraph,
   pageId: string,
   nodeIds: readonly string[] | undefined,
-  draw: (ck: CanvasKit, renderer: SkiaRenderer) => Uint8Array | null
-): Promise<Uint8Array | null> {
+  draw: (
+    ck: CanvasKit,
+    renderer: SkiaRenderer
+  ) => Promise<Uint8Array<ArrayBuffer> | null> | Uint8Array<ArrayBuffer> | null
+): Promise<Uint8Array<ArrayBuffer> | null> {
   return withHeadlessGraphExport(graph, async (renderer, ck) => {
     await renderer.prepareForExport(graph, pageId, [
       ...(nodeIds ?? graph.getNode(pageId)?.childIds ?? [])
@@ -173,10 +177,8 @@ export function headlessRenderThumbnail(
   width: number,
   height: number,
   nodeIds?: readonly string[]
-): Promise<Uint8Array | null> {
-  return headlessDrawPage(graph, pageId, nodeIds, (ck, renderer) =>
-    renderThumbnail(ck, renderer, graph, pageId, width, height, 'contain', nodeIds)
-  )
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  return headlessImage(graph, pageId, width, height, nodeIds, 'thumbnail')
 }
 
 /** Draws a cover of `pageId` headless, as `renderCover` frames it: `nodeIds` alone, or the top of the page. */
@@ -186,8 +188,21 @@ export function headlessRenderCover(
   width: number,
   height: number,
   nodeIds?: readonly string[]
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  return headlessImage(graph, pageId, width, height, nodeIds, 'cover')
+}
+
+function headlessImage(
+  graph: SceneGraph,
+  pageId: string,
+  width: number,
+  height: number,
+  nodeIds: readonly string[] | undefined,
+  kind: 'thumbnail' | 'cover'
+): Promise<Uint8Array<ArrayBuffer> | null> {
   return headlessDrawPage(graph, pageId, nodeIds, (ck, renderer) =>
-    renderCover(ck, renderer, graph, pageId, width, height, nodeIds)
+    kind === 'thumbnail'
+      ? renderThumbnailAsync(ck, renderer, graph, pageId, width, height, 'contain', nodeIds)
+      : renderCoverAsync(ck, renderer, graph, pageId, width, height, nodeIds)
   )
 }

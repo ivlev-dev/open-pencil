@@ -2,7 +2,6 @@ import { pick, uniq } from 'es-toolkit'
 
 import type { CanvasKit } from '@open-pencil/canvaskit'
 import type { SceneGraph, SceneNode, ColorProfile } from '@open-pencil/scene-graph'
-import { toExtendedSRGB } from '@open-pencil/scene-graph/color'
 import {
   getAxisAlignedWorldBounds,
   getNodeLocalMatrix,
@@ -45,7 +44,7 @@ interface NodeRasterOptions {
   supersample?: number
 }
 
-interface RenderOptions extends NodeRasterOptions {
+export interface RenderOptions extends NodeRasterOptions {
   format: ExportFormat
   quality?: number
   trimTransparent?: boolean
@@ -388,7 +387,7 @@ export function renderNodesToPixels(
   })
 }
 
-function nodesRasterTarget(
+export function nodesRasterTarget(
   ck: CanvasKit,
   graph: SceneGraph,
   pageId: string,
@@ -544,29 +543,4 @@ function inExportAxes(
 /** No move, turn or scale. */
 const STILL: MotionTransform = { x: 0, y: 0, rotation: 0, scaleX: 1, scaleY: 1 }
 
-/** Draws a page region with `renderer`; `region.ts` gives it a renderer of its own. */
-export function drawRegionToImage(
-  ck: CanvasKit,
-  renderer: SkiaRenderer,
-  graph: SceneGraph,
-  pageId: string,
-  bounds: VisualBounds,
-  scale: number
-): Uint8Array<ArrayBuffer> | null {
-  const pixelW = Math.max(1, Math.round((bounds.maxX - bounds.minX) * scale))
-  const pixelH = Math.max(1, Math.round((bounds.maxY - bounds.minY) * scale))
-  if (!graph.getNode(pageId) || !Number.isFinite(pixelW * pixelH)) return null
-  const target: RasterTarget = {
-    graph,
-    pageId,
-    width: pixelW,
-    height: pixelH,
-    setup: (canvas) => {
-      const background = toExtendedSRGB(renderer.pageColor, graph.documentColorSpace)
-      canvas.clear(ck.Color4f(background.r, background.g, background.b, 1))
-      canvas.scale(scale, scale)
-      canvas.translate(-bounds.minX, -bounds.minY)
-    }
-  }
-  return renderToBytes(ck, renderer, target, { format: 'PNG', quality: 100 })
-}
+export { drawRegionToImage, drawRegionToImageAsync } from './region/raster'

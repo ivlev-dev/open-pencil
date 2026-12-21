@@ -8,7 +8,12 @@ import { computeContentBounds } from '#core/canvas/renderer/visual-bounds'
 import { getPageColor } from '#core/figma-api/page-backgrounds'
 
 import { preparedSelectionGraph } from './render'
-import { renderToBytes } from './surface'
+import {
+  drawRasterForEncoding,
+  renderToBytes,
+  type RasterEncodeJob,
+  type RasterTarget
+} from './surface'
 
 export interface ThumbnailFrame {
   /** The page content the thumbnail shows. */
@@ -161,6 +166,31 @@ function drawFrame(
   frame: ThumbnailFrame,
   nodeIds: readonly string[] | undefined
 ): Uint8Array<ArrayBuffer> | null {
+  const target = frameRasterTarget(ck, graph, pageId, frame, nodeIds)
+  return target ? renderToBytes(ck, renderer, target, { format: 'PNG', quality: 100 }) : null
+}
+
+function frameJob(
+  ck: CanvasKit,
+  renderer: SkiaRenderer,
+  graph: SceneGraph,
+  pageId: string,
+  frame: ThumbnailFrame,
+  nodeIds: readonly string[] | undefined
+): RasterEncodeJob | null {
+  const target = frameRasterTarget(ck, graph, pageId, frame, nodeIds)
+  return target
+    ? drawRasterForEncoding(ck, renderer, target, { format: 'PNG', quality: 100 })
+    : null
+}
+
+function frameRasterTarget(
+  ck: CanvasKit,
+  graph: SceneGraph,
+  pageId: string,
+  frame: ThumbnailFrame,
+  nodeIds: readonly string[] | undefined
+): RasterTarget | null {
   const { bounds, scale, width: pixelW, height: pixelH } = frame
   // The page's own background, which the editor's page colour matches only while it is open.
   const background = toExtendedSRGB(getPageColor(graph.getNode(pageId)), graph.documentColorSpace)
@@ -168,8 +198,7 @@ function drawFrame(
   // around or over it that its bounds also cover.
   const drawn = nodeIds ? preparedSelectionGraph(graph, pageId, nodeIds) : { graph, pageId }
   if (!drawn) return null
-
-  const target = {
+  return {
     graph: drawn.graph,
     pageId: drawn.pageId,
     width: pixelW,
@@ -180,5 +209,41 @@ function drawFrame(
       canvas.scale(scale, scale)
     }
   }
-  return renderToBytes(ck, renderer, target, { format: 'PNG', quality: 100 })
+}
+
+/** Draws a cover like `renderCover`, with browser PNG compression off the main thread. */
+export async function renderCoverAsync(
+  ck: CanvasKit,
+  renderer: SkiaRenderer,
+  graph: SceneGraph,
+  pageId: string,
+  width: number,
+  height: number,
+  nodeIds?: readonly string[]
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const job = renderer.withoutTextEdit(() => {
+    const frame = coverFrame(graph, pageId, width, height, nodeIds)
+    return frame ? frameJob(ck, renderer, graph, pageId, frame, nodeIds) : null
+  })
+  if (!job) return null
+  return job.kind === 'encode' ? job.encode() : job.bytes
+}
+
+/** Draws a thumbnail like `renderThumbnail`, with browser PNG compression off the main thread. */
+export async function renderThumbnailAsync(
+  ck: CanvasKit,
+  renderer: SkiaRenderer,
+  graph: SceneGraph,
+  pageId: string,
+  width: number,
+  height: number,
+  fit: ThumbnailFit = 'contain',
+  nodeIds?: readonly string[]
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const job = renderer.withoutTextEdit(() => {
+    const frame = thumbnailFrame(graph, pageId, width, height, fit, nodeIds)
+    return frame ? frameJob(ck, renderer, graph, pageId, frame, nodeIds) : null
+  })
+  if (!job) return null
+  return job.kind === 'encode' ? job.encode() : job.bytes
 }

@@ -11,11 +11,14 @@ export {
   type ScaledLayerRender,
   type ExportFormat
 } from './render'
+export { renderNodesToImageAsync } from './render/async'
 export { MAX_RASTER_PIXELS, oversizedRaster, type RasterPixels } from './surface'
 export {
   coverFrame,
   renderCover,
+  renderCoverAsync,
   renderThumbnail,
+  renderThumbnailAsync,
   thumbnailFrame,
   type ThumbnailFit,
   type ThumbnailFrame
@@ -36,4 +39,4 @@ export {
 } from './pixels'
 export { comparePNGs, type PixelComparison, type PixelComparisonOptions } from './compare'
 export { renderRegionToImage, type RegionRenderOptions } from './region'
-export { readCachedThumbnail, renderCachedThumbnail } from './cached'
+export { readCachedThumbnail, renderCachedThumbnail, renderCachedThumbnailAsync } from './cached'
