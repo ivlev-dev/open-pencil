@@ -30,7 +30,7 @@ import { loopReferences } from './loops/references'
 import { applyDerivedBounds, applyPropertyClaims, createClaimContext } from './occurrence/claims'
 import { createOccurrence, type Subtree } from './occurrence/create'
 import { createFitQueue } from './occurrence/fit'
-import { createModeScopes, type ModeScope, type SavedSizeUse } from './occurrence/modes'
+import { createModeScopes, type ModeScope } from './occurrence/modes'
 import { isRootGuid, pathError, SegmentError } from './occurrence/path'
 import { NO_GUIDS, resolveRoot, type RootResolution } from './occurrence/root'
 import {
@@ -156,12 +156,6 @@ function discoverChoices(
 }
 
 /** The record whose layer or default chose a component, and its rank in the read. */
-/** Where the swapped layers an occurrence's subtree queued begin, and whether it fits them. */
-interface FitsBelow {
-  fitsFrom: number
-  fits: boolean
-}
-
 interface Choice {
   ownerId: string
   rank: number
@@ -425,14 +419,24 @@ function interpretRoot(
         kept,
         addressesRoot
       )
-      const claims = [...ownModeClaims(placed), ...overrideClaims]
+      const ownClaims = ownModeClaims(placed)
+      let claims = overrideClaims
+      if (ownClaims.length > 0)
+        claims = overrideClaims.length === 0 ? ownClaims : [...ownClaims, ...overrideClaims]
       const pinsSize = laidOutAround(raw, expanded)
-      finishOccurrence(occurrence, subtree.base, placed, claims, rank, !subtree.dangling, modes, {
+      finishOccurrence(
+        occurrence,
+        subtree.base,
+        placed,
+        claims,
+        rank,
+        !subtree.dangling,
+        modes,
         pinsSize,
         fitsFrom,
         // A component standing in as an instance's base leaves its layers to that instance.
-        fits: chosenAt === undefined
-      })
+        chosenAt === undefined
+      )
       awaitSwappingOwner({ raw, source: placed, occurrence, expanded, choice, rank, chosenAt })
       for (const diagnostic of owner.unresolved)
         options.onUnresolvedAssignment?.({
@@ -545,13 +549,18 @@ function interpretRoot(
     rank: number,
     derived: boolean,
     modes: ModeScope,
-    { fitsFrom, fits: fitsLayers, ...savedSize }: SavedSizeUse & FitsBelow
+    pinsSize: boolean,
+    fitsFrom: number,
+    fitsLayers: boolean
   ): void => {
     applyPropertyClaims(claimContext, occurrence, rank, claims)
     if (fitsLayers) fits.fit(occurrence, rank, fitsFrom)
-    fits.scale(fitsFrom, uniformScaleOf(source), () => applyInstanceLayoutScale(occurrence, source))
-    fits.resize(fitsFrom, () => applyPlacedConstraints(occurrence, base, source))
-    modeScopes.applySavedSize(occurrence, source, modes, savedSize)
+    const scale = uniformScaleOf(source)
+    if (scale !== 1) fits.scale(fitsFrom, scale, () => applyInstanceLayoutScale(occurrence, source))
+    if (fits.hasWaiting(fitsFrom))
+      fits.resize(fitsFrom, () => applyPlacedConstraints(occurrence, base, source))
+    else applyPlacedConstraints(occurrence, base, source)
+    modeScopes.applySavedSize(occurrence, source, modes, pinsSize)
     if (derived) {
       applyDerivedBounds(claimContext, occurrence, source)
     }

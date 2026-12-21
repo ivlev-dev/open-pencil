@@ -77,9 +77,17 @@ export function instanceBindings(
   return result
 }
 
+const componentBindingDefaults = new WeakMap<object, PropertyBinding[]>()
+const NO_COMPONENT_BINDINGS: PropertyBinding[] = []
+
 export function componentBindings(source: NodeChange): PropertyBinding[] {
+  const known = componentBindingDefaults.get(source)
+  if (known) return known
   const definitions = source.componentPropDefs as ComponentPropDef[] | undefined
-  if (!definitions?.length) return []
+  if (!definitions?.length) {
+    componentBindingDefaults.set(source, NO_COMPONENT_BINDINGS)
+    return NO_COMPONENT_BINDINGS
+  }
   const bindings: PropertyBinding[] = []
   for (const definition of definitions) {
     if (!definition.id || !definition.initialValue) continue
@@ -89,6 +97,7 @@ export function componentBindings(source: NodeChange): PropertyBinding[] {
       origin: 'default'
     })
   }
+  componentBindingDefaults.set(source, bindings)
   return bindings
 }
 

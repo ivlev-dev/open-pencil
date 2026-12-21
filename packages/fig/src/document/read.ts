@@ -261,7 +261,8 @@ function wholeRecords(source: readonly NodeChange[]): ReaderRecords {
 function decodeRecord(header: NodeChange): NodeChange {
   const record = decodeWhole(header) as NodeChange | undefined
   if (!record) throw new Error('Record header has no archive bytes to read it whole')
-  deduplicateNodeChangePluginData([record])
+  if ((record.pluginData?.length ?? 0) > 1 || (record.pluginRelaunchData?.length ?? 0) > 1)
+    deduplicateNodeChangePluginData([record])
   return record
 }
 
@@ -313,6 +314,32 @@ function archiveRecords(headers: readonly NodeChange[], _eager: boolean): Reader
     found = {
       reaching: references.reaching(),
       slotAssigners: references.slotAssigners()
+    }
+    // Only the component a header names is read from it after the reference graph is built.
+    // The overrides and slot assignments it carried stay in its hidden bytes for a whole read.
+    for (const record of records) {
+      const symbolData = record.symbolData as
+        | { symbolOverrides?: unknown; symbolID?: unknown; uniformScaleFactor?: unknown }
+        | undefined
+      if (symbolData?.symbolOverrides !== undefined)
+        Reflect.deleteProperty(symbolData, 'symbolOverrides')
+      if (record.componentPropAssignments !== undefined)
+        Reflect.deleteProperty(record, 'componentPropAssignments')
+      if (record.overriddenSymbolID !== undefined)
+        Reflect.deleteProperty(record, 'overriddenSymbolID')
+      // Only pages list by name and variants keep it for sets no load has built.
+      if (record.type !== 'CANVAS' && record.type !== 'SYMBOL' && record.name !== undefined)
+        Reflect.deleteProperty(record, 'name')
+      // Header definitions answer which copies a variant has and whether a frame is a set.
+      const definitions = record.componentPropDefs as
+        | ReadonlyArray<{ id?: unknown; parentPropDefId?: unknown; type?: unknown }>
+        | undefined
+      if (definitions?.length)
+        record.componentPropDefs = definitions.map((definition) => ({
+          id: definition.id,
+          parentPropDefId: definition.parentPropDefId,
+          type: definition.type
+        }))
     }
     return found
   }

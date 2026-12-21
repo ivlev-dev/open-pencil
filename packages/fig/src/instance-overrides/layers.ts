@@ -74,14 +74,17 @@ export function ownModeClaims(placed: NodeChange): PropertyLayer[] {
 
 /** Split an owner's saved overrides into structural layers and property claims. */
 const NO_STRUCTURAL_LAYERS: StructuralLayer[] = []
+const NO_OWN_LAYERS = {
+  structural: NO_STRUCTURAL_LAYERS,
+  claims: NO_PROPERTY_LAYERS
+}
 
 export function ownLayers(
   source: NodeChange,
   owner: Owner
 ): { structural: StructuralLayer[]; claims: PropertyLayer[] } {
   const overrides = symbolOverridesOf(source)
-  if (overrides.length === 0)
-    return { structural: NO_STRUCTURAL_LAYERS, claims: NO_PROPERTY_LAYERS }
+  if (overrides.length === 0) return NO_OWN_LAYERS
   const structural: StructuralLayer[] = []
   const claims: PropertyLayer[] = []
   for (const override of overrides) {

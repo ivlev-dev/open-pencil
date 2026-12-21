@@ -61,16 +61,20 @@ export function convertFigmaDerivedTextGlyphs(
     if (!commandsBlob) return NO_GLYPHS
     // Kiwi stores the advance in ems; files that omit it leave decorations to the layer width.
     const advance = glyph.advance * glyph.fontSize
-    glyphs.push({
+    const converted: DerivedTextGlyph = {
       commandsBlob,
       x: glyph.position.x,
       y: glyph.position.y,
       fontSize: glyph.fontSize,
       firstCharacter: glyph.firstCharacter,
       rotation: glyph.rotation,
-      advance: Number.isFinite(advance) ? advance : undefined,
-      ...emojiGlyphFields(glyph)
-    })
+      advance: Number.isFinite(advance) ? advance : undefined
+    }
+    if (glyph.emojiCodePoints?.length) {
+      converted.emojiCodePoints = [...glyph.emojiCodePoints]
+      if (glyph.emojiImageSet === 'NOTO') converted.emojiImageSet = 'NOTO'
+    }
+    glyphs.push(converted)
   }
   return glyphs
 }

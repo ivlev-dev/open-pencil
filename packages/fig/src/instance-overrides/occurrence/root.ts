@@ -47,6 +47,13 @@ function bindingHistory(
  */
 const NO_ROOT_GROUPS: AssignmentGroup[] = []
 const NO_ROOT_LAYERS: StructuralLayer[] = []
+const NO_ROOT_RESOLUTION: RootResolution = {
+  effective: undefined,
+  replaced: NO_GUIDS,
+  swappedBy: undefined,
+  groups: NO_ROOT_GROUPS,
+  descendant: NO_ROOT_LAYERS
+}
 
 export function resolveRoot(
   sources: Sources,
@@ -65,13 +72,7 @@ export function resolveRoot(
     !source.symbolData?.symbolID &&
     !(source.componentPropAssignments as unknown[] | undefined)?.length
   ) {
-    return {
-      effective: undefined,
-      replaced: NO_GUIDS,
-      swappedBy: undefined,
-      groups: NO_ROOT_GROUPS,
-      descendant: NO_ROOT_LAYERS
-    }
+    return NO_ROOT_RESOLUTION
   }
   let effective = source.symbolData?.symbolID
   const replaced = bindingHistory(raw, effective, superseded)

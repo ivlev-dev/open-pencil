@@ -21,13 +21,15 @@ export function linkComponentPropertyValues(
   // Linked values replace the definitions and assignments rather than writing into them: a layer
   // inside an instance holds its component layer's own objects until an override changes them.
   for (const node of materialized) {
+    const own = node.componentPropertyDefinitions
+    if (own.length === 0) continue
     let linked: typeof node.componentPropertyDefinitions | undefined
-    node.componentPropertyDefinitions.forEach((definition, index) => {
+    own.forEach((definition, index) => {
       definitions.set(definition.id, definition.type)
       if (definition.type !== 'INSTANCE_SWAP') return
       const target = sources.get(definition.defaultValue)
       if (!target) return
-      linked ??= [...node.componentPropertyDefinitions]
+      linked ??= [...own]
       linked[index] = { ...definition, defaultValue: target }
     })
     if (linked) node.componentPropertyDefinitions = linked

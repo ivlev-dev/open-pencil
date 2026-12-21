@@ -396,44 +396,6 @@ function rangeSetsLineHeight(nc: NodeChange, start: number, end: number): boolea
     .some((id) => id !== 0 && ids.has(id))
 }
 
-type TextProps = Pick<
-  SceneNode,
-  | 'text'
-  | 'fontSize'
-  | 'fontFamily'
-  | 'fontWeight'
-  | 'italic'
-  | 'fontStyle'
-  | 'textAlignHorizontal'
-  | 'textAlignVertical'
-  | 'textAutoResize'
-  | 'textCase'
-  | 'textDecoration'
-  | 'textDecorationStyle'
-  | 'textDecorationThickness'
-  | 'textDecorationFills'
-  | 'textDecorationSkipInk'
-  | 'textUnderlineOffset'
-  | 'leadingTrim'
-  | 'lineHeight'
-  | 'letterSpacing'
-  | 'maxLines'
-  | 'textParagraphs'
-  | 'listSpacing'
-  | 'paragraphSpacing'
-  | 'paragraphIndent'
-  | 'hangingList'
-  | 'styleRuns'
-  | 'fontVariations'
-  | 'opticalSizeFromFontSize'
-  | 'fontFeatures'
-  | 'textTruncation'
-  | 'textDirection'
-  | 'derivedLayout'
-  | 'derivedTextHeight'
-  | 'derivedTextGlyphs'
->
-
 /** A size a record gives, or 0 (unset) when it is missing, negative or not a finite number. */
 function givenSize(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
@@ -498,51 +460,51 @@ function hasTextRecordFields(nc: NodeChange): boolean {
 const DEFAULT_FACE = { fontWeight: 400, italic: false }
 
 // eslint-disable-next-line complexity -- every text property is mapped from its record field
-function convertTextProps(nc: NodeChange, blobs: Uint8Array[]): TextProps {
+function assignTextProps(nc: NodeChange, blobs: Uint8Array[], props: Partial<SceneNode>): void {
   const face = nc.fontName ? savedFace(nc, nc.fontName) : DEFAULT_FACE
   const layoutSize = nc.derivedTextData?.layoutSize
   const characters = nc.textData?.characters ?? ''
-  return {
-    text: characters,
-    fontSize: nc.fontSize ?? 14,
-    fontFamily: nc.fontName?.family ?? DEFAULT_FONT_FAMILY,
-    fontWeight: face.fontWeight,
-    italic: face.italic,
-    // Figma finds the face by this exact name, which the weight and slant cannot always name.
-    fontStyle: nc.fontName?.style || null,
-    textAlignHorizontal: (nc.textAlignHorizontal ?? 'LEFT') as
-      | 'LEFT'
-      | 'CENTER'
-      | 'RIGHT'
-      | 'JUSTIFIED',
-    textAlignVertical: (nc.textAlignVertical ?? 'TOP') as TextAlignVertical,
-    textAutoResize: mapTextAutoResize(nc),
-    textCase: (nc.textCase ?? 'ORIGINAL') as TextCase,
-    textDecoration: mapTextDecoration(nc.textDecoration),
-    textDecorationStyle: (nc.textDecorationStyle ?? 'SOLID') as SceneNode['textDecorationStyle'],
-    textDecorationThickness: nc.textDecorationThickness?.value ?? null,
-    textDecorationFills: convertFills(nc.textDecorationFillPaints),
-    textDecorationSkipInk: nc.textDecorationSkipInk ?? true,
-    textUnderlineOffset: nc.textUnderlineOffset?.value ?? null,
-    leadingTrim: (nc.leadingTrim ?? 'NONE') as SceneNode['leadingTrim'],
-    lineHeight: importedTextLineHeight(nc),
-    letterSpacing: convertLetterSpacing(nc.letterSpacing),
-    maxLines: (nc.maxLines ?? null) as number | null,
-    textParagraphs: importParagraphStyles(nc.textData?.lines, nc.textData?.styleOverrideTable),
-    listSpacing: nc.listSpacing ?? 0,
-    paragraphSpacing: nc.paragraphSpacing ?? 0,
-    paragraphIndent: nc.paragraphIndent ?? 0,
-    hangingList: nc.hangingList ?? false,
-    styleRuns: importStyleRuns(nc),
-    fontVariations: convertFontVariations(nc),
-    opticalSizeFromFontSize: nc.detachOpticalSizeFromFontSize !== true,
-    fontFeatures: convertFontFeatures(nc),
-    textTruncation: (nc.textTruncation as string) === 'ENDING' ? 'ENDING' : 'DISABLED',
-    textDirection: readNodeChangePluginData(nc, OPEN_PENCIL_PLUGIN_DATA.textDirection) ?? 'AUTO',
-    derivedLayout: layoutSize ? { width: layoutSize.x, height: layoutSize.y } : null,
-    derivedTextHeight: sizesToLines(nc) ? null : savedLinesHeight(nc),
-    derivedTextGlyphs: convertFigmaDerivedTextGlyphs(nc.derivedTextData, blobs, characters)
-  }
+  props.text = characters
+  props.fontSize = nc.fontSize ?? 14
+  props.fontFamily = nc.fontName?.family ?? DEFAULT_FONT_FAMILY
+  props.fontWeight = face.fontWeight
+  props.italic = face.italic
+  // Figma finds the face by this exact name, which the weight and slant cannot always name.
+  props.fontStyle = nc.fontName?.style || null
+  props.textAlignHorizontal = (nc.textAlignHorizontal ?? 'LEFT') as
+    | 'LEFT'
+    | 'CENTER'
+    | 'RIGHT'
+    | 'JUSTIFIED'
+  props.textAlignVertical = (nc.textAlignVertical ?? 'TOP') as TextAlignVertical
+  props.textAutoResize = mapTextAutoResize(nc)
+  props.textCase = (nc.textCase ?? 'ORIGINAL') as TextCase
+  props.textDecoration = mapTextDecoration(nc.textDecoration)
+  props.textDecorationStyle = (nc.textDecorationStyle ??
+    'SOLID') as SceneNode['textDecorationStyle']
+  props.textDecorationThickness = nc.textDecorationThickness?.value ?? null
+  props.textDecorationFills = convertFills(nc.textDecorationFillPaints)
+  props.textDecorationSkipInk = nc.textDecorationSkipInk ?? true
+  props.textUnderlineOffset = nc.textUnderlineOffset?.value ?? null
+  props.leadingTrim = (nc.leadingTrim ?? 'NONE') as SceneNode['leadingTrim']
+  props.lineHeight = importedTextLineHeight(nc)
+  props.letterSpacing = convertLetterSpacing(nc.letterSpacing)
+  props.maxLines = (nc.maxLines ?? null) as number | null
+  props.textParagraphs = importParagraphStyles(nc.textData?.lines, nc.textData?.styleOverrideTable)
+  props.listSpacing = nc.listSpacing ?? 0
+  props.paragraphSpacing = nc.paragraphSpacing ?? 0
+  props.paragraphIndent = nc.paragraphIndent ?? 0
+  props.hangingList = nc.hangingList ?? false
+  props.styleRuns = importStyleRuns(nc)
+  props.fontVariations = convertFontVariations(nc)
+  props.opticalSizeFromFontSize = nc.detachOpticalSizeFromFontSize !== true
+  props.fontFeatures = convertFontFeatures(nc)
+  props.textTruncation = (nc.textTruncation as string) === 'ENDING' ? 'ENDING' : 'DISABLED'
+  props.textDirection =
+    readNodeChangePluginData(nc, OPEN_PENCIL_PLUGIN_DATA.textDirection) ?? 'AUTO'
+  props.derivedLayout = layoutSize ? { width: layoutSize.x, height: layoutSize.y } : null
+  props.derivedTextHeight = sizesToLines(nc) ? null : savedLinesHeight(nc)
+  props.derivedTextGlyphs = convertFigmaDerivedTextGlyphs(nc.derivedTextData, blobs, characters)
 }
 
 /** Whether a text's box grows to its lines, which then never run past it. */
@@ -916,8 +878,7 @@ export function nodeChangeToPropsParts(
   assignFigmaTransformProps(nc, props as TransformProps)
   assignCornerProps(nc, props)
   assignPolygonProps(nc, props)
-  if (nodeType === 'TEXT' || hasTextRecordFields(nc))
-    Object.assign(props, convertTextProps(nc, blobs))
+  if (nodeType === 'TEXT' || hasTextRecordFields(nc)) assignTextProps(nc, blobs, props)
   assignShapeWithTextProps(nc, props)
   assignLayoutProps(nc, props)
   props.vectorNetwork = vectorNetwork

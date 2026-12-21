@@ -45,9 +45,12 @@ interface BoundPaint {
 /** The paints of `node` whose color is bound to a variable, each with a paint there to color. */
 function boundPaints(node: SceneNode): BoundPaint[] {
   const paints: BoundPaint[] = []
-  for (const [field, variableId] of Object.entries(node.boundVariables)) {
+  const bindings = node.boundVariables
+  for (const field in bindings) {
+    if (!Object.hasOwn(bindings, field)) continue
     const target = paintBindingTarget(field)
-    if (target && node[target.list].at(target.index)) paints.push({ field, ...target, variableId })
+    if (target && node[target.list].at(target.index))
+      paints.push({ field, ...target, variableId: bindings[field] })
   }
   return paints
 }

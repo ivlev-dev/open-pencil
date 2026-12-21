@@ -129,7 +129,6 @@ export function createOccurrence(
   }
   // A swapped instance without a name of its own takes the replacement's default name.
   if (base && replaced.length && !occurrence.hasOwnName)
-    occurrence.properties.name = base.defaultInstanceName ?? base.properties.name
-  occurrence.defaultInstanceName = defaultInstanceName(sources, occurrence)
+    occurrence.properties.name = defaultInstanceName(sources, base) ?? base.properties.name
   return occurrence
 }

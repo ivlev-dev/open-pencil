@@ -62,12 +62,15 @@ export function createSourceIndex(changes: readonly NodeChange[]): SourceIndex {
   const sources = new Map<string, NodeChange>()
   const children = new Map<string, NodeChange[]>()
   for (const change of changes) {
-    const id = idOf(change)
-    if (id === undefined) continue
-    if (sources.has(id)) throw new Error(`Duplicate source node ${id}`)
+    const guid = change.guid
+    if (!guid) continue
+    const id = guidString(guid)
+    const previous = sources.size
     sources.set(id, change)
-    const parentId = parentIdOf(change)
-    if (parentId === undefined) continue
+    if (sources.size === previous) throw new Error(`Duplicate source node ${id}`)
+    const parentGuid = change.parentIndex?.guid
+    if (!parentGuid) continue
+    const parentId = guidString(parentGuid)
     const siblings = children.get(parentId)
     if (siblings) siblings.push(change)
     else children.set(parentId, [change])

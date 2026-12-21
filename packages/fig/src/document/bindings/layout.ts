@@ -3,7 +3,6 @@ import {
   numericVariableBindingScales
 } from '#fig/node-change/variable/bindings'
 import { effectBindingScales } from '#fig/node-change/variable/effects'
-import { sortBy } from 'es-toolkit/array'
 import { isEmptyObject } from 'es-toolkit/predicate'
 
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
@@ -162,6 +161,25 @@ function hasOwnKeys(value: object): boolean {
   return false
 }
 
+/** Two numeric binding-scale records agree, keys and values alike. */
+function sameScales(
+  left: Readonly<Record<string, number | undefined>>,
+  right: Readonly<Record<string, number | undefined>>
+): boolean {
+  let count = 0
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue
+    count++
+    if (left[key] !== right[key]) return false
+  }
+  for (const key in right) {
+    if (!Object.hasOwn(right, key)) continue
+    count--
+    if (count < 0) return false
+  }
+  return count === 0
+}
+
 /**
  * Updates a layer's binding scales for the layout it was placed in, when it binds any numeric
  * field or already declares scales; returns the scales when numeric bindings need resolving.
@@ -187,7 +205,8 @@ function updateBindingScales(
     ...numericVariableBindingScales(node.boundVariables, layoutScale, node.variableBindingScales),
     ...effectBindingScales(node.variableBindingScales)
   }
-  if (hasScales || hasOwnKeys(scales)) graph.updateNode(node.id, { variableBindingScales: scales })
+  if ((hasScales || hasOwnKeys(scales)) && !sameScales(node.variableBindingScales, scales))
+    graph.updateNode(node.id, { variableBindingScales: scales })
   return numeric ? scales : null
 }
 
@@ -230,12 +249,43 @@ export function applyDocumentLayoutBindings(
       bindings.push({ node, field, updates })
     }
   }
-  const parentsFirst = sortBy(bindings, [({ node }) => depthOf(graph, node)])
-  for (const { node, field, updates } of parentsFirst) {
-    if (isSizeField(field)) {
-      resizeWithConstraints(graph, node, updates, saved, sizeBindings)
-    } else {
-      graph.updateNode(node.id, updates)
+  applyBindingUpdates(graph, bindings, saved, sizeBindings)
+}
+
+/** Writes the resolved updates parents first, batching a layer's field updates between sizes. */
+function applyBindingUpdates(
+  graph: SceneGraph,
+  bindings: readonly LayoutBinding[],
+  saved: SavedBoxes,
+  sizeBindings: SizeBindings
+): void {
+  const byNode = new Map<SceneNode, LayoutBinding[]>()
+  for (const binding of bindings) {
+    const own = byNode.get(binding.node)
+    if (own) own.push(binding)
+    else byNode.set(binding.node, [binding])
+  }
+  const ordered = [...byNode.keys()]
+  const depths = new Map<SceneNode, number>()
+  for (const node of ordered) depths.set(node, depthOf(graph, node))
+  ordered.sort((left, right) => (depths.get(left) ?? 0) - (depths.get(right) ?? 0))
+  for (const node of ordered) {
+    let combined: Partial<SceneNode> | undefined
+    const flush = (): void => {
+      if (!combined) return
+      graph.updateNode(node.id, combined)
+      combined = undefined
     }
+    for (const { field, updates } of byNode.get(node) ?? []) {
+      if (isSizeField(field)) {
+        flush()
+        resizeWithConstraints(graph, node, updates, saved, sizeBindings)
+      } else if (!combined) {
+        combined = { ...updates }
+      } else {
+        Object.assign(combined, updates)
+      }
+    }
+    flush()
   }
 }

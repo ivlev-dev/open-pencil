@@ -37,22 +37,31 @@ import { symbolDataOf } from './types'
 
 function occurrenceMetadata(current: InstanceOccurrence, converted: Partial<SceneNode>) {
   // Figma's own sibling key, so re-export keeps the order Figma saved.
+  const orderKey = current.properties.parentIndex?.position ?? null
+  const uniformScaleFactor = symbolDataOf(current.properties)?.uniformScaleFactor ?? null
+  const source = converted.source
+  if (source?.format === null) {
+    // Occurrence conversion made this metadata object for the layer alone.
+    source.orderKey = orderKey
+    source.fig.uniformScaleFactor = uniformScaleFactor
+    return source
+  }
   return {
     format: null,
     id: null,
-    orderKey: current.properties.parentIndex?.position ?? null,
+    orderKey,
     editedFields: sharedEmptyList<string>(),
     fig: {
       rawSize: null,
       rawTransform: null,
       rawNodeFields: sharedEmptyRecord<unknown>(),
-      layout: converted.source?.fig.layout ?? null,
+      layout: source?.fig.layout ?? null,
       symbolOverrides: sharedEmptyList<unknown>(),
       componentPropAssignments: sharedEmptyList<unknown>(),
       hiddenSlotAssignments: sharedEmptyList<unknown>(),
       derivedSymbolData: sharedEmptyList<unknown>(),
       derivedSymbolDataLayoutVersion: null,
-      uniformScaleFactor: symbolDataOf(current.properties)?.uniformScaleFactor ?? null
+      uniformScaleFactor
     }
   } satisfies NonNullable<SceneNode['source']>
 }
@@ -291,11 +300,10 @@ export function materializeInstance(
    * its pages load in, so the copy another reading sent to a room is the same layer as this one.
    * A place another layer took already gets a fresh ID.
    */
-  const copyId = (current: InstanceOccurrence, parent: string): string | undefined => {
-    const instance = graph.closest(parent, (node) => node.type === 'INSTANCE')?.id
-    if (instance === undefined) return undefined
-    const id = `${instance.startsWith('I') ? instance : `I${instance}`};${current.sourceId}`
-    return graph.isEntityIdTaken(id) ? undefined : id
+  const copyId = (current: InstanceOccurrence, instance: SceneNode): string | undefined => {
+    const instanceId = instance.id
+    const id = `${instanceId.startsWith('I') ? instanceId : `I${instanceId}`};${current.sourceId}`
+    return graph.nodes.has(id) ? undefined : id
   }
   /** A record of its own takes its saved GUID, and a copy inside an instance its place's ID. */
   const createLayer = (
@@ -305,7 +313,7 @@ export function materializeInstance(
     props: Partial<SceneNode>,
     owner: SceneNode | undefined
   ): SceneNode => {
-    const id = owner ? copyId(current, parent) : recordId?.(current)
+    const id = owner ? copyId(current, owner) : recordId?.(current)
     return id
       ? graph.createNodeWithId(id, nodeType, parent, props)
       : graph.createNode(nodeType, parent, props)
@@ -349,19 +357,18 @@ export function materializeInstance(
         }
       }
     }
-    const propsWithIdentity = Object.assign(props, {
-      variableAssignmentScales: occurrenceAssignmentScales(current),
-      componentScale: occurrenceScale(current),
-      variableBindingScales:
-        variableBindingScales && Object.keys(variableBindingScales).length > 0
-          ? variableBindingScales
-          : sharedEmptyRecord<number>(),
-      componentId:
-        current.mainComponentId === null
-          ? (sourceChildren.get(current) ?? null)
-          : components.get(current.mainComponentId),
-      source: metadata
-    })
+    const propsWithIdentity = props
+    propsWithIdentity.variableAssignmentScales = occurrenceAssignmentScales(current)
+    propsWithIdentity.componentScale = occurrenceScale(current)
+    propsWithIdentity.variableBindingScales =
+      variableBindingScales && Object.keys(variableBindingScales).length > 0
+        ? variableBindingScales
+        : sharedEmptyRecord<number>()
+    propsWithIdentity.componentId =
+      current.mainComponentId === null
+        ? (sourceChildren.get(current) ?? null)
+        : components.get(current.mainComponentId)
+    propsWithIdentity.source = metadata
     const existing = existingNodes.get(current)
     if (existing && existing.parentId !== parent) {
       throw new Error(`Preallocated occurrence has wrong parent ${current.sourceId}`)
@@ -394,10 +401,14 @@ export function materializeInstance(
         )
       }
     }
-    const children = current.children.map(
-      (child) => create(child, node.id, node.type === 'INSTANCE' ? node : owner).id
-    )
-    node.childIds = children
+    if (current.children.length > 0) {
+      const ids: string[] = []
+      const childOwner = node.type === 'INSTANCE' ? node : owner
+      for (const child of current.children) ids.push(create(child, node.id, childOwner).id)
+      node.childIds = ids
+    } else if (existing) {
+      node.childIds = sharedEmptyList()
+    }
     return node
   }
   const root = create(occurrence, parentId)
@@ -408,11 +419,11 @@ export function materializeInstance(
 function recordOwnerAssignments(
   owner: SceneNode | undefined,
   node: SceneNode,
-  { ownerAssignedProperties = [] }: InstanceOccurrence
+  occurrence: InstanceOccurrence
 ): void {
-  if (!owner) {
-    return
-  }
+  if (!owner) return
+  const ownerAssignedProperties = occurrence.ownerAssignedProperties
+  if (!ownerAssignedProperties) return
   for (const propertyId of ownerAssignedProperties) {
     if (Object.hasOwn(node.componentPropertyAssignments, propertyId)) {
       setInstanceOverride(

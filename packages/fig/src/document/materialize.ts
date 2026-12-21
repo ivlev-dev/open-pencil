@@ -316,7 +316,7 @@ export function materializeReader(
   const plan = reader.planComponents(pages, readOptions, (id) => state.components.has(id))
   assertBindings(reader, options)
   return state.graph.applyImportedStateDuring(
-    () => materializeReaderInto(pages, plan, blobs, state, load),
+    () => materializeReaderInto(pages, plan, blobs, state, load, enclosingSymbols(plan, reader)),
     () => mintImportedId(state)
   )
 }
@@ -346,6 +346,38 @@ interface PassLayers {
   has(id: string): boolean
   /** The layers this pass created, in the order it created them. */
   created(): SceneNode[]
+}
+
+/**
+ * Drops the record fields a built component's occurrence tree kept for materializing it. Later
+ * reads match layers through the tree's identities and children; a fresh read interprets the
+ * component's records again. Keeping the fields would hold a copy of every component layer's
+ * record for the whole session.
+ */
+function releaseOccurrenceProperties(root: MaterializedComponentOccurrence): void {
+  const NO_CLAIMS: InstanceOccurrence['propertyClaims'] = []
+  const NO_BINDINGS: InstanceOccurrence['bindingClaims'] = []
+  const pending = [root.occurrence]
+  while (pending.length > 0) {
+    const occurrence = pending.pop()
+    if (!occurrence) continue
+    occurrence.properties = { type: occurrence.properties.type }
+    occurrence.propertyClaims = NO_CLAIMS
+    occurrence.bindingClaims = NO_BINDINGS
+    occurrence.ownerAssignedProperties = undefined
+    occurrence.variableBindingScales = undefined
+    occurrence.inheritedOutlineScale = undefined
+    occurrence.derivedSize = undefined
+    occurrence.derivedPlacement = undefined
+    occurrence.layoutScale = undefined
+    occurrence.scaleSavedInOwnEffectBindings = undefined
+    occurrence.mainComponentOverrideKey = undefined
+    occurrence.sourceComponentOverrideKey = undefined
+    occurrence.sourceComponentId = undefined
+    occurrence.defaultInstanceName = undefined
+    occurrence.hasOwnName = false
+    for (const child of occurrence.children) pending.push(child)
+  }
 }
 
 /**
@@ -393,17 +425,46 @@ function trackCreatedNodes(nodes: SceneGraph['nodes']): {
   }
 }
 
+/**
+ * Component definitions held inside another definition, by the definitions enclosing them. Those
+ * outer definitions need their layers before a nested definition can be placed below them, so
+ * they keep the shells a pass creates rather than waiting for their own materialization.
+ */
+function enclosingSymbols(
+  plan: readonly ComponentConstruction[],
+  reader: ReturnType<typeof createDocumentReader>
+): Set<string> {
+  const enclosing = new Set<string>()
+  for (const item of plan) {
+    const seen = new Set<string>()
+    for (
+      let parentId: string | undefined = item.parentSourceId;
+      parentId !== undefined && !seen.has(parentId);
+    ) {
+      seen.add(parentId)
+      const header = reader.recordHeader(parentId)
+      if (!header) break
+      if (header.type === 'SYMBOL') enclosing.add(parentId)
+      if (header.type === 'CANVAS') break
+      const parent = header.parentIndex?.guid
+      parentId = parent ? guidString(parent) : undefined
+    }
+  }
+  return enclosing
+}
+
 function materializeReaderInto(
   pages: InstanceOccurrence[],
   plan: ComponentConstruction[],
   blobs: Uint8Array[],
   state: AssemblyState,
-  load: PageLoad
+  load: PageLoad,
+  enclosing: ReadonlySet<string>
 ): AssemblyState {
   const writes = trackCreatedNodes(state.graph.nodes)
   const layers: PassLayers = { has: (id) => writes.has(id), created: () => writes.created() }
   try {
-    return assembleReader(pages, plan, blobs, state, load, layers)
+    return assembleReader(pages, plan, blobs, state, load, layers, enclosing)
   } finally {
     writes.stop()
   }
@@ -415,7 +476,8 @@ function assembleReader(
   blobs: Uint8Array[],
   state: AssemblyState,
   { edited, onProgress, loadedPageIds }: PageLoad,
-  layers: PassLayers
+  layers: PassLayers,
+  enclosing: ReadonlySet<string>
 ): AssemblyState {
   const { graph, sources, components, savedSizeNodes, componentIds } = state
   const layoutScales = new Map<string, number>()
@@ -434,7 +496,7 @@ function assembleReader(
   }
   /** A record's layer keeps the record's GUID, unless a layer has it already: a repeated record. */
   const recordId = ({ sourceId }: InstanceOccurrence): string | undefined =>
-    graph.isEntityIdTaken(sourceId) ? undefined : sourceId
+    graph.nodes.has(sourceId) ? undefined : sourceId
   /** Generated frames whose records name other layers, linked once the pass has made them. */
   const linked: Array<{ node: SceneNode; record: NodeChange }> = []
   /** Slides, whose records name the layers they animate. */
@@ -455,6 +517,12 @@ function assembleReader(
   }
   const createShells = (occurrence: InstanceOccurrence, parentId: string): void => {
     if (occurrence.mainComponentId !== null) return
+    // Component definitions are materialized from the construction plan, which finds every
+    // definition on the pages read and every one they depend on. Creating a shell for each
+    // first would convert the same records again, only to replace every layer with the
+    // materialized copy right after. A definition enclosing another keeps its shell, since the
+    // enclosed one is materialized under it before the enclosing definition itself is built.
+    if (occurrence.properties.type === 'SYMBOL' && !enclosing.has(occurrence.sourceId)) return
     // Keyframes and presets are read into the layers they animate, never as layers.
     if (MOTION_RECORD_TYPES.has(occurrence.properties.type ?? '')) return
     const existingId = sources.get(occurrence.sourceId)
@@ -566,9 +634,14 @@ function assembleReader(
     componentIds.set(item.sourceId, materialized.root.id)
     sources.set(item.sourceId, materialized.root.id)
   }
+  const builtComponents: MaterializedComponentOccurrence[] = []
   for (const item of plan) {
     onProgress?.()
-    if (!components.has(item.sourceId)) buildComponent(item)
+    if (!components.has(item.sourceId)) {
+      buildComponent(item)
+      const component = components.get(item.sourceId)
+      if (component) builtComponents.push(component)
+    }
   }
   const populateInstances = (occurrence: InstanceOccurrence): void => {
     if (occurrence.properties.type === 'SYMBOL') return
@@ -648,5 +721,6 @@ function assembleReader(
     applyDocumentValueBindings(graph, materialized)
     restoreBakedShaderEffects(graph, materialized)
   })
+  for (const component of builtComponents) releaseOccurrenceProperties(component)
   return state
 }

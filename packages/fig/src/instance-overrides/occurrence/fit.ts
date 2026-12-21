@@ -64,6 +64,10 @@ function fitSwappedLayer(fit: SwappedFit, parent: InstanceOccurrence | undefined
  * it is what the fit compares.
  */
 function followResize(fits: readonly SwappedFit[], step: () => void): void {
+  if (fits.length === 0) {
+    step()
+    return
+  }
   const before = fits.map(({ occurrence }) => occurrence.properties.size)
   step()
   fits.forEach((fit, at) => {
@@ -114,9 +118,12 @@ function fitsBelow(
  * occurrences finished. Those an expansion's subtree queued are the ones after its mark, so an
  * owner only reads the layers below it.
  */
+const NO_FITS: SwappedFit[] = []
+
 export function createFitQueue() {
   const waiting: SwappedFit[] = []
-  const queuedSince = (mark: number) => waiting.slice(mark)
+  const queuedSince = (mark: number): SwappedFit[] =>
+    mark >= waiting.length ? NO_FITS : waiting.slice(mark)
   return {
     /** Where the layers queued by the subtree an expansion starts will begin. */
     mark: (): number => waiting.length,
@@ -128,6 +135,7 @@ export function createFitQueue() {
     /** Fit the queued layers that wait for `owner`, following each fit for those still waiting. */
     fit(owner: InstanceOccurrence, rank: number, mark: number): void {
       const queued = queuedSince(mark)
+      if (queued.length === 0) return
       const due = queued.filter(({ ownerRank }) => ownerRank >= rank)
       if (!due.length) return
       const still = queued.filter(({ ownerRank }) => ownerRank < rank)
@@ -149,6 +157,10 @@ export function createFitQueue() {
         fit.laidOutAt = scaled(fit.laidOutAt, factor)
         fit.childrenAt = scaled(fit.childrenAt, factor)
       }
+    },
+    /** Whether layers wait for an owner whose subtree began at `mark`. */
+    hasWaiting(mark: number): boolean {
+      return mark < waiting.length
     },
     /** Run `owner`'s resize by constraints over the layers it queued. */
     resize(mark: number, step: () => void): void {
