@@ -52,15 +52,19 @@ import { syncTabAddress } from '@/app/tabs/address'
 import { isTauri } from '@/app/tauri/env'
 import { offerUsageStatsPrompt, startSharing, usageStatsPrompt } from '@/app/telemetry'
 import ColorSpaceBanner from '@/components/canvas/ColorSpaceBanner.vue'
-import CommandPalette from '@/components/commands/CommandPalette.vue'
 import { useWarmWorkspaces } from '@/components/editor/useWarmWorkspaces'
 import FileApiBanner from '@/components/FileApiBanner.vue'
-import RenameSelectionDialog from '@/components/selection/RenameSelectionDialog.vue'
 import LoadingScreen from '@/components/shell/LoadingScreen.vue'
 import TabBar from '@/components/tabs/TabBar.vue'
 import { IS_BROWSER } from '@/constants'
 
 const HomeWorkspace = defineAsyncComponent(() => import('@/components/home/HomeWorkspace.vue'))
+const CommandPalette = defineAsyncComponent(
+  () => import('@/components/commands/CommandPalette.vue')
+)
+const RenameSelectionDialog = defineAsyncComponent(
+  () => import('@/components/selection/RenameSelectionDialog.vue')
+)
 const CloudMovingBanner = defineAsyncComponent(() =>
   import('@/components/cloud/integration').then((module) => module.CloudMovingBanner)
 )
@@ -168,29 +172,13 @@ watch(
   { immediate: true }
 )
 
-// A first visit to the demo link is a first run too; the welcome there skips the tour offer.
-const welcomeShown =
-  createdInitialTab && (route.path === '/' || route.meta.demo) && !appRuntimeConfig.test
-    ? offerAISetupOnFirstRun({ inTour: route.meta.demo === true })
-    : false
 const sharingStarted = startSharing()
 // Release builds show campaigns, such as the donation ask; development and test runs would only
 // be interrupted.
 const showsCampaigns = import.meta.env.PROD && !appRuntimeConfig.test
 // One question per launch: a first run is asked about usage stats once the welcome closes, and
 // a later launch about usage stats if still unanswered, otherwise shows a campaign that is due.
-if (welcomeShown) {
-  startCampaignClock()
-  whenever(
-    () => !aiSetupDialogOpen.value,
-    async () => {
-      await sharingStarted
-      offerUsageStatsPrompt('welcome')
-    },
-    { once: true }
-  )
-} else {
-  // Asked once the window shows what it opened, not over the loading screen.
+function offerLaterPrompt(): void {
   whenever(
     () => !openingCloudLink.value,
     async () => {
@@ -200,6 +188,30 @@ if (welcomeShown) {
     },
     { once: true, immediate: true }
   )
+}
+// A first visit to the demo link is a first run too; the welcome there skips the tour offer.
+const offersWelcome =
+  createdInitialTab && (route.path === '/' || route.meta.demo) && !appRuntimeConfig.test
+if (offersWelcome) {
+  void offerAISetupOnFirstRun({ inTour: route.meta.demo === true }).then((shown) => {
+    if (unmounted) return undefined
+    if (!shown) {
+      offerLaterPrompt()
+      return undefined
+    }
+    startCampaignClock()
+    whenever(
+      () => !aiSetupDialogOpen.value,
+      async () => {
+        await sharingStarted
+        offerUsageStatsPrompt('welcome')
+      },
+      { once: true }
+    )
+    return undefined
+  })
+} else {
+  offerLaterPrompt()
 }
 
 useHead({ title: route.meta.demo ? 'Demo' : undefined })

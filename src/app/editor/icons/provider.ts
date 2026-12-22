@@ -8,11 +8,8 @@ import {
   createSFSymbolsProvider,
   SF_SYMBOLS_PREFIX
 } from '@open-pencil/core/icons'
-import { createIconMatcher, fetchIconIndex, type IconMatcher } from '@open-pencil/core/icons/match'
-import {
-  createCanvasKitRasterCodec,
-  renderNodesToImageAsync
-} from '@open-pencil/core/io/formats/raster'
+import type * as IconMatchModule from '@open-pencil/core/icons/match'
+import type { IconMatcher, IconMatcherServices } from '@open-pencil/core/icons/match'
 import { untilAborted } from '@open-pencil/std/timing'
 
 import { browserWebFontFetch } from '@/app/editor/fonts/browser-fetch'
@@ -44,11 +41,11 @@ export const appIcons = createIconProvider(iconSetFetch, [
   { prefixes: [SF_SYMBOLS_PREFIX], provider: sfSymbols }
 ])
 
-let loadedIndex: ReturnType<typeof fetchIconIndex> | undefined
+let loadedIndex: ReturnType<IconMatcherServices['index']> | undefined
 
 /** whaticon's index, downloaded once for every import; a failed download is tried again. */
-function iconIndex(): ReturnType<typeof fetchIconIndex> {
-  loadedIndex ??= fetchIconIndex(iconSetFetch).catch((error: unknown) => {
+function iconIndex(match: typeof IconMatchModule) {
+  loadedIndex ??= match.fetchIconIndex(iconSetFetch).catch((error: unknown) => {
     loadedIndex = undefined
     throw error
   })
@@ -59,22 +56,36 @@ function iconIndex(): ReturnType<typeof fetchIconIndex> {
  * Names the icons one imported HTML page draws, drawn with the editor's renderer as library
  * thumbnails are. Each import gets its own matcher, so what it compared goes with it; the index
  * is shared. When `signal` aborts, as a newer import supersedes this one, the import stops
- * waiting for its icons.
+ * waiting for its icons. The matcher and drawing code load on the first import.
  */
 export function appIconMatcher(renderer: SkiaRenderer, signal?: AbortSignal): IconMatcher {
-  const codec = createCanvasKitRasterCodec(renderer.ck)
-  const matcher = createIconMatcher({
-    index: iconIndex,
-    icons: appIcons,
-    draw: async (graph, pageId, nodeId, scale) => {
-      const png = await renderNodesToImageAsync(renderer.ck, renderer, graph, pageId, [nodeId], {
-        scale,
-        format: 'PNG'
+  let matcher: Promise<IconMatcher> | undefined
+  const load = () => {
+    matcher ??= Promise.all([
+      import('@open-pencil/core/icons/match'),
+      import('@open-pencil/core/io/formats/raster')
+    ]).then(([match, raster]) => {
+      const codec = raster.createCanvasKitRasterCodec(renderer.ck)
+      return match.createIconMatcher({
+        index: () => iconIndex(match),
+        icons: appIcons,
+        draw: async (graph, pageId, nodeId, scale) => {
+          const png = await raster.renderNodesToImageAsync(
+            renderer.ck,
+            renderer,
+            graph,
+            pageId,
+            [nodeId],
+            { scale, format: 'PNG' }
+          )
+          return png && codec.decode(png)
+        }
       })
-      return png && codec.decode(png)
-    }
-  })
-  return signal ? (svgs) => untilAborted(matcher(svgs), signal) : matcher
+    })
+    return matcher
+  }
+  const matchIcons: IconMatcher = (svgs) => load().then((loaded) => loaded(svgs))
+  return signal ? (svgs) => untilAborted(matchIcons(svgs), signal) : matchIcons
 }
 
 /**

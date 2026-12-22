@@ -19,12 +19,8 @@ import { openExternalLink } from '@/app/shell/ui'
 import { trackUsage } from '@/app/telemetry'
 import { currentBuild } from '@/app/telemetry/build'
 
-import {
-  campaignActionURL,
-  dueCampaign,
-  type CampaignContext,
-  type ScheduledCampaign
-} from './schedule'
+import { campaignActionURL } from './action-url'
+import type { CampaignContext, ScheduledCampaign } from './schedule'
 import { servedCampaigns } from './served'
 
 /** A campaign the app ships with, which speaks the app's own translations. */
@@ -124,6 +120,7 @@ export async function offerCampaignPrompt(
   now = Date.now(),
   available: readonly AppCampaign[] = campaigns.value
 ): Promise<void> {
+  const { dueCampaign } = await import('./schedule')
   const context = await campaignContext(now)
   // Read after the wait, and set in the same step as choosing, so two offers at once show one.
   if (promptedThisLaunch.value) return
@@ -147,6 +144,7 @@ export async function campaignNote(
   now = Date.now(),
   available: readonly AppCampaign[] = campaigns.value
 ): Promise<Campaign | null> {
+  const { dueCampaign } = await import('./schedule')
   const served = available.filter((campaign): campaign is Campaign => !isBuiltInCampaign(campaign))
   const due = dueCampaign(served, placement, await campaignContext(now))
   if (!due) return null

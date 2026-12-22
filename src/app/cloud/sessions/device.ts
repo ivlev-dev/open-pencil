@@ -1,11 +1,7 @@
 import { shallowRef } from 'vue'
 
-import {
-  CloudDeviceAuthorizationError,
-  pollCloudDeviceToken,
-  requestCloudDeviceAuthorization,
-  type CloudFetch
-} from '@open-pencil/cloud/client'
+import type * as CloudClient from '@open-pencil/cloud/client'
+import type { CloudFetch } from '@open-pencil/cloud/client'
 import type { CloudDiscovery } from '@open-pencil/cloud/contract'
 
 import { openExternalLink } from '@/app/shell/ui'
@@ -20,16 +16,22 @@ export type CloudDeviceSignIn =
   | { status: 'denied' | 'expired' | 'failed' }
 
 export type CloudDeviceSignInDependencies = {
-  request: typeof requestCloudDeviceAuthorization
-  poll: typeof pollCloudDeviceToken
+  request: typeof CloudClient.requestCloudDeviceAuthorization
+  poll: typeof CloudClient.pollCloudDeviceToken
   open(url: string): Promise<void>
   save(serverId: string, token: string): Promise<void>
   clear(serverId: string): Promise<void>
 }
 
 const defaults: CloudDeviceSignInDependencies = {
-  request: requestCloudDeviceAuthorization,
-  poll: pollCloudDeviceToken,
+  request: (...args) =>
+    import('@open-pencil/cloud/client').then(({ requestCloudDeviceAuthorization }) =>
+      requestCloudDeviceAuthorization(...args)
+    ),
+  poll: (...args) =>
+    import('@open-pencil/cloud/client').then(({ pollCloudDeviceToken }) =>
+      pollCloudDeviceToken(...args)
+    ),
   open: openExternalLink,
   save: saveCloudSessionToken,
   clear: clearCloudSessionToken
@@ -80,6 +82,7 @@ export function createCloudDeviceSignIn(dependencies: CloudDeviceSignInDependenc
       return true
     } catch (error) {
       if (signal.aborted) return false
+      const { CloudDeviceAuthorizationError } = await import('@open-pencil/cloud/client')
       state.value = {
         status:
           error instanceof CloudDeviceAuthorizationError && error.code !== 'unavailable'

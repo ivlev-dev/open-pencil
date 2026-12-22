@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { SplitterGroup, SplitterPanel, SplitterResizeHandle } from 'reka-ui'
 import { tv } from 'tailwind-variants'
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { resolveEditorProfile } from '@open-pencil/core'
 import { useMessages } from '@open-pencil/vue/i18n'
@@ -12,11 +12,13 @@ import AppMenu from '@/components/shell/AppMenu.vue'
 import SegmentedControl from '@/components/ui/select/SegmentedControl.vue'
 import splitterTheme from '@/theme/splitter'
 
-import AssetsPanel from './assets-panel/AssetsPanel.vue'
-import FindPanel from './find/FindPanel.vue'
 import LayerTree from './LayerTree/LayerTree.vue'
 import PagesPanel from './PagesPanel.vue'
-import SlidesPanel from './slides/SlidesPanel.vue'
+
+// The assets, search, and slide pages appear only when asked for; the layers list is what opens.
+const AssetsPanel = defineAsyncComponent(() => import('./assets-panel/AssetsPanel.vue'))
+const FindPanel = defineAsyncComponent(() => import('./find/FindPanel.vue'))
+const SlidesPanel = defineAsyncComponent(() => import('./slides/SlidesPanel.vue'))
 
 const store = useEditorStore()
 const filmstrip = computed(() => resolveEditorProfile(store.state).filmstrip)

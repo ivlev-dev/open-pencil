@@ -160,7 +160,7 @@ export async function keepDraftInCloud(page: 'sign-up' | 'sign-in'): Promise<voi
     recoveryId,
     leftAt: Date.now()
   } satisfies PendingDraft)
-  redirectToCloudSignIn(draft.serverId, discovery, { page })
+  await redirectToCloudSignIn(draft.serverId, discovery, { page })
 }
 
 /**

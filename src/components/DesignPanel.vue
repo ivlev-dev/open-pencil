@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
 import { getNodeEditCapability, resolveEditorProfile } from '@open-pencil/core'
 import { isGeneratedFrame, layerMoves, layerResizes } from '@open-pencil/scene-graph/generated'
@@ -15,54 +15,95 @@ import { openVariablesDialog } from '@/app/editor/tokens/dialog'
 import { openLibraryReview, useLibraryService } from '@/app/libraries'
 import { openLibraryBrowser } from '@/app/libraries/browser/request'
 import { instanceCommunityLibrary } from '@/app/libraries/main-component'
-import ConnectorSection from '@/components/figjam/connector/ConnectorSection.vue'
-import ShapeWithTextSection from '@/components/figjam/shape-with-text/ShapeWithTextSection.vue'
-import StickySection from '@/components/figjam/sticky/StickySection.vue'
 import { COMPONENT_TYPES, sceneNodeIcon } from '@/components/icons'
-import SpecSection from '@/components/spec/SpecSection.vue'
 import IconButton from '@/components/ui/button/IconButton.vue'
 import Tip from '@/components/ui/overlay/Tip.vue'
 import PanelHeader from '@/components/ui/panel/PanelHeader.vue'
 
-import AppearanceSection from './properties/AppearanceSection.vue'
-import BehaviourPanel from './properties/component-properties/behaviour/BehaviourPanel.vue'
-import ComponentPropertiesSection from './properties/component-properties/ComponentPropertiesSection.vue'
-import ComponentPropertyListSection from './properties/component-properties/ComponentPropertyListSection.vue'
-import InstanceUpdateAction from './properties/component-properties/instance-update/InstanceUpdateAction.vue'
 import PropertyBindButton from './properties/component-properties/PropertyBindButton.vue'
 import PropertyBoundField from './properties/component-properties/PropertyBoundField.vue'
-import SlotAuthoringSection from './properties/component-properties/slot/SlotAuthoringSection.vue'
 import { usePropertyBinding } from './properties/component-properties/usePropertyBinding'
-import VariantAuthoringSection from './properties/component-properties/variant/VariantAuthoringSection.vue'
 import ComponentsSection from './properties/ComponentsSection.vue'
-import ConstraintsSection from './properties/constraints/ConstraintsSection.vue'
 import DocumentSection from './properties/DocumentSection.vue'
-import EffectsSection from './properties/EffectsSection.vue'
 import ExportSection from './properties/ExportSection.vue'
-import FillSection from './properties/FillSection.vue'
-import FramePresetSelect from './properties/frame-presets/FramePresetSelect.vue'
-import FramePresetsSection from './properties/frame-presets/FramePresetsSection.vue'
-import IconSection from './properties/IconSection.vue'
 import LayerTypeMenu from './properties/LayerTypeMenu.vue'
-import LayoutGridSection from './properties/layout/guides/LayoutGridSection.vue'
-import LayoutSection from './properties/layout/LayoutSection.vue'
-import LottieSection from './properties/LottieSection.vue'
-import MaskSection from './properties/MaskSection.vue'
-import PageSection from './properties/PageSection.vue'
 import RetainedPanel from './properties/panel/RetainedPanel.vue'
-import PositionSection from './properties/PositionSection.vue'
-import ScaleSection from './properties/ScaleSection.vue'
-import SelectionColorsSection from './properties/selection/SelectionColorsSection.vue'
-import SelectionLayoutSection from './properties/selection/SelectionLayoutSection.vue'
+import PageSection from './properties/PageSection.vue'
 import SelectionActionsControl from './properties/SelectionActionsControl.vue'
 import StatusesSection from './properties/status/StatusesSection.vue'
-import StatusSection from './properties/status/StatusSection.vue'
-import StrokeSection from './properties/stroke/StrokeSection.vue'
-import TextContentControl from './properties/text-content/TextContentControl.vue'
-import TextContentSection from './properties/text-content/TextContentSection.vue'
-import TypographySection from './properties/TypographySection.vue'
 import VariablesSection from './properties/VariablesSection.vue'
-import SlideSizeSection from './slides/SlideSizeSection.vue'
+
+// Selection-kind sections are only shown once a layer is selected; their code loads on first
+// selection rather than before the editor can draw.
+const ConnectorSection = defineAsyncComponent(
+  () => import('@/components/figjam/connector/ConnectorSection.vue')
+)
+const ShapeWithTextSection = defineAsyncComponent(
+  () => import('@/components/figjam/shape-with-text/ShapeWithTextSection.vue')
+)
+const StickySection = defineAsyncComponent(
+  () => import('@/components/figjam/sticky/StickySection.vue')
+)
+const SpecSection = defineAsyncComponent(() => import('@/components/spec/SpecSection.vue'))
+const AppearanceSection = defineAsyncComponent(
+  () => import('./properties/AppearanceSection.vue')
+)
+const BehaviourPanel = defineAsyncComponent(
+  () => import('./properties/component-properties/behaviour/BehaviourPanel.vue')
+)
+const ComponentPropertiesSection = defineAsyncComponent(
+  () => import('./properties/component-properties/ComponentPropertiesSection.vue')
+)
+const ComponentPropertyListSection = defineAsyncComponent(
+  () => import('./properties/component-properties/ComponentPropertyListSection.vue')
+)
+const InstanceUpdateAction = defineAsyncComponent(
+  () => import('./properties/component-properties/instance-update/InstanceUpdateAction.vue')
+)
+const SlotAuthoringSection = defineAsyncComponent(
+  () => import('./properties/component-properties/slot/SlotAuthoringSection.vue')
+)
+const VariantAuthoringSection = defineAsyncComponent(
+  () => import('./properties/component-properties/variant/VariantAuthoringSection.vue')
+)
+const ConstraintsSection = defineAsyncComponent(
+  () => import('./properties/constraints/ConstraintsSection.vue')
+)
+const EffectsSection = defineAsyncComponent(() => import('./properties/EffectsSection.vue'))
+const FramePresetSelect = defineAsyncComponent(
+  () => import('./properties/frame-presets/FramePresetSelect.vue')
+)
+const FramePresetsSection = defineAsyncComponent(
+  () => import('./properties/frame-presets/FramePresetsSection.vue')
+)
+const IconSection = defineAsyncComponent(() => import('./properties/IconSection.vue'))
+const LayoutGridSection = defineAsyncComponent(
+  () => import('./properties/layout/guides/LayoutGridSection.vue')
+)
+const LayoutSection = defineAsyncComponent(() => import('./properties/layout/LayoutSection.vue'))
+const LottieSection = defineAsyncComponent(() => import('./properties/LottieSection.vue'))
+const MaskSection = defineAsyncComponent(() => import('./properties/MaskSection.vue'))
+const PositionSection = defineAsyncComponent(() => import('./properties/PositionSection.vue'))
+const ScaleSection = defineAsyncComponent(() => import('./properties/ScaleSection.vue'))
+const SelectionColorsSection = defineAsyncComponent(
+  () => import('./properties/selection/SelectionColorsSection.vue')
+)
+const SelectionLayoutSection = defineAsyncComponent(
+  () => import('./properties/selection/SelectionLayoutSection.vue')
+)
+const StatusSection = defineAsyncComponent(
+  () => import('./properties/status/StatusSection.vue')
+)
+const StrokeSection = defineAsyncComponent(() => import('./properties/stroke/StrokeSection.vue'))
+const TextContentControl = defineAsyncComponent(
+  () => import('./properties/text-content/TextContentControl.vue')
+)
+const TextContentSection = defineAsyncComponent(
+  () => import('./properties/text-content/TextContentSection.vue')
+)
+const TypographySection = defineAsyncComponent(() => import('./properties/TypographySection.vue'))
+const SlideSizeSection = defineAsyncComponent(() => import('./slides/SlideSizeSection.vue'))
+const FillSection = defineAsyncComponent(() => import('./properties/FillSection.vue'))
 
 const store = useEditorStore()
 const libraryService = useLibraryService()

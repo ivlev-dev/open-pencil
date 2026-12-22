@@ -1,16 +1,11 @@
 import { isEqual } from 'es-toolkit'
 import { shallowRef } from 'vue'
 
-import {
-  CloudClientError,
-  createCloudAPIClient,
-  createCloudPortalClient,
-  CloudPortalAPIError,
-  discoverCloud,
-  type CloudAPIClient,
-  type CloudDiscoveryFailure,
-  type CloudFetch,
-  type CloudPortalClient
+import type {
+  CloudAPIClient,
+  CloudDiscoveryFailure,
+  CloudFetch,
+  CloudPortalClient
 } from '@open-pencil/cloud/client'
 import {
   CLOUD_EDITOR_VERSION_HEADER,
@@ -22,6 +17,7 @@ import { APP_VERSION } from '@/app/runtime/version'
 import { tauriFetch } from '@/app/tauri/http'
 import { IS_TAURI } from '@/constants'
 
+import { lazyCloudClient } from '../lazy-client'
 import {
   findCloudServer,
   rememberCloudAccount,
@@ -130,14 +126,20 @@ export function cloudServerFetch(serverId: string): CloudFetch {
 export function discoverCloudServer(url: string): Promise<CloudDiscovery> {
   const cached = discoveries.get(url)
   if (cached) return cached
-  const request = discoverCloud(url, { fetch: cloudFetch, editorVersion: APP_VERSION })
+  const request = import('@open-pencil/cloud/client').then(({ discoverCloud }) =>
+    discoverCloud(url, { fetch: cloudFetch, editorVersion: APP_VERSION })
+  )
   discoveries.set(url, request)
   request.catch(() => discoveries.delete(url))
   return request
 }
 
 export function cloudAPIClient(server: CloudServer, discovery: CloudDiscovery): CloudAPIClient {
-  return createCloudAPIClient(discovery.apiURL, { fetch: cloudServerFetch(server.id) })
+  return lazyCloudClient(() =>
+    import('@open-pencil/cloud/client').then(({ createCloudAPIClient }) =>
+      createCloudAPIClient(discovery.apiURL, { fetch: cloudServerFetch(server.id) })
+    )
+  )
 }
 
 /** The server's account pages' API, as this app's session there. */
@@ -145,10 +147,14 @@ export function cloudPortalClient(
   server: CloudServer,
   discovery: CloudDiscovery
 ): CloudPortalClient {
-  return createCloudPortalClient({
-    baseURL: new URL(discovery.apiURL).origin,
-    fetch: cloudServerFetch(server.id)
-  })
+  return lazyCloudClient(() =>
+    import('@open-pencil/cloud/client').then(({ createCloudPortalClient }) =>
+      createCloudPortalClient({
+        baseURL: new URL(discovery.apiURL).origin,
+        fetch: cloudServerFetch(server.id)
+      })
+    )
+  )
 }
 
 /** Forgets a token the server turned away, unless a newer sign-in replaced it meanwhile. */
@@ -175,6 +181,7 @@ async function signedInConnection(
   try {
     status = await portal.accountStatus()
   } catch (error) {
+    const { CloudPortalAPIError } = await import('@open-pencil/cloud/client')
     if (!(error instanceof CloudPortalAPIError) || error.kind !== 'authentication-required') {
       throw error
     }
@@ -310,6 +317,7 @@ async function askServer(
     const remembered = findCloudServer(server.id)?.account ?? null
     const answered = previous.state !== 'checking'
     if (background && answered && isEqual(remembered, previous.account)) return previous
+    const { CloudClientError } = await import('@open-pencil/cloud/client')
     next = {
       ...previous,
       state: 'unreachable',

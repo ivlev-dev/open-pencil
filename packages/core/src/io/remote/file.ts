@@ -1,4 +1,3 @@
-import { fileTypeFromBuffer } from 'file-type'
 import { basename, extname } from 'pathe'
 import { decode } from 'ufo'
 import { MIMEType } from 'whatwg-mimetype'
@@ -110,6 +109,7 @@ export async function remoteFileKind(
   io: IORegistry
 ): Promise<RemoteFileKind> {
   const { name, contentType, bytes } = file
+  const { fileTypeFromBuffer } = await import('file-type')
   const detected = (await fileTypeFromBuffer(bytes))?.mime
   if (detected === 'application/pdf') return 'pdf'
   // Before the picture check: a reader may open a picture that carries a document, as a draw.io

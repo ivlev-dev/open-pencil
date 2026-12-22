@@ -2,16 +2,16 @@ import { compact } from 'es-toolkit'
 import { joinURL } from 'ufo'
 import { computed } from 'vue'
 
+import type { CloudAPIClient, CloudServicesClient } from '@open-pencil/cloud/client'
 import {
-  CloudAPIError,
-  createCloudServicesClient,
-  type CloudAPIClient,
-  type CloudServicesClient
-} from '@open-pencil/cloud/client'
-import { CLOUD_ACCOUNT_PLAN_PATH, type WorkspaceSummary } from '@open-pencil/cloud/contract'
+  CLOUD_ACCOUNT_PLAN_PATH,
+  CLOUD_SERVICES_API_PATHS,
+  type WorkspaceSummary
+} from '@open-pencil/cloud/contract'
 
 import { homeCloudServer } from '../servers/store'
 import { cloudAPIClient, cloudConnection, cloudFetch } from '../sessions/connection'
+import { lazyCloudClient } from '../lazy-client'
 import { createCloudTokenCache, type CloudTokenCache } from '../tokens'
 
 export type CloudAIWorkspace = Pick<WorkspaceSummary, 'id' | 'name'>
@@ -54,7 +54,13 @@ export function cloudAIClient(workspaceId: string): CloudServicesClient | null {
     tokens = createCloudTokenCache(() => api.requestServicesToken(workspaceId))
     tokenSources.set(key, tokens)
   }
-  return createCloudServicesClient({ endpoint: home.endpoint, tokens, fetch: cloudFetch })
+  return lazyCloudClient(
+    () =>
+      import('@open-pencil/cloud/client').then(({ createCloudServicesClient }) =>
+        createCloudServicesClient({ endpoint: home.endpoint, tokens, fetch: cloudFetch })
+      ),
+    { modelBaseURL: joinURL(home.endpoint, CLOUD_SERVICES_API_PATHS.base) }
+  )
 }
 
 /**
@@ -65,6 +71,7 @@ async function includesAI(api: CloudAPIClient, workspaceId: string): Promise<boo
   try {
     return (await api.getWorkspaceEntitlements(workspaceId)).features.cloudServices
   } catch (error) {
+    const { CloudAPIError } = await import('@open-pencil/cloud/client')
     if (error instanceof CloudAPIError && error.status === 404) return false
     throw error
   }

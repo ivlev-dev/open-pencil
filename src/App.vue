@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useHead } from '@unhead/vue'
-import { MotionConfig } from 'motion-v'
 import { ConfigProvider, TooltipProvider } from 'reka-ui'
 import { computed } from 'vue'
 
@@ -29,11 +28,9 @@ useHead({
 </script>
 
 <template>
-  <MotionConfig :reduced-motion="animationsEnabled ? 'never' : 'always'">
-    <ConfigProvider :dir="dir">
-      <TooltipProvider :delay-duration="400">
-        <RouterView />
-      </TooltipProvider>
-    </ConfigProvider>
-  </MotionConfig>
+  <ConfigProvider :dir="dir">
+    <TooltipProvider :delay-duration="400">
+      <RouterView />
+    </TooltipProvider>
+  </ConfigProvider>
 </template>

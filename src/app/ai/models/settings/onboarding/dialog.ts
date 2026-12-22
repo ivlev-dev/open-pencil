@@ -1,10 +1,6 @@
 import { ref } from 'vue'
 
-import { aiModelSettings } from '@/app/ai/models/store'
-import { pairedWithAgent } from '@/app/cloud/integration'
-import { appPreferences, updateAISetupState } from '@/app/settings/preferences/store'
-
-import { isUnconfiguredModelSettings } from './apply'
+import { updateAISetupState } from '@/app/settings/preferences/store'
 
 /** `welcome` introduces OpenPencil first; `guided` starts at the setup questions. */
 export type AISetupEntry = 'welcome' | 'guided'
@@ -28,19 +24,9 @@ export function closeAISetup(): void {
 
 /**
  * Offers the welcome to a fresh install; anyone who already configured AI never sees it.
- * Returns whether the welcome opened.
+ * Loads the model settings only when a first-run check is made.
  */
-export function offerAISetupOnFirstRun({ inTour }: { inTour: boolean }): boolean {
-  // The native test binary starts every run with an empty data store.
-  if (import.meta.env.MODE === 'native-test') return false
-  if (appPreferences.value.onboarding.aiSetup === 'done') return false
-  // Someone who came through their agent is here to watch it design; the welcome waits for a visit
-  // without one.
-  if (pairedWithAgent()) return false
-  if (!isUnconfiguredModelSettings(aiModelSettings.value)) {
-    updateAISetupState('done')
-    return false
-  }
-  openAISetup('welcome', !inTour)
-  return true
+export async function offerAISetupOnFirstRun({ inTour }: { inTour: boolean }): Promise<boolean> {
+  const { offerFirstRunAISetup } = await import('./first-run')
+  return offerFirstRunAISetup({ inTour })
 }

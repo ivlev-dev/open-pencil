@@ -8,7 +8,6 @@ import { useMessages } from '@open-pencil/vue/i18n'
 
 import { setChatTransportOverride } from '@/app/ai/chat/transport-override'
 import { aiSetupDialogOpen } from '@/app/ai/models/settings/onboarding/dialog'
-import { watchCloudAISetup } from '@/app/ai/providers/openpencil/setup'
 import { exposeChatTransportOverride } from '@/app/browser-bridge'
 import { promptCampaign } from '@/app/campaigns'
 import { startCloud } from '@/app/cloud/integration'
@@ -46,7 +45,6 @@ import { useRestartApprovals } from '@/app/shell/updater/approvals'
 import { scheduleStartupUpdateCheck } from '@/app/shell/updater/check'
 import { useWebUpdates } from '@/app/shell/updater/web'
 import { openSaveTo, saveToSession } from '@/app/storage/save-to/session'
-import { kickSyncEngine } from '@/app/storage/sync'
 import { activeTab, documentStores, prepareForReload } from '@/app/tabs'
 import { usageStatsPrompt } from '@/app/telemetry'
 import AppShell from '@/components/shell/AppShell.vue'
@@ -94,6 +92,7 @@ const CloudHosts = defineAsyncComponent(() =>
   import('@/components/cloud/integration').then((module) => module.CloudHosts)
 )
 const cloudHostsMounted = useAfterStartup()
+let disposed = false
 const UsageStatsPrompt = defineAsyncComponent(() =>
   loadMiscDialogs().then((module) => module.UsageStatsPrompt)
 )
@@ -179,7 +178,14 @@ onMounted(() => {
   toast.setupGlobalErrorHandler()
   void offerCrashReports()
   void scheduleStartupUpdateCheck(updates)
-  void kickSyncEngine()
+  void import('@/app/storage/sync')
+    .then(({ kickSyncEngine }) => {
+      if (!disposed) kickSyncEngine()
+      return undefined
+    })
+    .catch((error: unknown) => {
+      console.warn('[Sync] Could not start storage sync', error)
+    })
   onUnmounted(
     startCloud({
       leaveLinkAddress: () => router.isReady().then(() => router.replace('/')),
@@ -197,7 +203,19 @@ onMounted(() => {
     })
   )
   // Signing in to a Cloud plan with AI sets the models up, so nobody has to choose one.
-  onUnmounted(watchCloudAISetup())
+  let stopCloudAISetup: (() => void) | undefined
+  void import('@/app/ai/providers/openpencil/setup')
+    .then(({ watchCloudAISetup }) => {
+      if (!disposed) stopCloudAISetup = watchCloudAISetup()
+      return undefined
+    })
+    .catch((error: unknown) => {
+      console.warn('[Cloud] Could not watch Cloud AI setup', error)
+    })
+  onScopeDispose(() => {
+    disposed = true
+    stopCloudAISetup?.()
+  })
 })
 </script>
 

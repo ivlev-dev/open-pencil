@@ -1,4 +1,3 @@
-import { effectiveFigmaRawNodeFields } from '@open-pencil/fig'
 import type { FigmaShaderFields, SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { isFigmaShaderPaint } from '@open-pencil/scene-graph/paints'
 import { isFigmaShaderEffect } from '@open-pencil/scene-graph/shaders'
@@ -17,7 +16,8 @@ export const shaderAssetKey = (key: string, version = ''): string => `${key}\n${
 
 /** A string field of a Figma record that OpenPencil keeps as it came. */
 export function rawString(node: SceneNode, field: string): string | undefined {
-  const value = effectiveFigmaRawNodeFields(node)[field]
+  // Shader definition fields are never stale: edits to layers do not rewrite them.
+  const value = node.source.fig.rawNodeFields[field]
   return typeof value === 'string' ? value : undefined
 }
 

@@ -1,7 +1,5 @@
 import * as v from 'valibot'
 
-import { effectiveFigmaRawNodeFields } from '@open-pencil/fig'
-import { variableAlias } from '@open-pencil/fig/node-change'
 import { guidToString, stringToGuid } from '@open-pencil/kiwi/fig/guid'
 import type { SceneGraph, SceneNode } from '@open-pencil/scene-graph'
 import { BLACK } from '@open-pencil/scene-graph/constants'
@@ -346,7 +344,10 @@ export interface ShaderProperty {
 
 /** The properties the definition `node` declares, in the order it lists them. */
 export function shaderProperties(node: SceneNode): ShaderProperty[] {
-  const defs = effectiveFigmaRawNodeFields(node).componentPropDefs
+  // Editing a component's property definitions makes the saved Figma list stale.
+  const defs = node.source.editedFields.includes('componentPropertyDefinitions')
+    ? undefined
+    : node.source.fig.rawNodeFields.componentPropDefs
   return (Array.isArray(defs) ? defs : []).flatMap((def): ShaderProperty[] => {
     const parsed = v.safeParse(definitionSchema, def)
     if (!parsed.success || parsed.output.isDeleted) return []
@@ -449,11 +450,20 @@ export function shaderAssignment(
   const bound = v.safeParse(aliasSchema, value)
   if (bound.success) {
     if (!graph.variables.has(bound.output.id)) throw new Error(`in ${method}: Variable not found`)
+    const variable = graph.variables.get(bound.output.id)
+    const alias = variable?.key
+      ? {
+          assetRef: {
+            key: variable.key,
+            ...(variable.version ? { version: variable.version } : {})
+          }
+        }
+      : { guid: stringToGuid(bound.output.id) }
     return {
       defID: id,
       value: structuredClone(kind.placeholder),
       varValue: {
-        value: { alias: variableAlias(graph, bound.output.id) },
+        value: { alias },
         dataType: 'ALIAS',
         resolvedDataType: kind.dataType
       }

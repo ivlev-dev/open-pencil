@@ -1,13 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 
-import {
-  CloudClientError,
-  resendCloudVerification,
-  signInToCloudWithEmail,
-  signUpToCloudWithEmail,
-  type CloudAuthFailure,
-  type CloudDiscoveryFailure
-} from '@open-pencil/cloud/client'
+import type { CloudAuthFailure, CloudDiscoveryFailure } from '@open-pencil/cloud/client'
 import type { CloudDiscovery } from '@open-pencil/cloud/contract'
 
 import { IS_TAURI, OFFICIAL_CLOUD_URL } from '@/constants'
@@ -104,6 +97,7 @@ async function check(url: string, kind: CloudServer['kind']): Promise<void> {
     cloudConnectStep.value = 'sign-in'
   } catch (error) {
     if (attempt !== generation) return
+    const { CloudClientError } = await import('@open-pencil/cloud/client')
     cloudConnectError.value = error instanceof CloudClientError ? error.reason : 'unreachable'
     cloudConnectStep.value = 'server'
   }
@@ -145,7 +139,7 @@ export async function signInToOpen(serverId: string): Promise<void> {
   const server = findCloudServer(serverId)
   const discovery = server ? await discoverCloudServer(server.url).catch(() => null) : null
   if (discovery && cloudSignInRoute(discovery) === 'redirect') {
-    redirectToCloudSignIn(serverId, discovery, { replace: true })
+    await redirectToCloudSignIn(serverId, discovery, { replace: true })
     return
   }
   openCloudConnect({ serverId })
@@ -211,7 +205,7 @@ export async function signInToCloudServer(method: CloudSignInMethod): Promise<vo
   const server = await addCloudServer({ kind: target.kind, url: target.url })
   if (attempt !== generation) return
   if (cloudSignInRoute(target.discovery) === 'redirect') {
-    redirectToCloudSignIn(server.id, target.discovery, { method })
+    await redirectToCloudSignIn(server.id, target.discovery, { method })
     return
   }
   cloudConnectStep.value = 'device'
@@ -238,6 +232,7 @@ export async function signInWithCloudEmail(credentials: CloudAccountCredentials)
   const attempt = generation
   cloudConnectBusy.value = true
   cloudConnectFailure.value = null
+  const { signInToCloudWithEmail } = await import('@open-pencil/cloud/client')
   const result = await signInToCloudWithEmail(target.discovery, credentials, { fetch: cloudFetch })
   if (attempt !== generation) return
   cloudConnectBusy.value = false
@@ -274,6 +269,7 @@ export async function signUpWithCloudEmail(credentials: CloudAccountCredentials)
   const attempt = generation
   cloudConnectBusy.value = true
   cloudConnectFailure.value = null
+  const { signUpToCloudWithEmail } = await import('@open-pencil/cloud/client')
   const result = await signUpToCloudWithEmail(
     target.discovery,
     { ...credentials, verifiedURL: verifiedURL(target), locale: cloudLocale() },
@@ -302,6 +298,7 @@ export async function resendCloudVerificationEmail(): Promise<void> {
   if (!target || !cloudConnectEmail.value || cloudConnectBusy.value) return
   cloudConnectBusy.value = true
   cloudConnectFailure.value = null
+  const { resendCloudVerification } = await import('@open-pencil/cloud/client')
   const result = await resendCloudVerification(
     target.discovery,
     { email: cloudConnectEmail.value, verifiedURL: verifiedURL(target) },

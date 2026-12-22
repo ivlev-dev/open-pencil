@@ -1,16 +1,10 @@
-import {
-  CloudAPIError,
-  prepareCloudDocument,
-  saveCloudDocument,
-  type CloudAPIClient,
-  downloadCloudDocument,
-  readCloudRevisionRange
-} from '@open-pencil/cloud/client'
+import type { CloudAPIClient } from '@open-pencil/cloud/client'
 import { CLOUD_DOCUMENT_NAME_MAX_LENGTH } from '@open-pencil/cloud/contract'
 import { errorMessage } from '@open-pencil/std/errors'
 
 import { cloudServerHost } from '@/app/cloud/servers/address'
 import { findCloudServer } from '@/app/cloud/servers/store'
+import { isCloudAPIError } from '@/app/cloud/lazy-client'
 import { cloudAPIClient, recheckedCloudConnection } from '@/app/cloud/sessions/connection'
 
 import {
@@ -23,7 +17,7 @@ import { storageFetch } from '../s3/fetch'
 import type { StorageAdapter, StorageProviderRuntime } from '../types'
 
 function revisionConflict(error: unknown): boolean {
-  return error instanceof CloudAPIError && error.code === 'revision_conflict'
+  return isCloudAPIError(error) && error.code === 'revision_conflict'
 }
 
 /**
@@ -115,11 +109,12 @@ export function createCloudStorageAdapter(
 
     async getDocument(id, onProgress, signal) {
       const download = await (await client()).getDocument(id).catch((error: unknown) => {
-        if (error instanceof CloudAPIError && error.code === 'not_found') {
+        if (isCloudAPIError(error) && error.code === 'not_found') {
           throw new StorageDocumentNotFoundError(error.message)
         }
         throw error
       })
+      const { downloadCloudDocument } = await import('@open-pencil/cloud/client')
       const bytes = await downloadCloudDocument(
         download,
         (input, init) => dependencies.objectFetch(input, init),
@@ -139,13 +134,14 @@ export function createCloudStorageAdapter(
       if (!baseRevision && !(await listed(id))) {
         await cloud.createDocument(workspaceId(), { id, name, kind }).catch((error: unknown) => {
           // Someone moved the file to Trash before its first save landed; saves wait for a restore.
-          if (error instanceof CloudAPIError && error.code === 'document_in_trash') {
+          if (isCloudAPIError(error) && error.code === 'document_in_trash') {
             throw new StorageDocumentInTrashError('This file is in Cloud Trash')
           }
           throw error
         })
       }
       // The workspace keeps images once; the stored file names them and uploads only those it lacks.
+      const { prepareCloudDocument, saveCloudDocument } = await import('@open-pencil/cloud/client')
       const document = await prepareCloudDocument(bytes)
       try {
         const committed = await saveCloudDocument({
@@ -172,7 +168,10 @@ export function createCloudStorageAdapter(
       const download = await (await client()).getDocument(id)
       const objectFetch = (input: string, init: RequestInit) =>
         dependencies.objectFetch(input, init)
-      const { extractFigThumbnailFromReader } = await import('@open-pencil/fig')
+      const [{ extractFigThumbnailFromReader }, { readCloudRevisionRange }] = await Promise.all([
+        import('@open-pencil/fig'),
+        import('@open-pencil/cloud/client')
+      ])
       return extractFigThumbnailFromReader({
         size: download.byteSize,
         read: (start, endExclusive) =>
@@ -183,7 +182,7 @@ export function createCloudStorageAdapter(
     async deleteDocument(id) {
       // Already gone, deleted by someone else or by a try whose answer was lost, is deleted.
       await (await client()).deleteDocument(id).catch((error: unknown) => {
-        if (!(error instanceof CloudAPIError && error.code === 'not_found')) throw error
+        if (!(isCloudAPIError(error) && error.code === 'not_found')) throw error
       })
     },
 

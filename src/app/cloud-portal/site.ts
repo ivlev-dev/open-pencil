@@ -1,11 +1,6 @@
 import { useLocalStorage } from '@vueuse/core'
 
-import {
-  CloudPortalAPIError,
-  createCloudPortalClient,
-  discoverCloud,
-  type CloudPortalClient
-} from '@open-pencil/cloud/client'
+import type { CloudPortalClient } from '@open-pencil/cloud/client'
 import {
   parseCloudEmbedPath,
   parseCloudLinkPath,
@@ -104,6 +99,7 @@ async function signedInAccount(api: CloudPortalClient): Promise<SiteAccount> {
   try {
     return await api.accountStatus()
   } catch (error) {
+    const { CloudPortalAPIError } = await import('@open-pencil/cloud/client')
     if (error instanceof CloudPortalAPIError && error.kind === 'authentication-required')
       return null
     console.warn('[Cloud] Could not read who is signed in', error)
@@ -121,6 +117,7 @@ export async function enterCloudSite(location: Location = globalThis.location): 
   // An embed shows its document to whoever looks at the page around it, with no account.
   if (parseCloudEmbedPath(location.pathname)) return true
   if (isSecretCloudLink(new URL(location.href))) return true
+  const { createCloudPortalClient, discoverCloud } = await import('@open-pencil/cloud/client')
   const [discovery, account] = await Promise.all([
     discoverCloud(location.origin).catch(() => null),
     signedInAccount(createCloudPortalClient({ baseURL: location.origin }))

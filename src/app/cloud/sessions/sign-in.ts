@@ -1,6 +1,6 @@
 import { withoutFragment } from 'ufo'
 
-import { cloudSignInURL, type CloudSocialProvider } from '@open-pencil/cloud/client'
+import type { CloudSocialProvider } from '@open-pencil/cloud/client'
 import { cloudServerOrigin, type CloudDiscovery } from '@open-pencil/cloud/contract'
 
 import { IS_TAURI } from '@/constants'
@@ -29,7 +29,7 @@ function returnURL(): string {
  * Leaves for the server's sign-in pages, which handle two-step sign-in and approval too;
  * `takePendingCloudSignIn` picks the server up after the return.
  */
-export function redirectToCloudSignIn(
+export async function redirectToCloudSignIn(
   serverId: string,
   discovery: CloudDiscovery,
   options: {
@@ -40,9 +40,10 @@ export function redirectToCloudSignIn(
     /** Opens the sign-up page instead, for someone without an account yet. */
     page?: 'sign-in' | 'sign-up'
   } = {}
-): void {
+): Promise<void> {
   pendingCloudSignIn.value = serverId
   const provider = options.method === 'email' ? undefined : options.method
+  const { cloudSignInURL } = await import('@open-pencil/cloud/client')
   const url = cloudSignInURL(discovery, returnURL(), provider, options.page)
   if (options.replace) globalThis.location.replace(url)
   else globalThis.location.assign(url)

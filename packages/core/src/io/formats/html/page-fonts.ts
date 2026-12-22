@@ -1,5 +1,3 @@
-import { fileTypeFromBuffer } from 'file-type'
-
 import type { DesignDocument, DesignResourceFetch } from '@open-pencil/dom-css'
 import { cssFontFamilyName, parseCSSFontFamilies } from '@open-pencil/scene-graph/css'
 
@@ -30,6 +28,7 @@ function familiesUsed(styled: DesignDocument): Set<string> {
 
 /** A font file as TrueType or OpenType, WOFF2 decompressed; null for a format it cannot read. */
 async function readableFont(bytes: Uint8Array): Promise<ArrayBuffer | null> {
+  const { fileTypeFromBuffer } = await import('file-type')
   const type = (await fileTypeFromBuffer(bytes))?.mime
   if (!type || !READABLE_FONT_TYPES.has(type)) return null
   return sfntFont(bytes.slice().buffer)

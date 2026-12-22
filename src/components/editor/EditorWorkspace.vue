@@ -25,9 +25,7 @@ import { remToPx } from '@/app/shell/root-font-size'
 import type { Tab } from '@/app/tabs'
 import CanvasSplitRoot from '@/components/canvas/CanvasSplitRoot.vue'
 import CollabPanel from '@/components/collab-panel/CollabPanel.vue'
-import ActiveRoomOverlay from '@/components/collab-room/ActiveRoomOverlay.vue'
 import { useRoomActions } from '@/components/collab-room/useRoomActions'
-import CommentDeleteDialog from '@/components/comments/CommentDeleteDialog.vue'
 import EditorCanvas from '@/components/EditorCanvas.vue'
 import FontStatusBanner from '@/components/font-status/FontStatusBanner.vue'
 import LayersPanel from '@/components/LayersPanel.vue'
@@ -41,6 +39,12 @@ import splitterTheme from '@/theme/splitter'
 import WorkspacePill from './WorkspacePill.vue'
 
 // Overlays and panels that appear only after an interaction share a lazy chunk per kind.
+const ActiveRoomOverlay = defineAsyncComponent(
+  () => import('@/components/collab-room/ActiveRoomOverlay.vue')
+)
+const CommentDeleteDialog = defineAsyncComponent(
+  () => import('@/components/comments/CommentDeleteDialog.vue')
+)
 const loadOverlays = () => import('./lazy-overlays')
 const loadMobile = () => import('./lazy-mobile')
 const loadChat = () => import('@/components/chat/lazy')

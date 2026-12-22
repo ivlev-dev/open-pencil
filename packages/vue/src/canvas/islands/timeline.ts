@@ -79,6 +79,15 @@ interface Played {
   drawn: Map<string, string>
 }
 
+/** Whether the page allows motion: the app's motion policy, when set, and the system preference. */
+function motionAllowed(): boolean {
+  const policy = typeof document !== 'undefined' ? document.documentElement.dataset.motion : undefined
+  if (policy === 'off') return false
+  return !(
+    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
 /** Plays islands' layers' motion on a timeline the caller keeps. */
 export interface IslandTimeline {
   /** Whether a timeline plays, so layers with motion are given to it. */
@@ -102,6 +111,10 @@ export function useIslandTimeline(time: () => number | null): IslandTimeline {
   useRafFn(() => {
     const at = time()
     if (at === null) return
+    if (!motionAllowed()) {
+      for (const path of playing.keys()) stop(path)
+      return
+    }
     for (const played of playing.values()) {
       // What the animation drew last frame, before this one moves it on.
       played.drawn = inlineValues(played.element, played.before.keys())
@@ -121,6 +134,7 @@ export function useIslandTimeline(time: () => number | null): IslandTimeline {
       stop(path)
       if (!(element instanceof HTMLElement || element instanceof SVGElement) || time() === null)
         return
+      if (!motionAllowed()) return
       const { keyframes, options } = animation(motion)
       const before = inlineValues(element, writtenProperties(Object.keys(keyframes)))
       const controls = animate(element, keyframes, options)

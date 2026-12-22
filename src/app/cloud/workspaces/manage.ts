@@ -1,6 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
 
-import { CloudAPIError } from '@open-pencil/cloud/client'
 import type { WorkspaceMembers, WorkspaceRole } from '@open-pencil/cloud/contract'
 
 import { homeLocation } from '@/app/home/location'
@@ -18,7 +17,8 @@ export type WorkspaceFailure =
   | 'not-found'
   | 'unavailable'
 
-function failureOf(error: unknown): WorkspaceFailure {
+async function failureOf(error: unknown): Promise<WorkspaceFailure> {
+  const { CloudAPIError } = await import('@open-pencil/cloud/client')
   if (!(error instanceof CloudAPIError)) return 'unavailable'
   if (error.code === 'not_empty') return 'not-empty'
   if (error.code === 'cleanup_pending') return 'cleanup-pending'
@@ -66,7 +66,7 @@ export async function createWorkspace(name: string): Promise<void> {
     homeLocation.value = { kind: 'workspace', id: workspace.id }
     newWorkspaceOpen.value = false
   } catch (error) {
-    newWorkspaceFailure.value = failureOf(error)
+    newWorkspaceFailure.value = await failureOf(error)
   } finally {
     newWorkspaceBusy.value = false
   }
@@ -111,7 +111,7 @@ async function reload(): Promise<void> {
   try {
     workspaceMembers.value = await context.client.listWorkspaceMembers(target.workspaceId)
   } catch (error) {
-    membersFailure.value = failureOf(error)
+    membersFailure.value = await failureOf(error)
   }
 }
 
@@ -144,7 +144,7 @@ async function change(
     await reload()
     return true
   } catch (error) {
-    membersFailure.value = failureOf(error)
+    membersFailure.value = await failureOf(error)
     return false
   } finally {
     membersBusy.value = false
@@ -206,7 +206,7 @@ export async function deleteWorkspace(): Promise<void> {
     membersOpen.value = false
     await refreshCloudConnection(context.server)
   } catch (error) {
-    membersFailure.value = failureOf(error)
+    membersFailure.value = await failureOf(error)
   } finally {
     membersBusy.value = false
   }
@@ -225,7 +225,7 @@ export async function leaveWorkspace(): Promise<void> {
     membersOpen.value = false
     await refreshCloudConnection(context.server)
   } catch (error) {
-    membersFailure.value = failureOf(error)
+    membersFailure.value = await failureOf(error)
   } finally {
     membersBusy.value = false
   }

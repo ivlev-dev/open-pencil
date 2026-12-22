@@ -2,6 +2,7 @@
 import { ContextMenuPortal, PopoverContent, PopoverPortal } from 'reka-ui'
 import {
   computed,
+  defineAsyncComponent,
   onBeforeUnmount,
   onUnmounted,
   ref,
@@ -54,13 +55,7 @@ import { useFollowView } from '@/app/presence/follow-view'
 import { appRuntimeConfig } from '@/app/runtime/config'
 import { appPreferences } from '@/app/settings/preferences/store'
 import CanvasEyedropperLoupe from '@/components/canvas/CanvasEyedropperLoupe.vue'
-import CanvasMinimap from '@/components/canvas/minimap/CanvasMinimap.vue'
 import CommentsLayer from '@/components/comments/CommentsLayer.vue'
-import IssueMarkerTooltip from '@/components/design-check/IssueMarkerTooltip.vue'
-import SelectionToolbar from '@/components/figjam/SelectionToolbar.vue'
-import PreparationOverlay from '@/components/preparation/canvas/PreparationOverlay.vue'
-import FollowFrame from '@/components/presence/FollowFrame.vue'
-import StatusLabelMenu from '@/components/statuses/StatusLabelMenu.vue'
 import AppDropOverlay from '@/components/ui/feedback/AppDropOverlay.vue'
 import AppContextMenuRoot from '@/components/ui/menu/AppContextMenuRoot.vue'
 import AppContextMenuTrigger from '@/components/ui/menu/AppContextMenuTrigger.vue'
@@ -68,11 +63,31 @@ import AppPopoverRoot from '@/components/ui/overlay/AppPopoverRoot.vue'
 import { motionStyles } from '@/theme/motion/styles'
 import { floatingSurface } from '@/theme/overlay'
 
-import CanvasMenu from './canvas/CanvasMenu.vue'
-import CanvasLabelEditor from './canvas/labels/CanvasLabelEditor.vue'
 import { canvasLabelPresentation } from './canvas/labels/presentation'
-import NumberField from './inputs/NumberField.vue'
-import SpecInsertMenu from './spec/SpecInsertMenu.vue'
+
+// Canvas chrome that appears on an interaction loads when it first shows, not before the canvas draws.
+const CanvasMinimap = defineAsyncComponent(
+  () => import('@/components/canvas/minimap/CanvasMinimap.vue')
+)
+const IssueMarkerTooltip = defineAsyncComponent(
+  () => import('@/components/design-check/IssueMarkerTooltip.vue')
+)
+const SelectionToolbar = defineAsyncComponent(
+  () => import('@/components/figjam/SelectionToolbar.vue')
+)
+const PreparationOverlay = defineAsyncComponent(
+  () => import('@/components/preparation/canvas/PreparationOverlay.vue')
+)
+const FollowFrame = defineAsyncComponent(() => import('@/components/presence/FollowFrame.vue'))
+const StatusLabelMenu = defineAsyncComponent(
+  () => import('@/components/statuses/StatusLabelMenu.vue')
+)
+const CanvasMenu = defineAsyncComponent(() => import('./canvas/CanvasMenu.vue'))
+const CanvasLabelEditor = defineAsyncComponent(
+  () => import('./canvas/labels/CanvasLabelEditor.vue')
+)
+const NumberField = defineAsyncComponent(() => import('./inputs/NumberField.vue'))
+const SpecInsertMenu = defineAsyncComponent(() => import('./spec/SpecInsertMenu.vue'))
 
 const { paneId } = defineProps<{
   paneId?: string
@@ -384,14 +399,20 @@ const cursor = computed(() =>
         />
         <PlayIslands :view="paneView" :drawn="drawnView" :canvas="canvasRef" />
         <AppDropOverlay :visible="isDraggingOver" />
-        <IssueMarkerTooltip :marker="hoveredIssueMarker" :canvas="canvasRef" />
+        <IssueMarkerTooltip
+          v-if="hoveredIssueMarker"
+          :marker="hoveredIssueMarker"
+          :canvas="canvasRef"
+        />
         <CanvasEyedropperLoupe :loupe="eyedropperLoupe" />
         <StatusLabelMenu
+          v-if="openStatusLabel"
           :label="openStatusLabel"
           :canvas="canvasRef"
           @close="openStatusLabel = null"
         />
         <CanvasLabelEditor
+          v-if="canvasLabelEdit"
           :edit="canvasLabelEdit"
           :presentation="canvasLabelEditPresentation"
           :reference="canvasLabelEditReference"

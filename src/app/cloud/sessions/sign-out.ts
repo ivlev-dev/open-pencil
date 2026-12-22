@@ -1,7 +1,6 @@
-import { signOutFromCloud } from '@open-pencil/cloud/client'
+import type * as CloudClient from '@open-pencil/cloud/client'
 import type { CloudDiscovery } from '@open-pencil/cloud/contract'
 
-import { leaveAfterSignOut } from '@/app/cloud-portal/site'
 import { IS_CLOUD_SITE } from '@/constants'
 
 import { isCloudSiteServer, rememberCloudAccount } from '../servers/store'
@@ -10,12 +9,15 @@ import { forgetCloudAccountCopies } from './forget'
 import { clearCloudSessionToken } from './token'
 
 export type CloudSignOutDependencies = {
-  revoke: typeof signOutFromCloud
+  revoke: typeof CloudClient.signOutFromCloud
   clear(serverId: string): Promise<void>
 }
 
 const defaults: CloudSignOutDependencies = {
-  revoke: signOutFromCloud,
+  revoke: (...args) =>
+    import('@open-pencil/cloud/client').then(({ signOutFromCloud }) =>
+      signOutFromCloud(...args)
+    ),
   clear: clearCloudSessionToken
 }
 
@@ -40,5 +42,8 @@ export async function signOutOfCloud(
   await forgetCloudAccountCopies(serverId).catch((error: unknown) => {
     console.warn('[Cloud] Could not forget the account on this device', error)
   })
-  if (IS_CLOUD_SITE && isCloudSiteServer(serverId)) leaveAfterSignOut(discovery.localEditor)
+  if (IS_CLOUD_SITE && isCloudSiteServer(serverId)) {
+    const { leaveAfterSignOut } = await import('@/app/cloud-portal/site')
+    leaveAfterSignOut(discovery.localEditor)
+  }
 }

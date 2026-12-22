@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
+
 import { useViewportKind } from '@open-pencil/vue/editor/viewport-kind'
 import { ToolbarRoot } from '@open-pencil/vue/primitives/Toolbar'
 
@@ -8,7 +10,6 @@ import { appPreferences, updateToolbarDock } from '@/app/settings/preferences/st
 import { toolIcons } from '@/components/icons'
 import { useToolbarContents } from '@/components/toolbar/contents'
 import DesktopToolbar from '@/components/toolbar/DesktopToolbar.vue'
-import MobileToolbar from '@/components/toolbar/MobileToolbar.vue'
 import ToolbarAction from '@/components/toolbar/ToolbarAction.vue'
 import ToolbarContextMenu from '@/components/toolbar/ToolbarContextMenu.vue'
 import { useMenuUI } from '@/components/ui/menu/menu'
@@ -17,6 +18,7 @@ import { useMenuUI } from '@/components/ui/menu/menu'
 const PHONE_DOCK: Readonly<ToolbarDock> = { side: 'bottom', align: 'center' }
 
 const store = useEditorStore()
+const MobileToolbar = defineAsyncComponent(() => import('@/components/toolbar/MobileToolbar.vue'))
 const { isMobile } = useViewportKind()
 const { toolLabels, toolShortcuts, items, tools, actions, hiddenActions, customizable } =
   useToolbarContents(store)
