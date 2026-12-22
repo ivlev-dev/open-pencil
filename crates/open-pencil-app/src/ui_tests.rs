@@ -695,6 +695,15 @@ fn headless_screenshots_render_for_library_and_editor() {
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
     assert!(state.get_editor_open());
     assert_eq!(state.get_editor_design_name().as_str(), "Landing page");
+
+    // Create a shape in the editor so the screenshot shows a live edited document.
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(300.0, 220.0, 0);
+    actions.invoke_canvas_dragged(380.0, 290.0);
+    actions.invoke_canvas_released(460.0, 320.0, 0);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    assert!(state.get_has_selection());
+    assert_eq!(state.get_active_tool(), 0);
     let editor_dark = window.window().take_snapshot().unwrap();
     assert!(
         editor_dark.width() > 600

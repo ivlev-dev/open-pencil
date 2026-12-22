@@ -18,8 +18,8 @@ type Listener = Box<dyn Fn(&EditorEvent)>;
 /// The editor is owned by a single UI thread. It does not require `Sync`, and all mutations go
 /// through its command methods so that history, version counters, and events stay consistent.
 pub struct Editor {
-    document: Document,
-    state: EditorState,
+    pub(crate) document: Document,
+    pub(crate) state: EditorState,
     history: History<SelectionContext>,
     listeners: Vec<(usize, Listener)>,
     next_listener_id: usize,

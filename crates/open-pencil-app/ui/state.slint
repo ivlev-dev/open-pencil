@@ -75,6 +75,28 @@ export global AppState {
     in-out property <string> selection-y-edit: "";
     in-out property <string> selection-w-edit: "";
     in-out property <string> selection-h-edit: "";
+    in-out property <string> selection-opacity-edit: "100";
+    in-out property <string> selection-fill-edit: "";
+    in property <color> selection-fill-swatch: #00000000;
+    in property <bool> selection-supports-radius: true;
+    in-out property <string> selection-corner-radius-edit: "";
+    in-out property <string> selection-rotation-edit: "";
+    in property <bool> selection-has-text: false;
+    in-out property <string> selection-text-edit: "";
+
+    // --- Canvas overlays and active tool feedback ---
+    in property <string> tool-hint: "";
+    in property <int> canvas-cursor-mode: 0;
+    in property <bool> selection-overlay-active: false;
+    in property <float> selection-overlay-x: 0;
+    in property <float> selection-overlay-y: 0;
+    in property <float> selection-overlay-w: 0;
+    in property <float> selection-overlay-h: 0;
+    in property <bool> marquee-active: false;
+    in property <float> marquee-x: 0;
+    in property <float> marquee-y: 0;
+    in property <float> marquee-w: 0;
+    in property <float> marquee-h: 0;
 
     // --- AI assistant transcript and status ---
     in property <bool> ai-connected: false;
@@ -135,12 +157,21 @@ export global AppActions {
     callback rename-selected(name: string);
     callback set-selected-position(x: string, y: string);
     callback set-selected-size(w: string, h: string);
+    callback set-selected-opacity(value: string);
+    callback set-selected-fill(hex: string);
+    callback set-selected-corner-radius(value: string);
+    callback set-selected-rotation(value: string);
+    callback set-selected-text(text: string);
     callback toggle-selected-visible();
     callback toggle-selected-locked();
     callback group-selection();
     callback ungroup-selection();
     callback bring-selection-front();
     callback send-selection-back();
+    callback switch-page(id: string);
+    callback add-page();
+    callback delete-page(id: string);
+    callback rename-page(id: string, name: string);
     callback import-design(path: string);
 
     // --- AI assistant and ACP question dialog ---

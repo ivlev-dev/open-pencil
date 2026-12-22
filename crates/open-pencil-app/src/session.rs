@@ -188,11 +188,54 @@ pub const fn creation_kind_for_tool(tool: Tool) -> Option<NodeKind> {
         Tool::Sticky => Some(NodeKind::Sticky),
         Tool::Spec => Some(NodeKind::Spec),
         Tool::ShapeWithText => Some(NodeKind::ShapeWithText),
-        Tool::Connector => Some(NodeKind::Connector),
-        Tool::Pen | Tool::Pencil => Some(NodeKind::Vector),
-        Tool::Select | Tool::Scale | Tool::Hand | Tool::Comment | Tool::Eyedropper | Tool::Zoom => {
-            None
+        Tool::Select
+        | Tool::Scale
+        | Tool::Connector
+        | Tool::Pen
+        | Tool::Pencil
+        | Tool::Hand
+        | Tool::Comment
+        | Tool::Eyedropper
+        | Tool::Zoom => None,
+    }
+}
+
+/// Short hint shown on the canvas for the active tool.
+#[must_use]
+pub const fn tool_hint(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select => {
+            "Select — click to select, drag to move; drag empty space to marquee-select"
         }
+        Tool::Rectangle => "Rectangle — drag to draw, click to place default size",
+        Tool::Ellipse => "Ellipse — drag to draw, click to place default size",
+        Tool::Frame => "Frame — drag to draw, click to place default size",
+        Tool::Line => "Line — drag from start to end",
+        Tool::Text => "Text — click to place, drag to size",
+        Tool::Sticky => "Sticky note — click to place, drag to size",
+        Tool::Polygon => "Polygon — drag to draw, click to place default size",
+        Tool::Star => "Star — drag to draw, click to place default size",
+        Tool::Section => "Section — drag to draw, click to place default size",
+        Tool::Spec => "Spec — drag to draw, click to place default size",
+        Tool::ShapeWithText => "Shape with text — drag to draw, click to place default size",
+        Tool::Hand => "Hand — drag to pan",
+        Tool::Zoom => "Zoom — click the canvas to zoom in",
+        Tool::Scale => "Scale isn't available yet — resize with the inspector",
+        Tool::Connector => "Connector isn't available yet",
+        Tool::Pen | Tool::Pencil => "Pen isn't available yet — use Line or Rectangle",
+        Tool::Comment => "Comments aren't available yet",
+        Tool::Eyedropper => "Eyedropper isn't available yet",
+    }
+}
+
+/// Canvas cursor mode for the active tool: 0 default, 1 crosshair, 2 grab.
+#[must_use]
+pub const fn tool_cursor(tool: Tool) -> i32 {
+    match tool {
+        Tool::Hand => 2,
+        Tool::Select | Tool::Scale | Tool::Comment | Tool::Eyedropper => 0,
+        Tool::Zoom => 1,
+        _ => 1,
     }
 }
 
@@ -281,5 +324,11 @@ mod tests {
             Some(NodeKind::Rectangle)
         );
         assert_eq!(creation_kind_for_tool(Tool::Hand), None);
+        assert_eq!(creation_kind_for_tool(Tool::Pen), None);
+        assert!(tool_hint(Tool::Rectangle).contains("Rectangle"));
+        assert_eq!(tool_cursor(Tool::Hand), 2);
+        assert_eq!(tool_cursor(Tool::Zoom), 1);
+        assert_eq!(tool_cursor(Tool::Rectangle), 1);
+        assert_eq!(tool_cursor(Tool::Select), 0);
     }
 }

@@ -1,6 +1,6 @@
 //! Canvas rendering engine (shared GPU device with Slint, CPU fallback) and hit testing.
 
-use open_pencil_graph::{Color, Document, NodeId, Point};
+use open_pencil_graph::{Color, Document, NodeId, Point, Rect};
 use open_pencil_render::{CpuRenderer, RenderError, RgbaImage, Viewport};
 #[cfg(feature = "wgpu")]
 use open_pencil_render::{GpuRenderer, GpuSurface};
@@ -326,6 +326,49 @@ fn hit_test_node(document: &Document, id: NodeId, point: Point) -> Option<NodeId
     Some(id)
 }
 
+/// Normalizes two corner points into a rectangle with non-negative width and height.
+#[must_use]
+pub fn normalize_rect(start: Point, end: Point) -> Rect {
+    let min_x = start.x.min(end.x);
+    let min_y = start.y.min(end.y);
+    let max_x = start.x.max(end.x);
+    let max_y = start.y.max(end.y);
+    Rect::new(min_x, min_y, max_x - min_x, max_y - min_y)
+}
+
+/// Finds top-level nodes on `page` whose absolute bounds intersect `rect` in paint order.
+///
+/// Hidden and locked nodes are skipped, mirroring [`hit_test`].
+#[must_use]
+pub fn hit_test_rect(document: &Document, page: NodeId, rect: Rect) -> Vec<NodeId> {
+    if !document.is_page(page) {
+        return Vec::new();
+    }
+    let Some(root) = document.get(page) else {
+        return Vec::new();
+    };
+    let mut hits = Vec::new();
+    for child in &root.children {
+        let Some(node) = document.get(*child) else {
+            continue;
+        };
+        if !node.visible || node.locked {
+            continue;
+        }
+        let Some(transform) = document.absolute_transform(*child) else {
+            continue;
+        };
+        if rects_intersect(rect, transform.bounds()) {
+            hits.push(*child);
+        }
+    }
+    hits
+}
+
+fn rects_intersect(a: Rect, b: Rect) -> bool {
+    a.x <= b.right() && b.x <= a.right() && a.y <= b.bottom() && b.y <= a.bottom()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +424,44 @@ mod tests {
         );
         document.set_locked(bottom, true).unwrap();
         assert_eq!(hit_test(&document, page, Point::new(30.0, 30.0)), None);
+    }
+
+    #[test]
+    fn marquee_hit_test_rect_finds_visible_intersecting_nodes() {
+        let mut document = Document::new(open_pencil_graph::DocumentKind::Design);
+        let page = document.default_page().unwrap();
+        let (left, _) = document
+            .create_node(Some(page), NodeKind::Rectangle, "Left")
+            .unwrap();
+        let (right, _) = document
+            .create_node(Some(page), NodeKind::Rectangle, "Right")
+            .unwrap();
+        let (hidden, _) = document
+            .create_node(Some(page), NodeKind::Rectangle, "Hidden")
+            .unwrap();
+        document
+            .set_transform(left, Transform::new(0.0, 0.0, 40.0, 40.0))
+            .unwrap();
+        document
+            .set_transform(right, Transform::new(80.0, 10.0, 40.0, 40.0))
+            .unwrap();
+        document
+            .set_transform(hidden, Transform::new(10.0, 10.0, 20.0, 20.0))
+            .unwrap();
+        document.set_visible(hidden, false).unwrap();
+
+        let rect = normalize_rect(Point::new(120.0, 60.0), Point::new(20.0, -10.0));
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (20.0, -10.0, 100.0, 70.0)
+        );
+        assert_eq!(hit_test_rect(&document, page, rect), vec![left, right]);
+        let narrow = Rect::new(70.0, 0.0, 5.0, 5.0);
+        assert!(hit_test_rect(&document, page, narrow).is_empty());
+        document.set_locked(right, true).unwrap();
+        let both = Rect::new(0.0, 0.0, 200.0, 100.0);
+        assert_eq!(hit_test_rect(&document, page, both), vec![left]);
+        assert!(hit_test_rect(&document, hidden, both).is_empty());
     }
 
     #[test]

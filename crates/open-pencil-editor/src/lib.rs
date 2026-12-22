@@ -8,9 +8,14 @@
 mod commands;
 mod editor;
 mod error;
+mod pages;
+mod properties;
+mod shapes;
 mod snapshot;
 mod state;
 
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod tests;
 

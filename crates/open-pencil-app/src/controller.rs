@@ -11,20 +11,22 @@ use open_pencil_acp::{AcpConfig, AcpEvent};
 #[cfg(test)]
 use open_pencil_acp::{QuestionId, QuestionRequest, QuestionResponse};
 use open_pencil_editor::{EditorError, Tool, Viewport};
-use open_pencil_graph::{Color, Document, NodeId, NodeKind, Point, Size};
+use open_pencil_graph::{Color, Document, NodeId, NodeKind, PaintKind, Point, Rect, Size};
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, Store};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::ai::{AiCommand, AiEvent, AiStatus, AiWorker, ChatTranscript};
 use crate::canvas::{
     CanvasEngine, DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH, FIT_PADDING, hit_test,
+    hit_test_rect, normalize_rect,
 };
 use crate::core::{Command, LibraryCore, graph_document_kind};
 use crate::error::AppError;
 use crate::model::{self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode};
 use crate::questions::{PendingAnswer, QuestionQueue};
 use crate::session::{
-    ActiveEditor, LayerEntry, creation_kind_for_tool, node_kind_label, tool_from_index, tool_index,
+    ActiveEditor, LayerEntry, creation_kind_for_tool, node_kind_label, tool_cursor,
+    tool_from_index, tool_hint, tool_index,
 };
 use crate::worker::{BackendEvent, StoreWorker};
 use crate::{
@@ -37,6 +39,10 @@ use crate::{
 const EVENT_PUMP_INTERVAL: Duration = Duration::from_millis(16);
 /// Zoom multiplier for the toolbar zoom buttons.
 const ZOOM_STEP: f32 = 1.2;
+/// Screen-space movement below which a press/release counts as a click, not a drag.
+const DRAG_THRESHOLD_PX: f32 = 3.0;
+/// Minimum world-space width/height for a shape drawn by dragging.
+const MIN_SHAPE_SIZE: f32 = 2.0;
 
 enum Backend {
     Worker(StoreWorker),
@@ -46,8 +52,23 @@ enum Backend {
 #[derive(Debug, Clone, Copy)]
 enum DragMode {
     None,
-    Pan { last_x: f32, last_y: f32 },
-    MoveSelection { last_world: Point },
+    Pan {
+        last_x: f32,
+        last_y: f32,
+    },
+    MoveSelection {
+        last_world: Point,
+    },
+    Marquee {
+        start_world: Point,
+        current_world: Point,
+    },
+    CreateShape {
+        kind: NodeKind,
+        start_screen: Point,
+        start_world: Point,
+        current_world: Point,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +81,33 @@ impl Default for PointerState {
         Self {
             mode: DragMode::None,
         }
+    }
+}
+
+impl PointerState {
+    /// Screen-space rectangle of an active marquee or shape drag preview.
+    fn preview_rect(&self, viewport: Viewport) -> Option<(f32, f32, f32, f32)> {
+        let (start_world, current_world) = match self.mode {
+            DragMode::Marquee {
+                start_world,
+                current_world,
+            }
+            | DragMode::CreateShape {
+                start_world,
+                current_world,
+                ..
+            } => (start_world, current_world),
+            DragMode::None | DragMode::Pan { .. } | DragMode::MoveSelection { .. } => {
+                return None;
+            }
+        };
+        let start = viewport.world_to_screen(start_world);
+        let current = viewport.world_to_screen(current_world);
+        let rect = normalize_rect(start, current);
+        if rect.width < 1.0 && rect.height < 1.0 {
+            return None;
+        }
+        Some((rect.x, rect.y, rect.width, rect.height))
     }
 }
 
@@ -83,6 +131,14 @@ struct SelectionUi {
     w: String,
     h: String,
     opacity_label: String,
+    opacity_edit: String,
+    fill_edit: String,
+    fill_color: slint::Color,
+    supports_radius: bool,
+    corner_radius_edit: String,
+    rotation_edit: String,
+    has_text: bool,
+    text_edit: String,
     visible: bool,
     locked: bool,
 }
@@ -95,6 +151,10 @@ struct EditorUi {
     layers: Vec<LayerItem>,
     pages: Vec<PageItem>,
     active_tool: i32,
+    tool_hint: String,
+    cursor_mode: i32,
+    viewport: Viewport,
+    selection_overlay: Option<(f32, f32, f32, f32)>,
     can_undo: bool,
     can_redo: bool,
     dirty: bool,
@@ -125,6 +185,30 @@ impl EditorUi {
         let selection = editor.primary_selection().and_then(|selected| {
             let node = document.get(selected)?;
             let transform = node.transform;
+            let fill = node
+                .fills
+                .iter()
+                .find(|paint| paint.visible)
+                .and_then(|paint| match &paint.kind {
+                    PaintKind::Solid(color) => Some(*color),
+                    _ => None,
+                });
+            let (fill_edit, fill_color) = fill.map_or_else(
+                || (String::new(), slint::Color::from_argb_u8(0, 0, 0, 0)),
+                |color| (color_hex(color), color_to_slint(color)),
+            );
+            let supports_radius = matches!(
+                node.kind,
+                NodeKind::Rectangle
+                    | NodeKind::Frame
+                    | NodeKind::Component
+                    | NodeKind::ComponentSet
+                    | NodeKind::Instance
+                    | NodeKind::Section
+                    | NodeKind::Sticky
+                    | NodeKind::ShapeWithText
+                    | NodeKind::Slide
+            );
             Some(SelectionUi {
                 name: node.name.to_string(),
                 kind_label: node_kind_label(node.kind).to_owned(),
@@ -133,9 +217,36 @@ impl EditorUi {
                 w: format_number(transform.width),
                 h: format_number(transform.height),
                 opacity_label: format!("{:.0}%", (node.opacity * 100.0).clamp(0.0, 100.0)),
+                opacity_edit: format_number(node.opacity * 100.0),
+                fill_edit,
+                fill_color,
+                supports_radius,
+                corner_radius_edit: format_number(node.corner_radius.top_left),
+                rotation_edit: format_number(transform.rotation),
+                has_text: node.kind.supports_text(),
+                text_edit: node
+                    .text
+                    .as_deref()
+                    .map(|text| text.content.to_string())
+                    .unwrap_or_default(),
                 visible: node.visible,
                 locked: node.locked,
             })
+        });
+        let selection_overlay = editor.primary_selection().and_then(|selected| {
+            if document.page_of(selected) != state.current_page {
+                return None;
+            }
+            let transform = document.absolute_transform(selected)?;
+            let top_left = state
+                .viewport
+                .world_to_screen(Point::new(transform.x, transform.y));
+            Some((
+                top_left.x,
+                top_left.y,
+                transform.width * state.viewport.zoom,
+                transform.height * state.viewport.zoom,
+            ))
         });
         Self {
             design_id: active.design_id.to_string(),
@@ -145,6 +256,10 @@ impl EditorUi {
             layers,
             pages,
             active_tool: tool_index(editor.active_tool()),
+            tool_hint: tool_hint(editor.active_tool()).to_owned(),
+            cursor_mode: tool_cursor(editor.active_tool()),
+            viewport: state.viewport,
+            selection_overlay,
             can_undo: editor.can_undo(),
             can_redo: editor.can_redo(),
             dirty: active.is_dirty(),
@@ -436,6 +551,9 @@ impl ControllerInner {
                 state.set_layers(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_pages(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_has_selection(false);
+                state.set_selection_overlay_active(false);
+                state.set_marquee_active(false);
+                state.set_tool_hint("".into());
                 if had_editor {
                     state.set_canvas_image(Image::default());
                 }
@@ -473,6 +591,28 @@ impl ControllerInner {
         state.set_editor_dirty(ui.dirty);
         state.set_editor_zoom_label(ui.zoom_label.into());
         state.set_editor_page_label(ui.page_label.into());
+        state.set_tool_hint(ui.tool_hint.into());
+        state.set_canvas_cursor_mode(ui.cursor_mode);
+        match ui.selection_overlay {
+            Some((x, y, w, h)) => {
+                state.set_selection_overlay_active(true);
+                state.set_selection_overlay_x(x);
+                state.set_selection_overlay_y(y);
+                state.set_selection_overlay_w(w);
+                state.set_selection_overlay_h(h);
+            }
+            None => state.set_selection_overlay_active(false),
+        }
+        match self.pointer.borrow().preview_rect(ui.viewport) {
+            Some((x, y, w, h)) => {
+                state.set_marquee_active(true);
+                state.set_marquee_x(x);
+                state.set_marquee_y(y);
+                state.set_marquee_w(w);
+                state.set_marquee_h(h);
+            }
+            None => state.set_marquee_active(false),
+        }
 
         match ui.selection {
             Some(selection) => {
@@ -486,6 +626,14 @@ impl ControllerInner {
                 state.set_selection_y_edit(selection.y.into());
                 state.set_selection_w_edit(selection.w.into());
                 state.set_selection_h_edit(selection.h.into());
+                state.set_selection_opacity_edit(selection.opacity_edit.into());
+                state.set_selection_fill_edit(selection.fill_edit.into());
+                state.set_selection_fill_swatch(selection.fill_color);
+                state.set_selection_supports_radius(selection.supports_radius);
+                state.set_selection_corner_radius_edit(selection.corner_radius_edit.into());
+                state.set_selection_rotation_edit(selection.rotation_edit.into());
+                state.set_selection_has_text(selection.has_text);
+                state.set_selection_text_edit(selection.text_edit.into());
             }
             None => {
                 state.set_has_selection(false);
@@ -493,6 +641,14 @@ impl ControllerInner {
                 state.set_selection_opacity_label("100%".into());
                 state.set_selection_visible(true);
                 state.set_selection_locked(false);
+                state.set_selection_opacity_edit("100".into());
+                state.set_selection_fill_edit("".into());
+                state.set_selection_fill_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
+                state.set_selection_supports_radius(true);
+                state.set_selection_corner_radius_edit("".into());
+                state.set_selection_rotation_edit("".into());
+                state.set_selection_has_text(false);
+                state.set_selection_text_edit("".into());
             }
         }
     }
@@ -607,6 +763,7 @@ impl ControllerInner {
 
     fn canvas_pressed(&self, x: f32, y: f32, button: i32) {
         let mut error = None;
+        let mut hint = None;
         {
             let mut editor = self.editor.borrow_mut();
             let Some(active) = editor.as_mut() else {
@@ -634,16 +791,15 @@ impl ControllerInner {
                 *self.pointer.borrow_mut() = PointerState::default();
             } else if let Some(kind) = creation_kind_for_tool(tool) {
                 let world = viewport.screen_to_world(screen);
-                match active.editor.create_node(kind) {
-                    Ok(id) => {
-                        if let Err(err) = active.editor.move_node_to(id, world.x, world.y) {
-                            error = Some(editor_error(err));
-                        }
-                    }
-                    Err(err) => error = Some(editor_error(err)),
-                }
-                *self.pointer.borrow_mut() = PointerState::default();
-            } else {
+                *self.pointer.borrow_mut() = PointerState {
+                    mode: DragMode::CreateShape {
+                        kind,
+                        start_screen: screen,
+                        start_world: world,
+                        current_world: world,
+                    },
+                };
+            } else if tool == Tool::Select {
                 let world = viewport.screen_to_world(screen);
                 let page = match active.editor.current_page() {
                     Ok(page) => Some(page),
@@ -662,13 +818,24 @@ impl ControllerInner {
                         };
                     } else {
                         active.editor.select_none();
-                        *self.pointer.borrow_mut() = PointerState::default();
+                        *self.pointer.borrow_mut() = PointerState {
+                            mode: DragMode::Marquee {
+                                start_world: world,
+                                current_world: world,
+                            },
+                        };
                     }
                 }
+            } else {
+                hint = Some(tool_hint(tool).to_owned());
+                *self.pointer.borrow_mut() = PointerState::default();
             }
         }
         if let Some(message) = error {
             self.show_error(message);
+        }
+        if let Some(message) = hint {
+            self.show_info(message);
         }
         self.sync_editor_ui();
         self.render_canvas();
@@ -678,6 +845,7 @@ impl ControllerInner {
         let mode = self.pointer.borrow().mode;
         let mut error = None;
         let mut changed = false;
+        let mut render = false;
         match mode {
             DragMode::None => {}
             DragMode::Pan { last_x, last_y } => {
@@ -696,6 +864,7 @@ impl ControllerInner {
                     error = Some(editor_error(err));
                 }
                 changed = dx != 0.0 || dy != 0.0;
+                render = changed;
             }
             DragMode::MoveSelection { last_world } => {
                 let mut editor = self.editor.borrow_mut();
@@ -711,7 +880,41 @@ impl ControllerInner {
                             mode: DragMode::MoveSelection { last_world: world },
                         };
                         changed = true;
+                        render = true;
                     }
+                }
+            }
+            DragMode::Marquee { start_world, .. } => {
+                let mut editor = self.editor.borrow_mut();
+                if let Some(active) = editor.as_mut() {
+                    let world = active.editor.viewport().screen_to_world(Point::new(x, y));
+                    *self.pointer.borrow_mut() = PointerState {
+                        mode: DragMode::Marquee {
+                            start_world,
+                            current_world: world,
+                        },
+                    };
+                    changed = true;
+                }
+            }
+            DragMode::CreateShape {
+                kind,
+                start_screen,
+                start_world,
+                ..
+            } => {
+                let mut editor = self.editor.borrow_mut();
+                if let Some(active) = editor.as_mut() {
+                    let world = active.editor.viewport().screen_to_world(Point::new(x, y));
+                    *self.pointer.borrow_mut() = PointerState {
+                        mode: DragMode::CreateShape {
+                            kind,
+                            start_screen,
+                            start_world,
+                            current_world: world,
+                        },
+                    };
+                    changed = true;
                 }
             }
         }
@@ -720,12 +923,89 @@ impl ControllerInner {
         }
         if changed {
             self.sync_editor_ui();
-            self.render_canvas();
+            if render {
+                self.render_canvas();
+            }
         }
     }
 
-    fn canvas_released(&self, _x: f32, _y: f32, _button: i32) {
+    fn canvas_released(&self, x: f32, y: f32, _button: i32) {
+        let mode = self.pointer.borrow().mode;
+        let mut error = None;
+        let mut changed = false;
+        match mode {
+            DragMode::None | DragMode::Pan { .. } | DragMode::MoveSelection { .. } => {}
+            DragMode::Marquee { start_world, .. } => {
+                let mut editor = self.editor.borrow_mut();
+                if let Some(active) = editor.as_mut() {
+                    let world = active.editor.viewport().screen_to_world(Point::new(x, y));
+                    let rect = normalize_rect(start_world, world);
+                    match active.editor.current_page() {
+                        Ok(page) => {
+                            let ids = hit_test_rect(active.editor.document(), page, rect);
+                            if let Err(err) = active.editor.select(&ids) {
+                                error = Some(editor_error(err));
+                            }
+                        }
+                        Err(err) => error = Some(editor_error(err)),
+                    }
+                    changed = true;
+                }
+            }
+            DragMode::CreateShape {
+                kind,
+                start_screen,
+                start_world,
+                ..
+            } => {
+                let mut editor = self.editor.borrow_mut();
+                if let Some(active) = editor.as_mut() {
+                    let viewport = active.editor.viewport();
+                    let end_world = viewport.screen_to_world(Point::new(x, y));
+                    let screen_distance =
+                        (x - start_screen.x).abs().max((y - start_screen.y).abs());
+                    let rect = if screen_distance < DRAG_THRESHOLD_PX {
+                        let size = kind.default_size();
+                        Rect::new(
+                            start_world.x,
+                            start_world.y,
+                            size.width.max(MIN_SHAPE_SIZE),
+                            size.height,
+                        )
+                    } else {
+                        let normalized = normalize_rect(start_world, end_world);
+                        let height = if kind == NodeKind::Line {
+                            normalized.height.max(0.0)
+                        } else {
+                            normalized.height.max(MIN_SHAPE_SIZE)
+                        };
+                        Rect::new(
+                            normalized.x,
+                            normalized.y,
+                            normalized.width.max(MIN_SHAPE_SIZE),
+                            height,
+                        )
+                    };
+                    match active.editor.add_shape(kind, rect) {
+                        Ok(_id) => {
+                            active.editor.set_tool(Tool::Select);
+                            changed = true;
+                        }
+                        Err(err) => error = Some(editor_error(err)),
+                    }
+                }
+            }
+        }
         *self.pointer.borrow_mut() = PointerState::default();
+        if let Some(message) = error {
+            self.show_error(message);
+        }
+        if !matches!(mode, DragMode::None) || changed {
+            self.sync_editor_ui();
+        }
+        if changed {
+            self.render_canvas();
+        }
     }
 
     fn canvas_scrolled(&self, x: f32, y: f32, _delta_x: f32, delta_y: f32) {
@@ -1138,6 +1418,12 @@ impl ControllerInner {
         self.set_status(message, false);
     }
 
+    /// Shows an editor validation error and resets inspector fields to the document values.
+    fn reject_editor_value(&self, message: String) {
+        self.show_error(message);
+        self.sync_editor_ui();
+    }
+
     fn set_status(&self, message: String, error: bool) {
         *self.status_message.borrow_mut() = message.clone();
         if let Some(window) = self.window.upgrade() {
@@ -1255,6 +1541,84 @@ fn parse_node_id(value: &str) -> Option<NodeId> {
         index.parse::<u32>().ok()?,
         generation.parse::<u32>().ok()?,
     ))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the channel is clamped to 0.0..=1.0 before scaling to 0..=255"
+)]
+fn channel_u8(value: f32) -> u8 {
+    if !value.is_finite() {
+        return 0;
+    }
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn color_hex(color: Color) -> String {
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        channel_u8(color.r),
+        channel_u8(color.g),
+        channel_u8(color.b)
+    )
+}
+
+fn color_to_slint(color: Color) -> slint::Color {
+    slint::Color::from_argb_u8(
+        channel_u8(color.a),
+        channel_u8(color.r),
+        channel_u8(color.g),
+        channel_u8(color.b),
+    )
+}
+
+fn invalid_fill_color() -> AppError {
+    AppError::Message("Fill must be a hex color like #4F6BFF.".to_owned())
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn parse_hex_color(value: &str) -> Result<Color, AppError> {
+    let trimmed = value.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    let bytes = hex.as_bytes();
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() || pairs.len() != 3 {
+        return Err(invalid_fill_color());
+    }
+    let mut channels = [0_u8; 3];
+    for (channel, pair) in channels.iter_mut().zip(pairs) {
+        let (Some(high), Some(low)) = (hex_nibble(pair[0]), hex_nibble(pair[1])) else {
+            return Err(invalid_fill_color());
+        };
+        *channel = (high << 4) | low;
+    }
+    Ok(Color::from_rgb8(channels[0], channels[1], channels[2]))
+}
+
+fn next_page_name(document: &Document) -> String {
+    let existing: Vec<&str> = document
+        .pages()
+        .iter()
+        .filter_map(|id| document.get(*id))
+        .map(|node| node.name.as_str())
+        .collect();
+    let mut index = document.pages().len().saturating_add(1);
+    loop {
+        let candidate = format!("Page {index}");
+        if !existing.contains(&candidate.as_str()) {
+            return candidate;
+        }
+        index = index.saturating_add(1);
+    }
 }
 
 const fn ui_filter(filter: DesignFilter) -> UiDesignFilter {
@@ -2147,6 +2511,157 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     },
                     true,
                 );
+            }
+        });
+    }
+
+    // ----- Inspector property, page, and layer callbacks -----
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_opacity(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Opacity") {
+                    Ok(percent) if (0.0..=100.0).contains(&percent) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_opacity(percent / 100.0),
+                            true,
+                        );
+                    }
+                    Ok(_) => {
+                        inner.reject_editor_value("Opacity must be between 0 and 100.".to_owned());
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_fill(move |hex| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_hex_color(hex.as_str()) {
+                    Ok(color) => {
+                        inner.with_editor(|active| active.editor.set_selection_fill(color), true);
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_corner_radius(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Corner radius") {
+                    Ok(radius) if radius >= 0.0 => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_corner_radius(radius),
+                            true,
+                        );
+                    }
+                    Ok(_) => {
+                        inner.reject_editor_value("Corner radius must be 0 or more.".to_owned());
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_rotation(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Rotation") {
+                    Ok(degrees) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_rotation(degrees),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text(move |text| {
+            if let Some(inner) = weak.upgrade() {
+                inner.with_editor(
+                    |active| active.editor.set_selection_text_content(text.to_string()),
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_switch_page(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(page) = parse_node_id(id.as_str()) else {
+                    inner.show_error("Unknown page.".to_owned());
+                    return;
+                };
+                inner.with_editor(|active| active.editor.switch_page(page), true);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_add_page(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.with_editor(
+                    |active| {
+                        let name = next_page_name(active.editor.document());
+                        let _page = active.editor.create_page(name)?;
+                        Ok(())
+                    },
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_delete_page(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(page) = parse_node_id(id.as_str()) else {
+                    inner.show_error("Unknown page.".to_owned());
+                    return;
+                };
+                let is_last_page = inner
+                    .editor
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|active| active.editor.page_ids().len() <= 1);
+                if is_last_page {
+                    inner.show_error("A document needs at least one page.".to_owned());
+                    return;
+                }
+                inner.with_editor(
+                    |active| {
+                        let _deleted = active.editor.delete_page(page)?;
+                        Ok(())
+                    },
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_rename_page(move |id, name| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(page) = parse_node_id(id.as_str()) else {
+                    inner.show_error("Unknown page.".to_owned());
+                    return;
+                };
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    inner.show_error("Page name is required.".to_owned());
+                    return;
+                }
+                inner.with_editor(|active| active.editor.rename_page(page, trimmed), true);
             }
         });
     }

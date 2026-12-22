@@ -8,6 +8,7 @@ import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint
 import { M3TextField } from "components/m3_text_field.slint";
 import { M3Tabs } from "components/m3_tabs.slint";
 import { M3ListItem } from "components/m3_list_item.slint";
+import { M3Dialog } from "components/m3_dialog.slint";
 import { CanvasView } from "canvas_view.slint";
 
 component InspectorSection inherits Rectangle {
@@ -31,32 +32,6 @@ component InspectorSection inherits Rectangle {
         }
 
         @children
-    }
-}
-
-component StubPropertyRow inherits Rectangle {
-    in property <string> label;
-    in property <string> value;
-
-    height: 28px;
-
-    HorizontalLayout {
-        spacing: 8px;
-        cross-axis-alignment: center;
-        Text {
-            text: root.label;
-            color: Theme.on-surface-variant;
-            font-size: Theme.text-caption;
-            horizontal-stretch: 1;
-            vertical-alignment: center;
-        }
-        Text {
-            text: root.value;
-            color: Theme.on-surface;
-            font-size: Theme.text-caption;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
     }
 }
 
@@ -360,6 +335,9 @@ export component EditorView inherits Rectangle {
     property <int> left-tab: 0;
     property <int> right-tab: 0;
     property <bool> ai-panel-open: true;
+    property <bool> page-rename-open: false;
+    property <string> page-rename-id: "";
+    property <string> page-rename-value: "";
 
     property <IconName> kind-icon:
         AppState.editor-kind == DocKind.board ? IconName.StickyNote
@@ -514,7 +492,7 @@ export component EditorView inherits Rectangle {
                                 M3IconButton { icon: IconName.Square; label: "Ellipse tool"; selected: AppState.active-tool == 5; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(5); } }
                                 M3IconButton { icon: IconName.Type; label: "Text tool"; selected: AppState.active-tool == 9; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(9); } }
                                 M3IconButton { icon: IconName.StickyNote; label: "Sticky note tool"; selected: AppState.active-tool == 10; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(10); } }
-                                M3IconButton { icon: IconName.PenTool; label: "Pen tool"; selected: AppState.active-tool == 14; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(14); } }
+                                M3IconButton { icon: IconName.PenTool; label: "Line tool"; selected: AppState.active-tool == 6; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(6); } }
                                 M3IconButton { icon: IconName.MousePointer2; label: "Hand tool"; selected: AppState.active-tool == 16; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(16); } }
                                 M3IconButton { icon: IconName.ZoomIn; label: "Zoom tool"; selected: AppState.active-tool == 19; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(19); } }
                             }
@@ -615,12 +593,25 @@ export component EditorView inherits Rectangle {
                             horizontal-stretch: 1;
                             alignment: start;
 
-                            Text {
-                                text: "PAGES";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-overline;
-                                font-weight: 700;
-                                letter-spacing: 0.8px;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                cross-axis-alignment: center;
+                                Text {
+                                    text: "PAGES";
+                                    color: Theme.on-surface-variant;
+                                    font-size: Theme.text-overline;
+                                    font-weight: 700;
+                                    letter-spacing: 0.8px;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                M3IconButton {
+                                    icon: IconName.Plus;
+                                    label: "Add page";
+                                    button-size: 26px;
+                                    icon-size: 14px;
+                                    clicked => { AppActions.add-page(); }
+                                }
                             }
 
                             for page in AppState.pages : M3ListItem {
@@ -629,6 +620,19 @@ export component EditorView inherits Rectangle {
                                 active: page.active;
                                 item-height: 32px;
                                 horizontal-stretch: 1;
+                                has-trailing: true;
+                                trailing-icon: IconName.Pencil;
+                                trailing-label: "Rename page";
+                                has-secondary-trailing: true;
+                                secondary-trailing-icon: IconName.Trash2;
+                                secondary-trailing-label: "Delete page";
+                                clicked => { AppActions.switch-page(page.id); }
+                                trailing-clicked => {
+                                    root.page-rename-id = page.id;
+                                    root.page-rename-value = page.name;
+                                    root.page-rename-open = true;
+                                }
+                                secondary-trailing-clicked => { AppActions.delete-page(page.id); }
                             }
 
                             Rectangle {
@@ -713,6 +717,18 @@ export component EditorView inherits Rectangle {
                         document-name: AppState.editor-design-name;
                         page-label: AppState.editor-page-label;
                         zoom-label: AppState.editor-zoom-label;
+                        cursor-mode: AppState.canvas-cursor-mode;
+                        tool-hint: AppState.tool-hint;
+                        selection-active: AppState.selection-overlay-active;
+                        selection-x: AppState.selection-overlay-x;
+                        selection-y: AppState.selection-overlay-y;
+                        selection-w: AppState.selection-overlay-w;
+                        selection-h: AppState.selection-overlay-h;
+                        marquee-active: AppState.marquee-active;
+                        marquee-x: AppState.marquee-x;
+                        marquee-y: AppState.marquee-y;
+                        marquee-w: AppState.marquee-w;
+                        marquee-h: AppState.marquee-h;
                         resized(width, height) => { AppActions.canvas-resized(width, height); }
                         canvas-pressed(x, y, button) => {
                             editor-focus.focus();
@@ -819,8 +835,53 @@ export component EditorView inherits Rectangle {
                                 InspectorSection {
                                     title: "Appearance";
                                     VerticalLayout {
-                                        spacing: 6px;
-                                        StubPropertyRow { label: "Opacity"; value: AppState.selection-opacity-label; }
+                                        spacing: 8px;
+                                        M3TextField {
+                                            placeholder: "Opacity %";
+                                            text <=> AppState.selection-opacity-edit;
+                                            clearable: false;
+                                            field-height: 34px;
+                                            accepted(text) => { AppActions.set-selected-opacity(text); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 28px;
+                                                height: 34px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-fill-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.outline-variant;
+                                            }
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Fill #RRGGBB";
+                                                text <=> AppState.selection-fill-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-fill(text); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Rotation °";
+                                                text <=> AppState.selection-rotation-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-rotation(text); }
+                                            }
+                                            if AppState.selection-supports-radius : M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Corner radius";
+                                                text <=> AppState.selection-corner-radius-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-corner-radius(text); }
+                                            }
+                                        }
                                         HorizontalLayout {
                                             spacing: 8px;
                                             M3Button {
@@ -841,6 +902,20 @@ export component EditorView inherits Rectangle {
                                                 horizontal-stretch: 1;
                                                 clicked => { AppActions.toggle-selected-locked(); }
                                             }
+                                        }
+                                    }
+                                }
+
+                                if AppState.selection-has-text : InspectorSection {
+                                    title: "Text";
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        M3TextField {
+                                            placeholder: "Text content";
+                                            text <=> AppState.selection-text-edit;
+                                            clearable: false;
+                                            field-height: 34px;
+                                            accepted(text) => { AppActions.set-selected-text(text); }
                                         }
                                     }
                                 }
@@ -930,6 +1005,28 @@ export component EditorView inherits Rectangle {
                         background: Theme.outline-variant;
                     }
                 }
+            }
+        }
+    }
+
+    M3Dialog {
+        open: root.page-rename-open;
+        title: "Rename page";
+        confirm-label: "Rename";
+        cancelled => { root.page-rename-open = false; }
+        confirmed => {
+            AppActions.rename-page(root.page-rename-id, root.page-rename-value);
+            root.page-rename-open = false;
+        }
+        M3TextField {
+            placeholder: "Page name";
+            text <=> root.page-rename-value;
+            clearable: false;
+            field-height: 40px;
+            accepted(text) => {
+                root.page-rename-value = text;
+                AppActions.rename-page(root.page-rename-id, root.page-rename-value);
+                root.page-rename-open = false;
             }
         }
     }

@@ -17,6 +17,18 @@ export component CanvasView inherits Rectangle {
     in property <string> document-name: "";
     in property <string> page-label: "Page 1";
     in property <string> zoom-label: "100%";
+    in property <int> cursor-mode: 0;
+    in property <string> tool-hint: "";
+    in property <bool> selection-active: false;
+    in property <float> selection-x: 0;
+    in property <float> selection-y: 0;
+    in property <float> selection-w: 0;
+    in property <float> selection-h: 0;
+    in property <bool> marquee-active: false;
+    in property <float> marquee-x: 0;
+    in property <float> marquee-y: 0;
+    in property <float> marquee-w: 0;
+    in property <float> marquee-h: 0;
 
     callback resized(width: float, height: float);
     callback canvas-pressed(x: float, y: float, button: int);
@@ -86,6 +98,28 @@ export component CanvasView inherits Rectangle {
         }
     }
 
+    // Selection highlight for the primary selected node.
+    if root.selection-active : Rectangle {
+        x: root.selection-x * 1px;
+        y: root.selection-y * 1px;
+        width: max(1px, root.selection-w * 1px);
+        height: max(1px, root.selection-h * 1px);
+        background: transparent;
+        border-width: 2px;
+        border-color: #4f8df7;
+    }
+
+    // Marquee selection or shape-creation drag preview.
+    if root.marquee-active : Rectangle {
+        x: root.marquee-x * 1px;
+        y: root.marquee-y * 1px;
+        width: max(1px, root.marquee-w * 1px);
+        height: max(1px, root.marquee-h * 1px);
+        background: #4f8df7.with-alpha(0.12);
+        border-width: 1px;
+        border-color: #4f8df7;
+    }
+
     // Editor viewport chrome (page chip and zoom chip).
     Rectangle {
         x: 16px;
@@ -142,13 +176,41 @@ export component CanvasView inherits Rectangle {
         }
     }
 
+    // Active tool hint chip above the bottom edge.
+    if root.tool-hint != "" : Rectangle {
+        x: 16px;
+        y: parent.height - self.height - 16px;
+        width: min(parent.width - 32px, tool-hint-layout.preferred-width);
+        height: 28px;
+        border-radius: Theme.radius-sm;
+        background: Theme.surface-container-high;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+
+        tool-hint-layout := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            Text {
+                text: root.tool-hint;
+                color: Theme.on-surface;
+                font-size: Theme.text-caption;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
     // Input seam for the editor/renderer stage.
     touch := TouchArea {
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
-        mouse-cursor: default;
+        mouse-cursor: root.cursor-mode == 2 ? grab
+            : root.cursor-mode == 1 ? crosshair
+            : default;
 
         pointer-event(ev) => {
             if ev.kind == PointerEventKind.down {
