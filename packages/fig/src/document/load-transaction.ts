@@ -3,7 +3,6 @@ import { copyNodeState } from '@open-pencil/scene-graph/copy'
 
 import type { SceneDependencyClosure } from './dependency-closure'
 import type { AssemblyState } from './materialize'
-import { sameOrder } from './saved-order'
 import { recordMapWrites, recordSetWrites } from './writes'
 
 /** Roll back selected-page mutations without cloning unrelated document payloads. */
@@ -112,7 +111,7 @@ function mergeSavedOrder(
     merged.push(id)
   }
   appendSavedBefore(saved.length)
-  return sameOrder(merged, current) ? (current as string[]) : merged
+  return merged
 }
 
 /**
@@ -137,8 +136,7 @@ export function keepContainerOrder(
       .savedChildIds(sourceId)
       .flatMap((childId) => state.sources.get(childId) ?? [])
     if (saved.length > 0) {
-      const merged = mergeSavedOrder(previous, layer.childIds, saved)
-      if (merged !== layer.childIds) layer.childIds = merged
+      layer.childIds = mergeSavedOrder(previous, layer.childIds, saved)
     }
   }
 }

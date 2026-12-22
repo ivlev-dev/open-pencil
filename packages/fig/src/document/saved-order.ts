@@ -16,12 +16,6 @@ function pushTo(groups: Map<string, string[]>, key: string, id: string): void {
  * it among them, by order key: after the held child saved nearest before it, or before the first
  * held child when none is.
  */
-export function sameOrder(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
-  return true
-}
-
 export function mergeSavedOrder(
   graph: SceneGraph,
   current: readonly string[],
@@ -30,10 +24,7 @@ export function mergeSavedOrder(
 ): string[] {
   const savedIds = new Set(saved)
   const held = current.filter((id) => existing.has(id))
-  if (held.length === 0) {
-    const merged = [...savedIds, ...current.filter((id) => !savedIds.has(id))]
-    return sameOrder(merged, current) ? (current as string[]) : merged
-  }
+  if (held.length === 0) return [...savedIds, ...current.filter((id) => !savedIds.has(id))]
   const keyOf = (id: string) => graph.getNode(id)?.source.orderKey ?? null
   const heldIds = new Set(held)
   const anchors = held
@@ -73,5 +64,5 @@ export function mergeSavedOrder(
   }
   appendAll(merged, unplaced)
   for (const id of current) if (!heldIds.has(id) && !savedIds.has(id)) merged.push(id)
-  return sameOrder(merged, current) ? (current as string[]) : merged
+  return merged
 }
