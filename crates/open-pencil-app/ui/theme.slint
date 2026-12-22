@@ -1,0 +1,123 @@
+// Material 3 design tokens for OpenPencil.
+//
+// Every component reads colors, type sizes, shapes, spacing, and elevation from this global so
+// switching between light, dark, and system schemes updates the whole UI reactively. The
+// `preference` is pushed from Rust (`AppState.theme-mode`), while the system scheme comes from
+// Slint's `Palette.color-scheme`, which follows the desktop's light/dark setting.
+
+import { Palette } from "std-widgets.slint";
+
+export enum ThemePreference {
+    system,
+    light,
+    dark,
+}
+
+export global Theme {
+    in property <ThemePreference> preference: ThemePreference.system;
+
+    out property <bool> dark:
+        preference == ThemePreference.dark
+        || (preference == ThemePreference.system && Palette.color-scheme == ColorScheme.dark);
+
+    // --- Color roles: primary (OpenPencil teal) ---
+    out property <brush> primary: dark ? #82d5c8 : #006a60;
+    out property <brush> on-primary: dark ? #003731 : #ffffff;
+    out property <brush> primary-container: dark ? #005047 : #9ef2e4;
+    out property <brush> on-primary-container: dark ? #9ef2e4 : #00201c;
+
+    // --- Color roles: secondary ---
+    out property <brush> secondary: dark ? #b1ccc6 : #4a635f;
+    out property <brush> on-secondary: dark ? #1c3531 : #ffffff;
+    out property <brush> secondary-container: dark ? #334b47 : #cce8e2;
+    out property <brush> on-secondary-container: dark ? #cce8e2 : #05201c;
+
+    // --- Color roles: tertiary (slides accent) ---
+    out property <brush> tertiary: dark ? #ffb77a : #8b5000;
+    out property <brush> on-tertiary: dark ? #4a2800 : #ffffff;
+    out property <brush> tertiary-container: dark ? #6a3c00 : #ffdcbe;
+    out property <brush> on-tertiary-container: dark ? #ffdcbe : #2c1600;
+
+    // --- Color roles: error ---
+    out property <brush> error: dark ? #ffb4ab : #ba1a1a;
+    out property <brush> on-error: dark ? #690005 : #ffffff;
+    out property <brush> error-container: dark ? #93000a : #ffdad6;
+    out property <brush> on-error-container: dark ? #ffdad6 : #410002;
+
+    // --- Surface roles ---
+    out property <brush> surface: dark ? #101413 : #f7faf8;
+    out property <brush> on-surface: dark ? #e0e3e1 : #191c1b;
+    out property <brush> on-surface-variant: dark ? #bfc9c6 : #3f4947;
+    out property <brush> surface-container-lowest: dark ? #0b0f0e : #ffffff;
+    out property <brush> surface-container-low: dark ? #191d1c : #f1f5f3;
+    out property <brush> surface-container: dark ? #1d2120 : #ebefed;
+    out property <brush> surface-container-high: dark ? #272b2a : #e5e9e7;
+    out property <brush> surface-container-highest: dark ? #323634 : #e0e3e1;
+    out property <brush> surface-variant: dark ? #3f4947 : #dbe5e2;
+    out property <brush> outline: dark ? #899391 : #6f7977;
+    out property <brush> outline-variant: dark ? #3f4947 : #bfc9c6;
+    out property <brush> scrim: #000000.with-alpha(0.55);
+
+    // --- Inverse roles (snackbar, tooltip) ---
+    out property <brush> inverse-surface: dark ? #e0e3e1 : #2d3130;
+    out property <brush> inverse-on-surface: dark ? #2d3130 : #eff1ef;
+    out property <brush> inverse-primary: dark ? #006a60 : #82d5c8;
+
+    // --- Editor canvas backdrop ---
+    out property <brush> canvas: dark ? #0b0f0e : #e3e8e6;
+    out property <brush> canvas-grid: dark ? #1c2321 : #d3dbd8;
+
+    // --- Document kind accents ---
+    out property <brush> kind-design: primary;
+    out property <brush> kind-board: dark ? #d3b8ff : #7a4bd1;
+    out property <brush> kind-board-container: dark ? #3b2a59 : #eadcff;
+    out property <brush> kind-slides: dark ? #ffb77a : #b4571a;
+    out property <brush> kind-slides-container: dark ? #5a3214 : #ffe3d1;
+
+    // --- State layers ---
+    out property <color> hover-layer: dark ? #ffffff.with-alpha(0.08) : #000000.with-alpha(0.07);
+    out property <color> pressed-layer: dark ? #ffffff.with-alpha(0.14) : #000000.with-alpha(0.12);
+    out property <color> focus-ring: dark ? #9ef2e4 : #006a60;
+    out property <color> success: dark ? #8ddba4 : #146c3c;
+
+    // --- Elevation (Material 3 levels 0-3) ---
+    out property <color> shadow-color: dark ? #000000.with-alpha(0.55) : #000000.with-alpha(0.16);
+    out property <length> elevation-1-y: 1px;
+    out property <length> elevation-1-blur: 3px;
+    out property <length> elevation-2-y: 2px;
+    out property <length> elevation-2-blur: 6px;
+    out property <length> elevation-3-y: 4px;
+    out property <length> elevation-3-blur: 12px;
+
+    // --- Shape (corner radii) ---
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-lg: 16px;
+    out property <length> radius-xl: 28px;
+    out property <length> radius-full: 999px;
+
+    // --- Spacing scale (4px grid) ---
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 20px;
+    out property <length> space-6: 24px;
+    out property <length> space-8: 32px;
+
+    // --- Typography scale ---
+    out property <length> text-display: 30px;
+    out property <length> text-headline: 24px;
+    out property <length> text-title-large: 20px;
+    out property <length> text-title: 16px;
+    out property <length> text-body: 14px;
+    out property <length> text-body-small: 13px;
+    out property <length> text-label: 13px;
+    out property <length> text-caption: 12px;
+    out property <length> text-overline: 11px;
+
+    // --- Motion ---
+    out property <duration> motion-fast: 120ms;
+    out property <duration> motion-normal: 180ms;
+}

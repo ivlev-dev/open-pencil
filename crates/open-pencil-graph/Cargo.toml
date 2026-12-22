@@ -1,0 +1,23 @@
+[package]
+name = "open-pencil-graph"
+version = "0.1.0"
+description = "Document model and geometry for the OpenPencil design editor."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+postcard = { workspace = true, features = ["alloc"] }
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+smallvec = { workspace = true, features = ["serde"] }
+smol_str = { workspace = true, features = ["serde"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

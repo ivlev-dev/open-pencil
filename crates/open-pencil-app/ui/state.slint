@@ -1,0 +1,157 @@
+// Host-owned application state and the callbacks the UI uses to request changes.
+//
+// Rust fills `AppState` with an already filtered, sorted, and formatted snapshot; Slint does not
+// contain catalog business logic. Every user action is forwarded through `AppActions` to the
+// `AppController`, which runs it against the store (in a worker thread in the desktop app).
+
+import {
+    ChatMessageItem,
+    DesignFilter,
+    DesignItem,
+    DocKind,
+    ElicitationFieldItem,
+    ElicitationOptionItem,
+    LayerItem,
+    PageItem,
+    ProjectItem,
+    QuestionOptionItem,
+    SortOption,
+} from "types.slint";
+import { ThemePreference } from "theme.slint";
+
+export global AppState {
+    // --- Library models ---
+    in property <[ProjectItem]> projects;
+    in property <[ProjectItem]> move-targets;
+    in property <[DesignItem]> designs;
+    in-out property <string> search-query: "";
+    in property <string> section-title: "Recent designs";
+    in property <string> section-subtitle: "";
+    in property <string> selected-project-id: "";
+    in property <bool> recent-selected: true;
+    in property <bool> has-projects: false;
+    in property <bool> search-active: false;
+    in property <DesignFilter> kind-filter: DesignFilter.all;
+    in property <SortOption> sort-option: SortOption.last-opened;
+    in property <bool> sort-descending: true;
+    in property <string> sort-label: "Last opened";
+
+    // --- Preferences and environment ---
+    in property <ThemePreference> theme-mode: ThemePreference.system;
+    in property <bool> loading: false;
+    in property <string> library-error: "";
+
+    // --- Snackbar ---
+    in property <string> status-message: "";
+    in property <bool> status-error: false;
+
+    // --- Editor session ---
+    in property <bool> editor-open: false;
+    in property <string> editor-design-id: "";
+    in property <string> editor-design-name: "";
+    in property <DocKind> editor-kind: DocKind.design;
+    in property <string> editor-project-name: "";
+
+    // --- Canvas integration point for the renderer ---
+    in property <bool> canvas-ready: false;
+    in property <image> canvas-image;
+
+    // --- Editor models and inspector ---
+    in property <[LayerItem]> layers;
+    in property <[PageItem]> pages;
+    in property <int> active-tool: 0;
+    in property <bool> can-undo: false;
+    in property <bool> can-redo: false;
+    in property <bool> editor-dirty: false;
+    in property <string> editor-zoom-label: "100%";
+    in property <string> editor-page-label: "Page 1";
+    in property <bool> has-selection: false;
+    in property <string> selection-kind-label: "";
+    in property <string> selection-opacity-label: "100%";
+    in property <bool> selection-visible: true;
+    in property <bool> selection-locked: false;
+    in-out property <string> selection-name-edit: "";
+    in-out property <string> selection-x-edit: "";
+    in-out property <string> selection-y-edit: "";
+    in-out property <string> selection-w-edit: "";
+    in-out property <string> selection-h-edit: "";
+
+    // --- AI assistant transcript and status ---
+    in property <bool> ai-connected: false;
+    in property <bool> ai-busy: false;
+    in property <string> ai-status: "Not connected";
+    in property <[ChatMessageItem]> ai-messages;
+
+    // --- Native ACP question dialog ---
+    in property <bool> question-open: false;
+    in property <int> question-kind: 0;
+    in property <string> question-title: "";
+    in property <string> question-message: "";
+    in property <string> question-detail: "";
+    in property <string> question-error: "";
+    in property <string> question-queue-label: "";
+    in property <[QuestionOptionItem]> question-options;
+    in property <[ElicitationFieldItem]> question-fields;
+    in property <[ElicitationOptionItem]> question-field-options;
+}
+
+export global AppActions {
+    callback create-project(name: string);
+    callback rename-project(id: string, name: string);
+    callback delete-project(id: string);
+    callback select-section(section: string);
+    callback search-changed(query: string);
+    callback kind-filter-changed(filter: DesignFilter);
+    callback sort-changed(sort: SortOption);
+    callback toggle-sort-direction();
+    callback theme-mode-changed(mode: ThemePreference);
+    callback create-design(name: string, kind: DocKind);
+    callback open-design(id: string);
+    callback close-editor();
+    callback rename-design(id: string, name: string);
+    callback delete-design(id: string);
+    callback move-design(id: string, target-project-id: string);
+    callback dismiss-status();
+
+    // --- Editor canvas, tools, layers, inspector and shortcuts ---
+    callback canvas-resized(width: float, height: float);
+    callback canvas-pressed(x: float, y: float, button: int);
+    callback canvas-dragged(x: float, y: float);
+    callback canvas-released(x: float, y: float, button: int);
+    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+    callback set-tool(index: int);
+    callback undo();
+    callback redo();
+    callback save-document();
+    callback duplicate-selection();
+    callback delete-selection();
+    callback select-all-nodes();
+    callback zoom-in();
+    callback zoom-out();
+    callback fit-view();
+    callback select-layer(id: string);
+    callback toggle-layer-visible(id: string);
+    callback toggle-layer-locked(id: string);
+    callback rename-selected(name: string);
+    callback set-selected-position(x: string, y: string);
+    callback set-selected-size(w: string, h: string);
+    callback toggle-selected-visible();
+    callback toggle-selected-locked();
+    callback group-selection();
+    callback ungroup-selection();
+    callback bring-selection-front();
+    callback send-selection-back();
+    callback import-design(path: string);
+
+    // --- AI assistant and ACP question dialog ---
+    callback ai-send(text: string);
+    callback ai-stop();
+    callback ai-connect();
+    callback question-answer-permission(option-id: string);
+    callback question-answer-accept();
+    callback question-answer-decline();
+    callback question-answer-cancel();
+    callback question-elicit-text(key: string, value: string);
+    callback question-elicit-bool(key: string, value: bool);
+    callback question-elicit-option(field-key: string, value: string);
+}

@@ -1,0 +1,21 @@
+[package]
+name = "open-pencil-io"
+version = "0.1.0"
+description = "Document formats, import, export, and clipboard for OpenPencil."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+open-pencil-fig.workspace = true
+open-pencil-graph.workspace = true
+serde_bytes = "0.11"
+serde_json.workspace = true
+smol_str.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

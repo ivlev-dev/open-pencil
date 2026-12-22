@@ -1,0 +1,20 @@
+[package]
+name = "open-pencil-editor"
+version = "0.1.0"
+description = "Editor state, commands, and undo history for the OpenPencil design editor."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+open-pencil-graph.workspace = true
+postcard = { workspace = true, features = ["alloc"] }
+serde.workspace = true
+serde_json.workspace = true
+smol_str.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,65 @@
+// Monochrome Lucide icons from `assets/icons`, tinted by Slint's `colorize`.
+
+import { Theme } from "theme.slint";
+
+import { IconName } from "types.slint";
+
+
+export { IconName }
+
+
+export component Icon inherits Image {
+    in property <IconName> name: IconName.Search;
+    in property <length> icon-size: 18px;
+    width: icon-size;
+    height: icon-size;
+    colorize: Theme.on-surface;
+    source: name == IconName.Search ? @image-url("assets/icons/search.svg")
+        : name == IconName.X ? @image-url("assets/icons/x.svg")
+        : name == IconName.Plus ? @image-url("assets/icons/plus.svg")
+        : name == IconName.Pencil ? @image-url("assets/icons/pencil.svg")
+        : name == IconName.Trash2 ? @image-url("assets/icons/trash-2.svg")
+        : name == IconName.Folder ? @image-url("assets/icons/folder.svg")
+        : name == IconName.FolderOpen ? @image-url("assets/icons/folder-open.svg")
+        : name == IconName.FolderPlus ? @image-url("assets/icons/folder-plus.svg")
+        : name == IconName.FolderInput ? @image-url("assets/icons/folder-input.svg")
+        : name == IconName.Clock ? @image-url("assets/icons/clock.svg")
+        : name == IconName.Sun ? @image-url("assets/icons/sun.svg")
+        : name == IconName.Moon ? @image-url("assets/icons/moon.svg")
+        : name == IconName.Monitor ? @image-url("assets/icons/monitor.svg")
+        : name == IconName.FileImage ? @image-url("assets/icons/file-image.svg")
+        : name == IconName.Presentation ? @image-url("assets/icons/presentation.svg")
+        : name == IconName.StickyNote ? @image-url("assets/icons/sticky-note.svg")
+        : name == IconName.Undo2 ? @image-url("assets/icons/undo-2.svg")
+        : name == IconName.Redo2 ? @image-url("assets/icons/redo-2.svg")
+        : name == IconName.Share ? @image-url("assets/icons/share.svg")
+        : name == IconName.Download ? @image-url("assets/icons/download.svg")
+        : name == IconName.ZoomIn ? @image-url("assets/icons/zoom-in.svg")
+        : name == IconName.Layers ? @image-url("assets/icons/layers.svg")
+        : name == IconName.Sparkles ? @image-url("assets/icons/sparkles.svg")
+        : name == IconName.Send ? @image-url("assets/icons/send.svg")
+        : name == IconName.MessageSquare ? @image-url("assets/icons/message-square.svg")
+        : name == IconName.ArrowLeft ? @image-url("assets/icons/arrow-left.svg")
+        : name == IconName.MousePointer2 ? @image-url("assets/icons/mouse-pointer-2.svg")
+        : name == IconName.Frame ? @image-url("assets/icons/frame.svg")
+        : name == IconName.Square ? @image-url("assets/icons/square.svg")
+        : name == IconName.Type ? @image-url("assets/icons/type.svg")
+        : name == IconName.PenTool ? @image-url("assets/icons/pen-tool.svg")
+        : name == IconName.Image ? @image-url("assets/icons/image.svg")
+        : name == IconName.CircleAlert ? @image-url("assets/icons/circle-alert.svg")
+        : name == IconName.Info ? @image-url("assets/icons/info.svg")
+        : name == IconName.Check ? @image-url("assets/icons/check.svg")
+        : name == IconName.Eye ? @image-url("assets/icons/eye.svg")
+        : name == IconName.Lock ? @image-url("assets/icons/lock.svg")
+        : name == IconName.PanelBottom ? @image-url("assets/icons/panel-bottom.svg")
+        : name == IconName.Bot ? @image-url("assets/icons/bot.svg")
+        : name == IconName.ArrowUp ? @image-url("assets/icons/arrow-up.svg")
+        : name == IconName.ArrowDown ? @image-url("assets/icons/arrow-down.svg")
+        : name == IconName.ArrowUpDown ? @image-url("assets/icons/arrow-up-down.svg")
+        : name == IconName.Settings ? @image-url("assets/icons/settings.svg")
+        : name == IconName.SlidersHorizontal ? @image-url("assets/icons/sliders-horizontal.svg")
+        : name == IconName.FileText ? @image-url("assets/icons/file-text.svg")
+        : name == IconName.Blocks ? @image-url("assets/icons/blocks.svg")
+        : name == IconName.Play ? @image-url("assets/icons/play.svg")
+        : @image-url("assets/icons/file-plus.svg");
+}

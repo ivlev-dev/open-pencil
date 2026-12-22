@@ -1,0 +1,20 @@
+[package]
+name = "open-pencil-protocol"
+version = "0.1.0"
+description = "Shared IPC messages between the OpenPencil app, CLI, and MCP server."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

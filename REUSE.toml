@@ -40,6 +40,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Danila Poyarkov and OpenPencil contributors"
 SPDX-License-Identifier = "MIT"
 
+# The Rust + Slint rewrite application and its crates are GPL-3.0-only.
+[[annotations]]
+path = ["crates/open-pencil-*/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Danila Poyarkov and OpenPencil contributors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
 # Mermaid's flowchart grammar, the parser generated from it, and Mermaid's text preparation,
 # copied from a pinned Mermaid release by tools/generate/mermaid-sources.
 [[annotations]]

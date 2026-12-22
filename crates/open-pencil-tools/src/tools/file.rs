@@ -1,0 +1,114 @@
+//! Document archive import and export tools.
+
+use open_pencil_io::IoRegistry;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::context::resolve_supported_format;
+use crate::policy::write_atomic;
+use crate::registry::{
+    FileAccess, ToolCategory, ToolDef, ToolPolicy, make_info, output_object, parse_args,
+};
+use crate::{ToolContext, ToolError};
+
+/// Arguments for `import_document`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportDocumentArgs {
+    /// Input document path (`.fig`, `.jam`, or `.deck`).
+    pub path: String,
+}
+
+/// Arguments for `export_document`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportDocumentArgs {
+    /// Output document path.
+    pub path: String,
+    /// Optional explicit format (`fig`, `jam`, or `deck`); inferred from the path otherwise.
+    pub format: Option<String>,
+}
+
+/// Descriptor for the `import_document` tool.
+#[must_use]
+pub fn import_document_tool() -> ToolDef {
+    ToolDef {
+        info: make_info::<ImportDocumentArgs>(
+            "import_document",
+            "Read a .fig/.jam/.deck document from an allowed path and replace the current document.",
+            ToolCategory::File,
+            ToolPolicy::mutating().with_file_access(FileAccess::Read),
+            output_object(
+                json!({
+                    "path": {"type": "string"},
+                    "name": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "page_count": {"type": "integer"},
+                    "node_count": {"type": "integer"}
+                }),
+                &["path", "name", "kind", "page_count", "node_count"],
+            ),
+        ),
+        handler: import_document,
+    }
+}
+
+fn import_document(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
+    let args: ImportDocumentArgs = parse_args("import_document", arguments)?;
+    let path = context.open_document_path(&args.path)?;
+    let document = context.document();
+    Ok(json!({
+        "path": path.display().to_string(),
+        "name": document.name(),
+        "kind": document.kind(),
+        "page_count": document.pages().len(),
+        "node_count": document.node_count(),
+    }))
+}
+
+/// Descriptor for the `export_document` tool.
+#[must_use]
+pub fn export_document_tool() -> ToolDef {
+    ToolDef {
+        info: make_info::<ExportDocumentArgs>(
+            "export_document",
+            "Serialize the current document as .fig/.jam/.deck and write it to an allowed path.",
+            ToolCategory::File,
+            ToolPolicy::mutating().with_file_access(FileAccess::Write),
+            output_object(
+                json!({
+                    "path": {"type": "string"},
+                    "format": {"type": "string"},
+                    "kind": {"type": "string"},
+                    "bytes": {"type": "integer"}
+                }),
+                &["path", "format", "kind", "bytes"],
+            ),
+        ),
+        handler: export_document,
+    }
+}
+
+fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
+    let args: ExportDocumentArgs = parse_args("export_document", arguments)?;
+    let format = resolve_supported_format(args.format.as_deref(), &args.path)?;
+    let resolved = context.path_policy().resolve_write(&args.path)?;
+    let limits = context.limits().io_limits.clone();
+    let max_output_bytes = limits.max_output_bytes;
+    let registry = IoRegistry::with_limits(limits);
+    let bytes = registry.write_document_as(context.document(), format)?;
+    let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if actual > max_output_bytes {
+        return Err(ToolError::LimitExceeded(format!(
+            "output is {actual} bytes, over the {max_output_bytes}-byte limit"
+        )));
+    }
+    write_atomic(&resolved, &bytes)?;
+    Ok(json!({
+        "path": resolved.display().to_string(),
+        "format": format.to_string(),
+        "kind": format.document_kind(),
+        "bytes": bytes.len(),
+    }))
+}

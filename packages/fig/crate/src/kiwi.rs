@@ -3,12 +3,26 @@
 //! through serde.
 
 mod de;
+pub mod encode;
+mod ser;
+pub mod value;
 
 pub use de::{Error as DecodeError, from_message, from_message_where};
+pub use encode::{EncodeError, Encoder};
+pub use ser::{to_message, to_message_named};
+pub use value::{MessageField, Value};
 
 /// A message, or a schema, ended early or holds a value its schema does not allow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Malformed;
+
+impl core::fmt::Display for Malformed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("a Kiwi value or schema is malformed")
+    }
+}
+
+impl std::error::Error for Malformed {}
 
 pub type Result<T> = core::result::Result<T, Malformed>;
 
@@ -211,7 +225,7 @@ const MAX_LOOKUP_ENTRIES: usize = 1 << 20;
 
 /// How deeply messages and structs may nest. Figma's nest a few levels; the bound keeps a
 /// damaged message from exhausting the stack.
-const MAX_DEPTH: u32 = 64;
+pub(crate) const MAX_DEPTH: u32 = 64;
 
 /// A cursor over an encoded message.
 /// Text as a TypeScript `TextDecoder` reads it: without one leading byte order mark, and with
@@ -268,6 +282,16 @@ impl<'a> Reader<'a> {
     #[inline]
     pub fn varint(&mut self) -> Result<i32> {
         let value = self.varuint()?;
+        Ok(if value & 1 == 0 {
+            (value >> 1).cast_signed()
+        } else {
+            (!(value >> 1)).cast_signed()
+        })
+    }
+
+    #[inline]
+    pub fn varint64(&mut self) -> Result<i64> {
+        let value = self.varuint64()?;
         Ok(if value & 1 == 0 {
             (value >> 1).cast_signed()
         } else {

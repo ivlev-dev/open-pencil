@@ -1,2 +1,3 @@
 - OpenCode works as a coding agent: OpenPencil starts `opencode acp`, lets you choose its `provider/model` models and Build or Plan mode, resumes its sessions, and asks before it runs any tool except OpenPencil's own.
 - `@open-pencil/fig` ships its Rust `.fig` reader as WebAssembly behind the lazy `@open-pencil/fig/crate` entry, and the `.fig` worker reports a file's page manifest from it when a caller awaits the page list.
+- A new GPL-3.0-only Rust + Slint desktop app with a local redb project library, wgpu/CPU canvas renderer, `.fig` import/export, headless CLI/MCP tools, and an OpenCode ACP client with native `question` and permission dialogs.

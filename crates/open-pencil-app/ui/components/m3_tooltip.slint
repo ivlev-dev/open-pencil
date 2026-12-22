@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+// Styled content for Slint's built-in `Tooltip`. Use it as the single child of a `Tooltip`:
+//     Tooltip { M3Tooltip { text: "Back to library"; } }
+// for custom content; simple components already wrap this inside `Tooltip`.
+export component M3Tooltip inherits Rectangle {
+    in property <string> text;
+
+    width: layout.preferred-width;
+    height: layout.preferred-height;
+    background: Theme.inverse-surface;
+    border-radius: Theme.radius-xs;
+
+    layout := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+
+        Text {
+            text: root.text;
+            color: Theme.inverse-on-surface;
+            font-size: Theme.text-caption;
+            font-weight: 500;
+        }
+    }
+}

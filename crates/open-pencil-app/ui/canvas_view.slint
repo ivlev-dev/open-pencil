@@ -1,0 +1,188 @@
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { DocKind } from "types.slint";
+
+// Central editor surface handed to the GPU renderer.
+//
+// Integration contract for the renderer stage:
+// - Rust sets `AppState.canvas-image` to the `slint::Image` wrapping the shared wgpu texture and
+//   `AppState.canvas-ready = true` once a frame is available (see `AppController::set_canvas_image`).
+// - Pointer hooks below are the input seam; replace the placeholder with real IME/gesture
+//   handling and forward `CanvasInputEvent`s to `open-pencil-editor`.
+// - Overlays can be drawn into the same texture or added as children of this component.
+export component CanvasView inherits Rectangle {
+    in property <bool> ready: false;
+    in property <image> canvas-image;
+    in property <DocKind> kind: DocKind.design;
+    in property <string> document-name: "";
+    in property <string> page-label: "Page 1";
+    in property <string> zoom-label: "100%";
+
+    callback resized(width: float, height: float);
+    callback canvas-pressed(x: float, y: float, button: int);
+    callback canvas-dragged(x: float, y: float);
+    callback canvas-released(x: float, y: float, button: int);
+    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+
+    changed width => { root.resized(root.width / 1px, root.height / 1px); }
+    changed height => { root.resized(root.width / 1px, root.height / 1px); }
+
+    background: Theme.canvas;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    max-width: 100000px;
+    max-height: 100000px;
+
+    // Rendered document texture (invisible until the renderer provides one).
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        source: root.canvas-image;
+        visible: root.ready;
+        image-fit: fill;
+    }
+
+    // Placeholder shown while the renderer is not attached yet.
+    if !root.ready : Rectangle {
+        background: transparent;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+
+            Rectangle {
+                width: 64px;
+                height: 64px;
+                border-radius: Theme.radius-lg;
+                background: Theme.surface-container;
+                border-width: 1px;
+                border-color: Theme.outline-variant;
+
+                Icon {
+                    name: root.kind == DocKind.board ? IconName.StickyNote
+                        : root.kind == DocKind.slides ? IconName.Presentation
+                        : IconName.Frame;
+                    icon-size: 30px;
+                    colorize: Theme.on-surface-variant;
+                }
+            }
+
+            Text {
+                text: "Canvas";
+                color: Theme.on-surface;
+                font-size: Theme.text-title;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Rendering the document…";
+                color: Theme.on-surface-variant;
+                font-size: Theme.text-body-small;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // Editor viewport chrome (page chip and zoom chip).
+    Rectangle {
+        x: 16px;
+        y: 16px;
+        width: page-chip.preferred-width;
+        height: 28px;
+        border-radius: Theme.radius-sm;
+        background: Theme.surface-container-high;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+
+        page-chip := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 6px;
+            alignment: center;
+            Icon {
+                name: IconName.Layers;
+                icon-size: 14px;
+                colorize: Theme.on-surface-variant;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.page-label;
+                color: Theme.on-surface;
+                font-size: Theme.text-caption;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Rectangle {
+        x: parent.width - self.width - 16px;
+        y: 16px;
+        width: zoom-chip.preferred-width;
+        height: 28px;
+        border-radius: Theme.radius-sm;
+        background: Theme.surface-container-high;
+        border-width: 1px;
+        border-color: Theme.outline-variant;
+
+        zoom-chip := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            Text {
+                text: root.zoom-label;
+                color: Theme.on-surface;
+                font-size: Theme.text-caption;
+                font-weight: 500;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    // Input seam for the editor/renderer stage.
+    touch := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: default;
+
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down {
+                root.canvas-pressed(
+                    touch.mouse-x / 1px,
+                    touch.mouse-y / 1px,
+                    ev.button == PointerEventButton.left ? 0
+                        : ev.button == PointerEventButton.middle ? 1
+                        : ev.button == PointerEventButton.right ? 2 : 3,
+                );
+            }
+            if ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel {
+                root.canvas-released(
+                    touch.mouse-x / 1px,
+                    touch.mouse-y / 1px,
+                    ev.button == PointerEventButton.left ? 0
+                        : ev.button == PointerEventButton.middle ? 1
+                        : ev.button == PointerEventButton.right ? 2 : 3,
+                );
+            }
+        }
+
+        moved => {
+            root.canvas-dragged(touch.mouse-x / 1px, touch.mouse-y / 1px);
+        }
+
+        scroll-event(ev) => {
+            root.canvas-scrolled(
+                touch.mouse-x / 1px,
+                touch.mouse-y / 1px,
+                ev.delta-x / 1px,
+                ev.delta-y / 1px,
+            );
+            return accept;
+        }
+    }
+}

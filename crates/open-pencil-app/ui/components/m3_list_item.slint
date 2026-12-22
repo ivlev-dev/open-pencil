@@ -1,0 +1,130 @@
+import { Theme } from "../theme.slint";
+import { M3Tooltip } from "m3_tooltip.slint";
+import { Icon, IconName } from "../icons.slint";
+
+// Material 3 list item used by the project sidebar and editor panels. Up to two trailing icon
+// actions are supported so a project row can offer rename and delete directly.
+export component M3ListItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <bool> has-icon: true;
+    in property <IconName> icon: IconName.Folder;
+    in property <bool> active: false;
+    in property <bool> has-trailing: false;
+    in property <IconName> trailing-icon: IconName.Pencil;
+    in property <string> trailing-label: "Rename";
+    in property <bool> has-secondary-trailing: false;
+    in property <IconName> secondary-trailing-icon: IconName.Trash2;
+    in property <string> secondary-trailing-label: "Delete";
+    in property <bool> secondary-destructive: true;
+    in property <bool> enabled: true;
+    in property <length> item-height: 44px;
+    in property <int> indent: 0;
+    callback clicked();
+    callback trailing-clicked();
+    callback secondary-trailing-clicked();
+
+    property <length> trailing-width:
+        (root.has-trailing ? 32px : 0px) + (root.has-secondary-trailing ? 32px : 0px);
+
+    height: item-height;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.title;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    background:
+        root.active ? Theme.secondary-container
+        : row-ta.has-hover ? Theme.hover-layer
+        : transparent;
+    border-radius: Theme.radius-md;
+    opacity: root.enabled ? 1.0 : 0.38;
+
+    HorizontalLayout {
+        padding-left: 10px + root.indent * 16px;
+        padding-right: root.trailing-width > 0px ? 4px : 10px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        if root.has-icon : Icon {
+            name: root.icon;
+            icon-size: 18px;
+            colorize: root.active ? Theme.on-secondary-container : Theme.on-surface-variant;
+            vertical-alignment: center;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 0px;
+
+            Text {
+                text: root.title;
+                font-size: Theme.text-body;
+                font-weight: root.active ? 600 : 500;
+                color: root.active ? Theme.on-secondary-container : Theme.on-surface;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                font-size: Theme.text-caption;
+                color: root.active
+                    ? Theme.on-secondary-container.with-alpha(0.8)
+                    : Theme.on-surface-variant;
+                overflow: elide;
+            }
+        }
+
+        if root.has-trailing : Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: trailing-ta.has-hover ? Theme.hover-layer : transparent;
+            accessible-role: AccessibleRole.button;
+            accessible-label: root.trailing-label;
+            accessible-action-default => { root.trailing-clicked(); }
+
+            Icon {
+                name: root.trailing-icon;
+                icon-size: 15px;
+                colorize: root.active ? Theme.on-secondary-container : Theme.on-surface-variant;
+            }
+            trailing-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.trailing-clicked(); }
+                Tooltip { M3Tooltip { text: root.trailing-label; } }
+            }
+        }
+
+        if root.has-secondary-trailing : Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: 15px;
+            background: secondary-trailing-ta.has-hover ? Theme.hover-layer : transparent;
+            accessible-role: AccessibleRole.button;
+            accessible-label: root.secondary-trailing-label;
+            accessible-action-default => { root.secondary-trailing-clicked(); }
+
+            Icon {
+                name: root.secondary-trailing-icon;
+                icon-size: 15px;
+                colorize: root.secondary-destructive ? Theme.error : Theme.on-surface-variant;
+            }
+            secondary-trailing-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.secondary-trailing-clicked(); }
+                Tooltip { M3Tooltip { text: root.secondary-trailing-label; } }
+            }
+        }
+    }
+
+    row-ta := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width - root.trailing-width;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

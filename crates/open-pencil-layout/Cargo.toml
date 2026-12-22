@@ -1,0 +1,17 @@
+[package]
+name = "open-pencil-layout"
+version = "0.1.0"
+description = "Auto layout for the OpenPencil design editor, built on Taffy."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+taffy = { workspace = true }
+open-pencil-text = { workspace = true }
+thiserror = { workspace = true }

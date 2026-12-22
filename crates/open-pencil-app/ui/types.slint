@@ -1,0 +1,155 @@
+// Shared data types crossing the Rust <-> Slint boundary.
+
+export enum IconName {
+    Search,
+    X,
+    Plus,
+    Pencil,
+    Trash2,
+    Folder,
+    FolderOpen,
+    FolderPlus,
+    FolderInput,
+    Clock,
+    Sun,
+    Moon,
+    Monitor,
+    FileImage,
+    Presentation,
+    StickyNote,
+    Undo2,
+    Redo2,
+    Share,
+    Download,
+    ZoomIn,
+    Layers,
+    Sparkles,
+    Send,
+    MessageSquare,
+    ArrowLeft,
+    MousePointer2,
+    Frame,
+    Square,
+    Type,
+    PenTool,
+    Image,
+    CircleAlert,
+    Info,
+    Check,
+    Eye,
+    Lock,
+    PanelBottom,
+    Bot,
+    ArrowUp,
+    ArrowDown,
+    ArrowUpDown,
+    Settings,
+    SlidersHorizontal,
+    FileText,
+    Blocks,
+    Play,
+    FilePlus,
+}
+
+
+export enum DocKind {
+    design,
+    board,
+    slides,
+}
+
+export enum DesignFilter {
+    all,
+    design,
+    board,
+    slides,
+}
+
+export enum SortOption {
+    name,
+    created,
+    updated,
+    last-opened,
+}
+
+export struct ProjectItem {
+    id: string,
+    name: string,
+    count: int,
+    updated-label: string,
+    active: bool,
+}
+
+export struct DesignItem {
+    id: string,
+    name: string,
+    kind: DocKind,
+    kind-label: string,
+    project-id: string,
+    project-name: string,
+    updated-label: string,
+    size-label: string,
+    active: bool,
+}
+
+export struct TabItem {
+    label: string,
+}
+
+export struct MenuItem {
+    label: string,
+    icon: IconName,
+    destructive: bool,
+    enabled: bool,
+    selected: bool,
+}
+
+
+
+export struct LayerItem {
+    id: string,
+    name: string,
+    depth: int,
+    icon: IconName,
+    selected: bool,
+    visible: bool,
+    locked: bool,
+    is-page: bool,
+}
+
+export struct PageItem {
+    id: string,
+    name: string,
+    active: bool,
+}
+
+export struct ChatMessageItem {
+    role: int,
+    text: string,
+}
+
+export struct QuestionOptionItem {
+    option-id: string,
+    label: string,
+    kind-label: string,
+    reject: bool,
+}
+
+export struct ElicitationFieldItem {
+    key: string,
+    label: string,
+    description: string,
+    kind: int,
+    required: bool,
+    secret: bool,
+    value: string,
+    bool-value: bool,
+    placeholder: string,
+}
+
+export struct ElicitationOptionItem {
+    field-key: string,
+    value: string,
+    label: string,
+    selected: bool,
+}

@@ -1,8 +1,9 @@
 # open-pencil-fig
 
-Reads Figma `.fig` files without a design editor: the canvas inside the archive, an index over
-its Kiwi records that leaves their fields encoded, pages with their component instances expanded
-into the layers they show, and each layer's field values.
+Reads and writes Figma `.fig`, `.jam`, and `.deck` files without a design editor: the canvas
+inside the archive, an index over its Kiwi records that leaves their fields encoded, pages with
+their component instances expanded into the layers they show, each layer's field values, and the
+Kiwi encoder and archive writer.
 
 Records decode through serde into Rust types generated from Figma's Kiwi schema
 (`open_pencil_fig::model`), and a layer's fields are a typed `NodeChange`, read through its
@@ -40,8 +41,61 @@ and a record takes the fields of the styles it names, or shows detached from one
 Component loops are repaired across the document as Figma repairs them, deciding in saved order
 which instance of a loop is left out.
 
+
+## Writing
+
+The crate can encode Kiwi values back to bytes and pack a complete `.fig`/`.jam`/`.deck` ZIP
+archive. It has no `unsafe` code and no panics on invalid values: every failure is a `Result`.
+
+```rust,no_run
+use open_pencil_fig::{Compression, FigArchive, Schema, kiwi};
+
+let bytes = std::fs::read("design.fig")?;
+// Read the archive's parts: deflated schema, binary schema, message, thumbnail, meta.json,
+// images, and videos. A bare legacy canvas is read too.
+let archive = FigArchive::read(&bytes)?;
+let schema = Schema::parse(&archive.schema)?;
+let message_definition = schema.definition("Message").expect("a Figma schema has Message");
+
+// Dynamic round-trip: decode the whole message into ordered fields, keeping every field the
+// schema declares (including fields the typed model does not cover) and raw enum numbers.
+let value = kiwi::value::decode_message(&schema, message_definition, &archive.message)?;
+let reencoded = kiwi::value::encode_message(&schema, message_definition, &value)?;
+
+// Or encode a typed `Serialize` value whose shape follows the schema (for example a
+// `model::NodeChange`, or a custom message struct):
+// let encoded = kiwi::to_message_named(&schema, "NodeChange", &node_change)?;
+
+let mut rewritten = archive;
+rewritten.message = reencoded;
+let written = rewritten.write_with(Compression::Zstd)?; // level 3, Figma's default
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`Schema::encode` writes the binary schema (`archive.schema_deflated` is preserved on write when
+non-empty). `container::write_canvas` builds a bare canvas for any `Kind` and compression
+(`Compression::Zstd`, `Compression::ZstdLevel(-7..=4)`, or `Compression::Deflate`), and
+`write_fig_archive` is the free-function form of `FigArchive::write_with`.
+
+Boundaries of the writer:
+
+- The typed serializer writes message fields in schema order; `kiwi::Value` preserves the wire
+  order of a decoded message. A message field id the schema does not declare is rejected on read
+  and write (`Error::Message` / `EncodeError::UnknownField`).
+- Unknown enum numbers round-trip through `kiwi::Value::Enum(u32)`. The generated model's
+  `Unlisted` variant carries only a name, so it encodes only a member the schema names.
+- The writer builds the archive in memory; it does not stream large images or patch records in
+  place. The archive writer writes `canvas.fig`, `thumbnail.png`, `meta.json`, `images/`, and
+  `videos/`, rejects duplicate or unsafe asset names, and deflates `meta.json` like Figma does.
+- `meta.json` is passed through as text and `thumbnail.png` as bytes; they are not generated or
+  validated here. Converting to or from a scene graph stays outside this crate.
+- Zstandard encoding uses `zrip-encode`, which supports levels `-7..=4`; Figma's default save
+  level 3 is used when no level is given. Compression happens on the message chunk only, as in
+  the TypeScript writer; the schema chunk is raw deflate.
+
 The `exports` feature adds the raw functions a WebAssembly host calls; leave it off when
-depending on the crate.
+depending on the crate. The writer is always compiled, including in the WebAssembly build.
+
 
 ## License
 

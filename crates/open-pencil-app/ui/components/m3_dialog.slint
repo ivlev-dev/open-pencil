@@ -1,0 +1,88 @@
+import { Theme } from "../theme.slint";
+import { M3Button, ButtonVariant } from "m3_button.slint";
+
+// Modal Material 3 dialog. Put custom body content (for example an M3TextField) as children; the
+// component adds the scrim, surface, title, optional message, and cancel/confirm actions.
+export component M3Dialog inherits Rectangle {
+    in-out property <bool> open: false;
+    in property <string> title;
+    in property <string> message: "";
+    in property <string> confirm-label: "Confirm";
+    in property <string> cancel-label: "Cancel";
+    in property <bool> destructive: false;
+    in property <bool> show-cancel: true;
+    in property <bool> show-confirm: true;
+    callback confirmed();
+    callback cancelled();
+
+    visible: root.open;
+    background: transparent;
+
+    // Click anywhere outside the card to cancel.
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.cancelled(); }
+    }
+
+    Rectangle {
+        background: Theme.scrim;
+        animate opacity { duration: Theme.motion-normal; }
+    }
+
+    card := Rectangle {
+        width: min(440px, root.width - 48px);
+        height: card-layout.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        background: Theme.surface-container-high;
+        drop-shadow-color: Theme.shadow-color;
+        drop-shadow-offset-y: Theme.elevation-3-y;
+        drop-shadow-blur: Theme.elevation-3-blur;
+
+        // Swallow clicks on the card body so they do not dismiss the dialog.
+        TouchArea {
+            clicked => {}
+        }
+
+        card-layout := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+
+            Text {
+                text: root.title;
+                font-size: Theme.text-title-large;
+                font-weight: 600;
+                color: Theme.on-surface;
+                wrap: word-wrap;
+            }
+
+            if root.message != "" : Text {
+                text: root.message;
+                font-size: Theme.text-body;
+                color: Theme.on-surface-variant;
+                wrap: word-wrap;
+            }
+
+            @children
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                if root.show-cancel : M3Button {
+                    label: root.cancel-label;
+                    variant: ButtonVariant.text;
+                    clicked => { root.cancelled(); }
+                }
+
+                if root.show-confirm : M3Button {
+                    label: root.confirm-label;
+                    variant: ButtonVariant.filled;
+                    destructive: root.destructive;
+                    clicked => { root.confirmed(); }
+                }
+            }
+        }
+    }
+}

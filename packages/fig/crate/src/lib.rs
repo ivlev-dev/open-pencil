@@ -1,6 +1,9 @@
-//! Reads Figma `.fig` files: the canvas inside the archive, its Kiwi message indexed without
-//! decoding it, pages with their instances expanded into occurrences that refer to the records
-//! they place, and the field values each occurrence ends up with.
+//! Reads and writes Figma `.fig`/`.jam`/`.deck` files: the canvas inside the archive, its Kiwi
+//! message indexed without decoding it, pages with their instances expanded into occurrences that
+//! refer to the records they place, and the field values each occurrence ends up with. The writer
+//! encodes Kiwi values and messages (`kiwi::Encoder`, `kiwi::to_message`, `kiwi::value`), packs
+//! canvases (`container::write_canvas`), and reads and writes complete archives
+//! (`FigArchive`, `write_fig_archive`).
 //!
 //! This follows the TypeScript reader in `OpenPencil`'s `packages/fig/src/document/` and
 //! `packages/fig/src/instance-overrides/`, which stays the reference: `packages/fig/tests/crate/`
@@ -20,6 +23,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod archive;
 pub mod container;
 pub mod expand;
 pub mod index;
@@ -33,10 +37,14 @@ pub mod properties;
 #[cfg(all(target_arch = "wasm32", feature = "exports"))]
 mod wasm;
 
-pub use container::{Canvas, Kind};
+pub use archive::{ArchiveAsset, FigArchive, write_fig_archive};
+pub use container::{
+    Canvas, Compression, FIG_KIWI_DEFAULT_VERSION, FIG_ZSTD_DEFAULT_LEVEL, Kind, WriteError,
+    write_canvas,
+};
 pub use expand::Expansion;
 pub use index::Index;
-pub use kiwi::Schema;
+pub use kiwi::{EncodeError, Encoder, MessageField, Schema, Value, to_message, to_message_named};
 pub use manifest::Page;
 pub use properties::Properties;
 

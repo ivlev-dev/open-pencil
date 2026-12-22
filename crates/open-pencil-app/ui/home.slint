@@ -1,0 +1,843 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, ThemePreference } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { AppActions, AppState } from "state.slint";
+import { DesignFilter, DocKind, MenuItem, SortOption } from "types.slint";
+import { M3Button, ButtonVariant } from "components/m3_button.slint";
+import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
+import { M3TextField } from "components/m3_text_field.slint";
+import { M3Chip } from "components/m3_chip.slint";
+import { M3ListItem } from "components/m3_list_item.slint";
+import { M3Dialog } from "components/m3_dialog.slint";
+import { M3Menu } from "components/m3_menu.slint";
+import { DesignCard } from "components/design_card.slint";
+
+// Home / library screen: project sidebar + recent/project design grid with search, filters,
+// sorting, dialogs, and theme selection.
+export component HomeView inherits Rectangle {
+    // Dialog routing: 0 none, 1 create project, 2 create design, 3 rename project,
+    // 4 delete project, 5 rename design, 6 delete design, 7 move design.
+    property <int> dialog: 0;
+    property <string> dialog-id;
+    property <string> dialog-name;
+    property <DocKind> create-kind: DocKind.design;
+    property <bool> sort-menu-open: false;
+    property <string> import-path: "";
+
+    property <bool> showing-project:
+        !AppState.recent-selected && AppState.selected-project-id != "";
+    property <bool> is-search-empty: AppState.search-query != "";
+
+    property <[MenuItem]> sort-menu-items: [
+        {
+            label: "Name",
+            icon: IconName.FileText,
+            destructive: false,
+            enabled: true,
+            selected: AppState.sort-option == SortOption.name,
+        },
+        {
+            label: "Last opened",
+            icon: IconName.Clock,
+            destructive: false,
+            enabled: true,
+            selected: AppState.sort-option == SortOption.last-opened,
+        },
+        {
+            label: "Last updated",
+            icon: IconName.Pencil,
+            destructive: false,
+            enabled: true,
+            selected: AppState.sort-option == SortOption.updated,
+        },
+        {
+            label: "Created",
+            icon: IconName.FilePlus,
+            destructive: false,
+            enabled: true,
+            selected: AppState.sort-option == SortOption.created,
+        },
+    ];
+
+    function open-create-project() {
+        root.dialog-id = "";
+        root.dialog-name = "Untitled project";
+        root.dialog = 1;
+    }
+
+    function open-create-design() {
+        root.dialog-id = "";
+        root.dialog-name = "Untitled design";
+        root.create-kind = DocKind.design;
+        root.dialog = 2;
+    }
+
+    function open-rename-project(id: string, name: string) {
+        root.dialog-id = id;
+        root.dialog-name = name;
+        root.dialog = 3;
+    }
+
+    function open-delete-project(id: string, name: string) {
+        root.dialog-id = id;
+        root.dialog-name = name;
+        root.dialog = 4;
+    }
+
+    function open-rename-design(id: string, name: string) {
+        root.dialog-id = id;
+        root.dialog-name = name;
+        root.dialog = 5;
+    }
+
+    function open-delete-design(id: string, name: string) {
+        root.dialog-id = id;
+        root.dialog-name = name;
+        root.dialog = 6;
+    }
+
+    function open-move-design(id: string, name: string) {
+        root.dialog-id = id;
+        root.dialog-name = name;
+        root.dialog = 7;
+    }
+
+    background: Theme.surface;
+
+    HorizontalLayout {
+        spacing: 0;
+
+        // ======================= Sidebar =======================
+        Rectangle {
+            width: 272px;
+            background: Theme.surface-container-low;
+
+            VerticalLayout {
+                spacing: 0;
+
+                // Brand header
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    padding-top: 18px;
+                    padding-bottom: 14px;
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+
+                    Image {
+                        source: @image-url("assets/brand-mark.svg");
+                        width: 30px;
+                        height: 30px;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        spacing: 0px;
+                        Text {
+                            text: "OpenPencil";
+                            color: Theme.on-surface;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "Library";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-caption;
+                        }
+                    }
+                }
+
+                // Search across projects and designs
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-bottom: 12px;
+                    M3TextField {
+                        horizontal-stretch: 1;
+                        placeholder: "Search projects and designs";
+                        has-leading-icon: true;
+                        leading-icon: IconName.Search;
+                        text <=> AppState.search-query;
+                        edited(text) => { AppActions.search-changed(text); }
+                    }
+                }
+
+                // Recent designs
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-bottom: 8px;
+                    M3ListItem {
+                        horizontal-stretch: 1;
+                        title: "Recent designs";
+                        icon: IconName.Clock;
+                        active: AppState.recent-selected;
+                        clicked => {
+                            root.dialog = 0;
+                            AppActions.select-section("");
+                        }
+                    }
+                }
+
+                // Projects heading
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 4px;
+                    cross-axis-alignment: center;
+                    spacing: 4px;
+
+                    Text {
+                        text: "PROJECTS";
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-overline;
+                        font-weight: 700;
+                        letter-spacing: 0.8px;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    M3IconButton {
+                        icon: IconName.FolderPlus;
+                        label: "New project";
+                        button-size: 30px;
+                        icon-size: 17px;
+                        clicked => { root.open-create-project(); }
+                    }
+                }
+
+                // Project list
+                ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-bottom: 8px;
+                        spacing: 2px;
+                        alignment: start;
+
+                        if AppState.projects.length == 0 : VerticalLayout {
+                            padding: 12px;
+                            spacing: 4px;
+                            Text {
+                                text: AppState.has-projects ? "No matching projects" : "No projects yet";
+                                color: Theme.on-surface;
+                                font-size: Theme.text-body;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: AppState.has-projects
+                                    ? "Try a different search."
+                                    : "Create a project to organize your designs.";
+                                color: Theme.on-surface-variant;
+                                font-size: Theme.text-caption;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        for project in AppState.projects : M3ListItem {
+                            title: project.name;
+                            subtitle: "\{project.count} \{project.count == 1 ? "design" : "designs"}";
+                            icon: project.active ? IconName.FolderOpen : IconName.Folder;
+                            active: project.active;
+                            has-trailing: true;
+                            trailing-icon: IconName.Pencil;
+                            trailing-label: "Rename project";
+                            has-secondary-trailing: true;
+                            secondary-trailing-icon: IconName.Trash2;
+                            secondary-trailing-label: "Delete project";
+                            clicked => { AppActions.select-section(project.id); }
+                            trailing-clicked => { root.open-rename-project(project.id, project.name); }
+                            secondary-trailing-clicked => { root.open-delete-project(project.id, project.name); }
+                        }
+                    }
+                }
+
+                // Divider
+                Rectangle {
+                    height: 1px;
+                    background: Theme.outline-variant;
+                }
+
+                // Theme switch
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 4px;
+                    cross-axis-alignment: center;
+
+                    Text {
+                        text: "Theme";
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-caption;
+                        font-weight: 500;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    M3IconButton {
+                        icon: IconName.Sun;
+                        label: "Light theme";
+                        selected: AppState.theme-mode == ThemePreference.light;
+                        variant: IconButtonVariant.standard;
+                        button-size: 32px;
+                        icon-size: 16px;
+                        clicked => { AppActions.theme-mode-changed(ThemePreference.light); }
+                    }
+                    M3IconButton {
+                        icon: IconName.Monitor;
+                        label: "System theme";
+                        selected: AppState.theme-mode == ThemePreference.system;
+                        variant: IconButtonVariant.standard;
+                        button-size: 32px;
+                        icon-size: 16px;
+                        clicked => { AppActions.theme-mode-changed(ThemePreference.system); }
+                    }
+                    M3IconButton {
+                        icon: IconName.Moon;
+                        label: "Dark theme";
+                        selected: AppState.theme-mode == ThemePreference.dark;
+                        variant: IconButtonVariant.standard;
+                        button-size: 32px;
+                        icon-size: 16px;
+                        clicked => { AppActions.theme-mode-changed(ThemePreference.dark); }
+                    }
+                }
+            }
+
+            // 1px right divider
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0;
+                width: 1px;
+                height: 100%;
+                background: Theme.outline-variant;
+            }
+        }
+
+        // ======================= Main area =======================
+        Rectangle {
+            horizontal-stretch: 1;
+            background: Theme.surface;
+
+            VerticalLayout {
+                spacing: 0;
+
+                // Header: title, subtitle, primary action
+                HorizontalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 24px;
+                    padding-bottom: 14px;
+                    spacing: 16px;
+                    cross-axis-alignment: center;
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+
+                        Text {
+                            text: AppState.section-title;
+                            color: Theme.on-surface;
+                            font-size: Theme.text-display;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: AppState.section-subtitle;
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-body;
+                            overflow: elide;
+                        }
+                    }
+
+                    M3Button {
+                        label: "Import";
+                        has-icon: true;
+                        icon: IconName.FolderInput;
+                        variant: ButtonVariant.outlined;
+                        clicked => {
+                            root.import-path = "";
+                            root.dialog = 8;
+                        }
+                    }
+
+                    M3Button {
+                        label: "New design";
+                        has-icon: true;
+                        icon: IconName.Plus;
+                        variant: ButtonVariant.filled;
+                        clicked => { root.open-create-design(); }
+                    }
+                }
+
+                // Toolbar: kind filter chips + sort
+                HorizontalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+
+                    M3Chip {
+                        label: "All";
+                        selected: AppState.kind-filter == DesignFilter.all;
+                        clicked => { AppActions.kind-filter-changed(DesignFilter.all); }
+                    }
+                    M3Chip {
+                        label: "Design";
+                        has-icon: true;
+                        icon: IconName.PenTool;
+                        selected: AppState.kind-filter == DesignFilter.design;
+                        clicked => { AppActions.kind-filter-changed(DesignFilter.design); }
+                    }
+                    M3Chip {
+                        label: "Board";
+                        has-icon: true;
+                        icon: IconName.StickyNote;
+                        selected: AppState.kind-filter == DesignFilter.board;
+                        clicked => { AppActions.kind-filter-changed(DesignFilter.board); }
+                    }
+                    M3Chip {
+                        label: "Slides";
+                        has-icon: true;
+                        icon: IconName.Presentation;
+                        selected: AppState.kind-filter == DesignFilter.slides;
+                        clicked => { AppActions.kind-filter-changed(DesignFilter.slides); }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    sort-button := M3Button {
+                        label: "Sort: \{AppState.sort-label}";
+                        has-icon: true;
+                        icon: IconName.ArrowUpDown;
+                        variant: ButtonVariant.outlined;
+                        clicked => { root.sort-menu-open = !root.sort-menu-open; }
+                    }
+
+                    M3IconButton {
+                        icon: AppState.sort-descending ? IconName.ArrowDown : IconName.ArrowUp;
+                        label: AppState.sort-descending ? "Sort descending" : "Sort ascending";
+                        variant: IconButtonVariant.outlined;
+                        clicked => { AppActions.toggle-sort-direction(); }
+                    }
+                }
+
+                // Content
+                if AppState.library-error != "" : Rectangle {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    background: transparent;
+
+                    VerticalLayout {
+                        alignment: center;
+                        padding: 32px;
+                        spacing: 10px;
+
+                        Icon {
+                            name: IconName.CircleAlert;
+                            icon-size: 40px;
+                            colorize: Theme.error;
+                        }
+                        Text {
+                            text: "Library unavailable";
+                            color: Theme.on-surface;
+                            font-size: Theme.text-title;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: AppState.library-error;
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-body;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if AppState.library-error == "" && AppState.loading : Rectangle {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    background: transparent;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Text {
+                            text: "Opening library…";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-body;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+                if AppState.library-error == "" && !AppState.loading && AppState.designs.length == 0 : Rectangle {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    background: transparent;
+
+                    VerticalLayout {
+                        alignment: center;
+                        padding: 32px;
+                        spacing: 12px;
+
+                        Rectangle {
+                            width: 72px;
+                            height: 72px;
+                            border-radius: 36px;
+                            background: Theme.surface-container;
+                            border-width: 1px;
+                            border-color: Theme.outline-variant;
+
+                            Icon {
+                                name: AppState.search-active ? IconName.Search
+                                    : root.showing-project ? IconName.FolderOpen
+                                    : IconName.FileImage;
+                                icon-size: 30px;
+                                colorize: Theme.on-surface-variant;
+                            }
+                        }
+
+                        Text {
+                            text: AppState.search-active ? "No designs match your search"
+                                : root.showing-project ? "No designs here yet"
+                                : "Start your library";
+                            color: Theme.on-surface;
+                            font-size: Theme.text-title-large;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+
+                        Text {
+                            text: AppState.search-active
+                                ? "Try a different name, or clear the search to see everything."
+                                : root.showing-project
+                                    ? "Create a design, board, or slides deck in this project."
+                                    : "Create a design to get started. It will live in your local library.";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-body;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: center;
+                            if AppState.search-active : M3Button {
+                                label: "Clear search";
+                                variant: ButtonVariant.outlined;
+                                has-icon: true;
+                                icon: IconName.X;
+                                clicked => {
+                                    AppState.search-query = "";
+                                    AppActions.search-changed("");
+                                }
+                            }
+                            if !AppState.search-active : M3Button {
+                                label: "New design";
+                                variant: ButtonVariant.filled;
+                                has-icon: true;
+                                icon: IconName.Plus;
+                                clicked => { root.open-create-design(); }
+                            }
+                        }
+                    }
+                }
+                if AppState.library-error == "" && !AppState.loading && AppState.designs.length > 0 : ScrollView {
+                    horizontal-stretch: 1;
+                    vertical-stretch: 1;
+                    horizontal-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-top: 8px;
+                        padding-bottom: 32px;
+                        alignment: start;
+
+                        FlexboxLayout {
+                            spacing: 16px;
+
+                            for design in AppState.designs : DesignCard {
+                                item: design;
+                                open => { AppActions.open-design(design.id); }
+                                rename => { root.open-rename-design(design.id, design.name); }
+                                delete => { root.open-delete-design(design.id, design.name); }
+                                move => { root.open-move-design(design.id, design.name); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ======================= Sort menu overlay =======================
+    if root.sort-menu-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+
+        TouchArea {
+            mouse-cursor: default;
+            clicked => { root.sort-menu-open = false; }
+        }
+
+        M3Menu {
+            x: min(
+                max(8px, sort-button.absolute-position.x - root.absolute-position.x),
+                root.width - self.width - 8px,
+            );
+            y: sort-button.absolute-position.y - root.absolute-position.y
+                + sort-button.height + 4px;
+            menu-width: 210px;
+            items: root.sort-menu-items;
+            selected(index) => {
+                root.sort-menu-open = false;
+                if index == 0 { AppActions.sort-changed(SortOption.name); }
+                if index == 1 { AppActions.sort-changed(SortOption.last-opened); }
+                if index == 2 { AppActions.sort-changed(SortOption.updated); }
+                if index == 3 { AppActions.sort-changed(SortOption.created); }
+            }
+        }
+    }
+
+    // ======================= Dialogs =======================
+
+    // Create project
+    M3Dialog {
+        open: root.dialog == 1;
+        title: "New project";
+        message: "Projects group related designs in your local library.";
+        confirm-label: "Create project";
+        cancel-label: "Cancel";
+        confirmed => {
+            AppActions.create-project(root.dialog-name);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+
+        M3TextField {
+            placeholder: "Project name";
+            text <=> root.dialog-name;
+            accepted(text) => {
+                AppActions.create-project(text);
+                root.dialog = 0;
+            }
+        }
+    }
+
+    // Create design (name + kind)
+    M3Dialog {
+        open: root.dialog == 2;
+        title: "New design";
+        message: AppState.has-projects
+            ? "Choose a name and a document kind."
+            : "Choose a name and a document kind. A new project will be created for it.";
+        confirm-label: "Create design";
+        cancel-label: "Cancel";
+        confirmed => {
+            AppActions.create-design(root.dialog-name, root.create-kind);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+
+        VerticalLayout {
+            spacing: 14px;
+
+            M3TextField {
+                placeholder: "Design name";
+                text <=> root.dialog-name;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                M3Chip {
+                    label: "Design";
+                    has-icon: true;
+                    icon: IconName.PenTool;
+                    selected: root.create-kind == DocKind.design;
+                    clicked => {
+                        root.create-kind = DocKind.design;
+                        if root.dialog-name == "Untitled design"
+                            || root.dialog-name == "Untitled board"
+                            || root.dialog-name == "Untitled slides" {
+                            root.dialog-name = "Untitled design";
+                        }
+                    }
+                }
+                M3Chip {
+                    label: "Board";
+                    has-icon: true;
+                    icon: IconName.StickyNote;
+                    selected: root.create-kind == DocKind.board;
+                    clicked => {
+                        root.create-kind = DocKind.board;
+                        if root.dialog-name == "Untitled design"
+                            || root.dialog-name == "Untitled board"
+                            || root.dialog-name == "Untitled slides" {
+                            root.dialog-name = "Untitled board";
+                        }
+                    }
+                }
+                M3Chip {
+                    label: "Slides";
+                    has-icon: true;
+                    icon: IconName.Presentation;
+                    selected: root.create-kind == DocKind.slides;
+                    clicked => {
+                        root.create-kind = DocKind.slides;
+                        if root.dialog-name == "Untitled design"
+                            || root.dialog-name == "Untitled board"
+                            || root.dialog-name == "Untitled slides" {
+                            root.dialog-name = "Untitled slides";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Rename project
+    M3Dialog {
+        open: root.dialog == 3;
+        title: "Rename project";
+        confirm-label: "Rename";
+        cancel-label: "Cancel";
+        confirmed => {
+            AppActions.rename-project(root.dialog-id, root.dialog-name);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+
+        M3TextField {
+            placeholder: "Project name";
+            text <=> root.dialog-name;
+            accepted(text) => {
+                AppActions.rename-project(root.dialog-id, text);
+                root.dialog = 0;
+            }
+        }
+    }
+
+    // Delete project confirmation
+    M3Dialog {
+        open: root.dialog == 4;
+        title: "Delete project";
+        message: "Delete “\{root.dialog-name}” and all designs inside it? This cannot be undone.";
+        confirm-label: "Delete project";
+        cancel-label: "Cancel";
+        destructive: true;
+        confirmed => {
+            AppActions.delete-project(root.dialog-id);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+    }
+
+    // Rename design
+    M3Dialog {
+        open: root.dialog == 5;
+        title: "Rename design";
+        confirm-label: "Rename";
+        cancel-label: "Cancel";
+        confirmed => {
+            AppActions.rename-design(root.dialog-id, root.dialog-name);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+
+        M3TextField {
+            placeholder: "Design name";
+            text <=> root.dialog-name;
+            accepted(text) => {
+                AppActions.rename-design(root.dialog-id, text);
+                root.dialog = 0;
+            }
+        }
+    }
+
+    // Delete design confirmation
+    M3Dialog {
+        open: root.dialog == 6;
+        title: "Delete design";
+        message: "Delete “\{root.dialog-name}”? The document file will be removed permanently.";
+        confirm-label: "Delete design";
+        cancel-label: "Cancel";
+        destructive: true;
+        confirmed => {
+            AppActions.delete-design(root.dialog-id);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+    }
+
+    // Move design to another project
+    M3Dialog {
+        open: root.dialog == 7;
+        title: "Move design";
+        message: "Choose a project for “\{root.dialog-name}”.";
+        cancel-label: "Cancel";
+        show-confirm: false;
+        cancelled => { root.dialog = 0; }
+
+        if AppState.move-targets.length == 0 : Text {
+            text: "Create another project first to move this design.";
+            color: Theme.on-surface-variant;
+            font-size: Theme.text-body;
+            wrap: word-wrap;
+        }
+        if AppState.move-targets.length > 0 : ScrollView {
+            height: min(240px, max(48px, AppState.move-targets.length * 48px));
+            horizontal-scrollbar-policy: always-off;
+
+            VerticalLayout {
+                spacing: 2px;
+                alignment: start;
+                for target in AppState.move-targets : M3ListItem {
+                    title: target.name;
+                    subtitle: "\{target.count} \{target.count == 1 ? "design" : "designs"}";
+                    icon: IconName.Folder;
+                    clicked => {
+                        AppActions.move-design(root.dialog-id, target.id);
+                        root.dialog = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // Import an existing .fig/.jam/.deck file into the library.
+    M3Dialog {
+        open: root.dialog == 8;
+        title: "Import design";
+        message: "Enter the path of a .fig, .jam, or .deck file to import into this project.";
+        confirm-label: "Import design";
+        cancel-label: "Cancel";
+        confirmed => {
+            AppActions.import-design(root.import-path);
+            root.dialog = 0;
+        }
+        cancelled => { root.dialog = 0; }
+
+        M3TextField {
+            placeholder: "File path (.fig, .jam, .deck)";
+            text <=> root.import-path;
+            accepted(text) => {
+                AppActions.import-design(text);
+                root.dialog = 0;
+            }
+        }
+    }
+}

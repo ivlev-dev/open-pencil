@@ -1,0 +1,169 @@
+import { Theme } from "../theme.slint";
+import { Icon, IconName } from "../icons.slint";
+import { DesignItem, DocKind } from "../types.slint";
+import { M3IconButton, IconButtonVariant } from "m3_icon_button.slint";
+
+// Library card for one design, board, or slide deck.
+export component DesignCard inherits Rectangle {
+    in property <DesignItem> item;
+    callback open();
+    callback rename();
+    callback delete();
+    callback move();
+
+    property <bool> is-board: item.kind == DocKind.board;
+    property <bool> is-slides: item.kind == DocKind.slides;
+    property <IconName> kind-icon:
+        root.is-board ? IconName.StickyNote
+        : root.is-slides ? IconName.Presentation
+        : IconName.PenTool;
+    property <brush> kind-foreground:
+        root.is-board ? Theme.kind-board
+        : root.is-slides ? Theme.kind-slides
+        : Theme.kind-design;
+    property <brush> kind-background:
+        root.is-board ? Theme.kind-board-container
+        : root.is-slides ? Theme.kind-slides-container
+        : Theme.primary-container;
+
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.name;
+    accessible-action-default => { root.open(); }
+
+    width: 224px;
+    height: 208px;
+    border-radius: Theme.radius-lg;
+    background: root.item.active ? Theme.surface-container : Theme.surface-container-lowest;
+    border-width: 1px;
+    border-color: (card-ta.has-hover || root.item.active) ? Theme.primary : Theme.outline-variant;
+    drop-shadow-color: card-ta.has-hover ? Theme.shadow-color : transparent;
+    drop-shadow-offset-y: card-ta.has-hover ? Theme.elevation-2-y : 0px;
+    drop-shadow-blur: card-ta.has-hover ? Theme.elevation-2-blur : 0px;
+
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        // --- Preview ---
+        Rectangle {
+            height: 100px;
+            border-radius: Theme.radius-md;
+            background: root.kind-background;
+
+            Icon {
+                name: root.kind-icon;
+                icon-size: 40px;
+                colorize: root.kind-foreground;
+            }
+
+            Rectangle {
+                x: 8px;
+                y: 8px;
+                width: kind-badge-layout.preferred-width;
+                height: 22px;
+                border-radius: Theme.radius-full;
+                background: root.kind-foreground.with-alpha(0.14);
+
+                kind-badge-layout := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: center;
+
+                    Icon {
+                        name: root.kind-icon;
+                        icon-size: 12px;
+                        colorize: root.kind-foreground;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.item.kind-label;
+                        color: root.kind-foreground;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if root.item.active : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                width: 48px;
+                height: 22px;
+                border-radius: Theme.radius-full;
+                background: Theme.primary;
+
+                Text {
+                    text: "Open";
+                    color: Theme.on-primary;
+                    font-size: 10px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // --- Name and project ---
+        Text {
+            text: root.item.name;
+            color: Theme.on-surface;
+            font-size: Theme.text-body;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.item.project-name;
+            color: Theme.on-surface-variant;
+            font-size: Theme.text-caption;
+            overflow: elide;
+        }
+
+        // --- Metadata and actions ---
+        HorizontalLayout {
+            spacing: 2px;
+            cross-axis-alignment: center;
+
+            Text {
+                text: "\{root.item.updated-label} · \{root.item.size-label}";
+                color: Theme.on-surface-variant;
+                font-size: 11px;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            M3IconButton {
+                icon: IconName.Pencil;
+                label: "Rename";
+                variant: IconButtonVariant.standard;
+                button-size: 28px;
+                icon-size: 15px;
+                clicked => { root.rename(); }
+            }
+            M3IconButton {
+                icon: IconName.FolderInput;
+                label: "Move to project";
+                variant: IconButtonVariant.standard;
+                button-size: 28px;
+                icon-size: 15px;
+                clicked => { root.move(); }
+            }
+            M3IconButton {
+                icon: IconName.Trash2;
+                label: "Delete";
+                variant: IconButtonVariant.standard;
+                button-size: 28px;
+                icon-size: 15px;
+                clicked => { root.delete(); }
+            }
+        }
+    }
+}

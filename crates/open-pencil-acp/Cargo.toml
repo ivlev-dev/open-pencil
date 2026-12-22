@@ -1,0 +1,28 @@
+[package]
+name = "open-pencil-acp"
+version = "0.1.0"
+description = "ACP client for opencode used by OpenPencil."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-client-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+getrandom = "=0.4.3"
+sha2 = "0.10"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+tracing = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["process"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

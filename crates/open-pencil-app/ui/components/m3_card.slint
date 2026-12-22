@@ -1,0 +1,34 @@
+import { Theme } from "../theme.slint";
+
+export enum CardVariant {
+    outlined,
+    filled,
+    elevated,
+}
+
+// Material 3 card surface. Children are placed directly inside the root rectangle, so callers
+// lay them out (for example with a padded VerticalLayout) and the card owns only the surface.
+export component M3Card inherits Rectangle {
+    in property <CardVariant> variant: CardVariant.outlined;
+    in property <length> card-radius: Theme.radius-md;
+    in property <bool> interactive-hover: false;
+    in property <bool> selected: false;
+
+    border-radius: card-radius;
+    background:
+        variant == CardVariant.filled
+            ? Theme.surface-container-highest
+        : variant == CardVariant.elevated
+            ? Theme.surface-container-low
+        : Theme.surface-container-lowest;
+    border-width: variant == CardVariant.outlined ? 1px : 0px;
+    border-color: root.selected ? Theme.primary : Theme.outline-variant;
+    drop-shadow-color:
+        variant == CardVariant.elevated ? Theme.shadow-color : transparent;
+    drop-shadow-offset-y:
+        variant == CardVariant.elevated ? Theme.elevation-1-y : 0px;
+    drop-shadow-blur:
+        variant == CardVariant.elevated ? Theme.elevation-1-blur : 0px;
+
+    @children
+}

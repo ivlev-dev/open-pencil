@@ -1,0 +1,17 @@
+[package]
+name = "open-pencil-text"
+version = "0.1.0"
+description = "Font discovery, shaping, and text layout for the OpenPencil design editor."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+parley = { workspace = true }
+fontique = { workspace = true }
+thiserror = { workspace = true }

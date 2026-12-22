@@ -1,0 +1,87 @@
+//! Editor snapshot capture and restoration.
+
+use open_pencil_graph::Document;
+
+use crate::{Editor, EditorError, EditorSnapshot};
+
+impl Editor {
+    // ----- snapshots -------------------------------------------------------
+
+    /// Captures a serializable snapshot of the document and editor state.
+    #[must_use]
+    pub fn snapshot(&self) -> EditorSnapshot {
+        EditorSnapshot {
+            document: self.document().snapshot(),
+            state: self.state().clone(),
+        }
+    }
+
+    /// Restores an editor from a snapshot. History is not persisted in snapshots.
+    pub fn from_snapshot(snapshot: EditorSnapshot) -> Result<Self, EditorError> {
+        let document = Document::from_snapshot(snapshot.document)?;
+        let mut state = snapshot.state;
+        match state.current_page {
+            Some(page) if document.is_page(page) => {}
+            Some(page) => {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "current page {page} is not a page root"
+                )));
+            }
+            None => {
+                state.current_page = document.default_page();
+            }
+        }
+        let mut seen = Vec::new();
+        for id in &state.selection {
+            if !document.contains(*id) || document.is_page(*id) {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "selection contains invalid node {id}"
+                )));
+            }
+            if seen.contains(id) {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "selection contains duplicate node {id}"
+                )));
+            }
+            seen.push(*id);
+        }
+        state.document_version = document.revision();
+        Ok(Self::from_parts(document, state))
+    }
+
+    /// Serializes an editor snapshot to JSON.
+    pub fn to_json(&self) -> Result<String, EditorError> {
+        serde_json::to_string(&self.snapshot()).map_err(|error| EditorError::Serialization {
+            format: "json",
+            message: error.to_string(),
+        })
+    }
+
+    /// Restores an editor from JSON.
+    pub fn from_json(text: &str) -> Result<Self, EditorError> {
+        let snapshot: EditorSnapshot =
+            serde_json::from_str(text).map_err(|error| EditorError::Serialization {
+                format: "json",
+                message: error.to_string(),
+            })?;
+        Self::from_snapshot(snapshot)
+    }
+
+    /// Serializes an editor snapshot to postcard bytes.
+    pub fn to_postcard(&self) -> Result<Vec<u8>, EditorError> {
+        postcard::to_allocvec(&self.snapshot()).map_err(|error| EditorError::Serialization {
+            format: "postcard",
+            message: error.to_string(),
+        })
+    }
+
+    /// Restores an editor from postcard bytes.
+    pub fn from_postcard(bytes: &[u8]) -> Result<Self, EditorError> {
+        let snapshot: EditorSnapshot =
+            postcard::from_bytes(bytes).map_err(|error| EditorError::Serialization {
+                format: "postcard",
+                message: error.to_string(),
+            })?;
+        Self::from_snapshot(snapshot)
+    }
+}

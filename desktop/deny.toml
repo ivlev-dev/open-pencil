@@ -19,6 +19,8 @@ allow = [
   "BSL-1.0",
   "CC0-1.0",
   "CDLA-Permissive-2.0",
+  # The GPL-3.0-only rewrite crates in `crates/` and the GPL branch of Slint's tri-license.
+  "GPL-3.0-only",
   "ISC",
   "MIT",
   "MPL-2.0",
@@ -41,6 +43,11 @@ ignore = [
   { id = "RUSTSEC-2026-0429", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
   { id = "RUSTSEC-2026-0545", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
   { id = "RUSTSEC-2026-0548", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
+  # Unmaintained crates Slint 1.19.1 still depends on, with no newer release in that chain yet.
+  # Revisit when Slint moves off chrono, spin_on/pin-utils, and winit's sctk-adwaita/ttf-parser.
+  { id = "RUSTSEC-2026-0543", reason = "chrono through i-slint-core 1.19.1, no newer Slint release" },
+  { id = "RUSTSEC-2026-0441", reason = "pin-utils through spin_on in Slint's slint-build/slint-macros 1.19.1" },
+  { id = "RUSTSEC-2026-0192", reason = "ttf-parser through winit's sctk-adwaita on Slint's winit backend" },
   # Unmaintained, with no maintained release to move to, through Tauri's own dependencies.
   { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, a build-time macro of gtk 0.18 under Tauri on Linux" },
   { id = "RUSTSEC-2026-0370", reason = "zvariant, through zbus under tauri-plugin-notification" },
@@ -60,4 +67,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = [
   "https://github.com/tauri-apps/fix-path-env-rs",
+  # usvg and svgtypes from resvg main until usvg 0.51 (root Cargo.toml `[patch.crates-io]`),
+  # reached through Slint's renderer stack.
+  "https://github.com/linebender/resvg",
 ]

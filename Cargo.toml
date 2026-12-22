@@ -6,6 +6,21 @@
 resolver = "3"
 members = [
   "crates/open-pencil",
+  "crates/open-pencil-acp",
+  "crates/open-pencil-api",
+  "crates/open-pencil-app",
+  "crates/open-pencil-cli",
+  "crates/open-pencil-editor",
+  "crates/open-pencil-graph",
+  "crates/open-pencil-io",
+  "crates/open-pencil-layout",
+  "crates/open-pencil-mcp",
+  "crates/open-pencil-protocol",
+  "crates/open-pencil-render",
+  "crates/open-pencil-script",
+  "crates/open-pencil-store",
+  "crates/open-pencil-text",
+  "crates/open-pencil-tools",
   "desktop",
   "packages/fig/crate",
   "packages/fig/model-gen",
@@ -26,6 +41,71 @@ publish = false
 [workspace.dependencies]
 open-pencil-fig = { version = "0.3.0", path = "packages/fig/crate" }
 open-pencil-scene-graph = { version = "0.2.0", path = "packages/scene-graph/crate" }
+
+# Private rewrite crates (GPL-3.0-only), layered as in scratch/rewrite/architecture.md.
+open-pencil-acp = { path = "crates/open-pencil-acp" }
+open-pencil-api = { path = "crates/open-pencil-api" }
+open-pencil-app = { path = "crates/open-pencil-app" }
+open-pencil-cli = { path = "crates/open-pencil-cli" }
+open-pencil-editor = { path = "crates/open-pencil-editor" }
+open-pencil-graph = { path = "crates/open-pencil-graph" }
+open-pencil-io = { path = "crates/open-pencil-io" }
+open-pencil-layout = { path = "crates/open-pencil-layout" }
+open-pencil-mcp = { path = "crates/open-pencil-mcp" }
+open-pencil-protocol = { path = "crates/open-pencil-protocol" }
+open-pencil-render = { path = "crates/open-pencil-render" }
+open-pencil-script = { path = "crates/open-pencil-script" }
+open-pencil-store = { path = "crates/open-pencil-store" }
+open-pencil-text = { path = "crates/open-pencil-text" }
+open-pencil-tools = { path = "crates/open-pencil-tools" }
+
+# Core rewrite stack. Slint and its WGPU 30 API are pinned together; wgpu stays on 30.x as Slint and
+# Vello require it (do not add wgpu 31 beside it).
+slint = { version = "=1.19.1", default-features = false, features = [
+  "std",
+  "backend-winit",
+  "renderer-femtovg-wgpu",
+  "compat-1-18",
+] }
+slint-build = { version = "=1.19.1", default-features = false, features = ["compat-1-18"] }
+i-slint-backend-testing = "=1.19.1"
+wgpu = "=30.0.2"
+vello = "=0.12.1"
+vello_cpu = "=0.5.0"
+
+# Text, layout, rendering, storage, and agent protocol.
+parley = "=0.14.0"
+fontique = "=0.14.0"
+harfrust = "=0.16.2"
+skrifa = "=0.50.0"
+swash = "=0.2.11"
+lyon = "=1.0.19"
+tiny-skia = "=0.12.0"
+resvg = "=0.51.0"
+# Taffy from open-pencil/taffy, matching the root `[patch]` revision so HTML import and auto layout
+# share one engine.
+taffy = { git = "https://github.com/open-pencil/taffy", rev = "15f262bc037c8d91ec6b6cebdb1a736e65d68389" }
+redb = "=5.0.1"
+agent-client-protocol = "=5.10.0"
+
+# Shared utilities for the rewrite crates.
+memmap2 = "=0.9.12"
+slotmap = "=1.1.1"
+smol_str = "=0.3.7"
+smallvec = "=1.16.7"
+rustc-hash = "=2.1.5"
+rayon = "=1.12.0"
+tokio = { version = "=1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+schemars = "=1.2.3"
+jsonschema = "=0.67.0"
+postcard = "=1.2.0"
+blake3 = "=1.8.9"
+notify = "=9.0.1"
+zstd = "=0.14.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tempfile = "3"
 
 # Pedantic lints for crates that read untrusted input (casts that truncate, wrap, or lose a sign)
 # and a few that keep the code uniform. A crate opts in with `[lints] workspace = true`.

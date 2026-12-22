@@ -1,0 +1,65 @@
+import { Theme } from "../theme.slint";
+import { M3Tooltip } from "m3_tooltip.slint";
+import { Icon, IconName } from "../icons.slint";
+
+// Material 3 snackbar that reports a transient status or error message.
+export component M3Snackbar inherits Rectangle {
+    in property <string> message;
+    in property <bool> error: false;
+    callback dismissed();
+
+    height: 52px;
+    accessible-role: AccessibleRole.region;
+    accessible-label: root.message;
+    accessible-live-region: AccessibleLiveness.polite;
+    border-radius: Theme.radius-sm;
+    background: root.error ? Theme.error-container : Theme.inverse-surface;
+    drop-shadow-color: Theme.shadow-color;
+    drop-shadow-offset-y: Theme.elevation-3-y;
+    drop-shadow-blur: Theme.elevation-3-blur;
+
+    property <brush> foreground:
+        root.error ? Theme.on-error-container : Theme.inverse-on-surface;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        cross-axis-alignment: center;
+
+        Icon {
+            name: root.error ? IconName.CircleAlert : IconName.Info;
+            icon-size: 18px;
+            colorize: root.foreground;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.message;
+            color: root.foreground;
+            font-size: Theme.text-body;
+            font-weight: 500;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            border-radius: 17px;
+            background: dismiss-ta.has-hover ? Theme.hover-layer : transparent;
+
+            Icon {
+                name: IconName.X;
+                icon-size: 16px;
+                colorize: root.foreground;
+            }
+            dismiss-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.dismissed(); }
+                Tooltip { M3Tooltip { text: "Dismiss"; } }
+            }
+        }
+    }
+}

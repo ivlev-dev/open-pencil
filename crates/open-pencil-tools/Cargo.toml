@@ -1,0 +1,29 @@
+[package]
+name = "open-pencil-tools"
+version = "0.1.0"
+description = "Tool definitions, schemas, validation, and execution for OpenPencil."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64 = "0.22"
+open-pencil-editor.workspace = true
+open-pencil-graph.workspace = true
+open-pencil-io.workspace = true
+open-pencil-layout.workspace = true
+open-pencil-render.workspace = true
+open-pencil-text.workspace = true
+schemars = "=0.8.22"
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

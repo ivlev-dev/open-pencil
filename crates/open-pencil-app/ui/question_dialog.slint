@@ -1,0 +1,263 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { AppActions, AppState } from "state.slint";
+import { M3Button, ButtonVariant } from "components/m3_button.slint";
+import { M3TextField } from "components/m3_text_field.slint";
+import { M3Chip } from "components/m3_chip.slint";
+
+// Native Material 3 dialog for ACP permission, elicitation, mode change, and file consent
+// questions. The Rust question queue owns validation and response mapping; this component only
+// renders the current view model and forwards user choices.
+export component QuestionDialog inherits Rectangle {
+    visible: AppState.question-open;
+    background: transparent;
+
+    // Block interaction with the editor underneath.
+    TouchArea {
+        clicked => {}
+    }
+
+    Rectangle {
+        background: Theme.scrim;
+    }
+
+    card := Rectangle {
+        width: min(580px, root.width - 48px);
+        height: ledger.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        background: Theme.surface-container-high;
+        drop-shadow-color: Theme.shadow-color;
+        drop-shadow-offset-y: Theme.elevation-3-y;
+        drop-shadow-blur: Theme.elevation-3-blur;
+
+        ledger := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: AppState.question-kind == 0 ? Theme.error-container
+                        : Theme.secondary-container;
+                    Icon {
+                        name: AppState.question-kind == 0 ? IconName.CircleAlert
+                            : AppState.question-kind == 1 ? IconName.FileText
+                            : AppState.question-kind == 2 ? IconName.SlidersHorizontal
+                            : IconName.FolderOpen;
+                        icon-size: 18px;
+                        colorize: AppState.question-kind == 0 ? Theme.on-error-container
+                            : Theme.on-secondary-container;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: AppState.question-title;
+                        color: Theme.on-surface;
+                        font-size: Theme.text-title-large;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    if AppState.question-queue-label != "" : Text {
+                        text: AppState.question-queue-label;
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-caption;
+                    }
+                }
+            }
+
+            if AppState.question-message != "" : Text {
+                text: AppState.question-message;
+                color: Theme.on-surface-variant;
+                font-size: Theme.text-body;
+                wrap: word-wrap;
+            }
+
+            ScrollView {
+                height: max(72px, min(340px, root.height - 330px));
+                horizontal-scrollbar-policy: always-off;
+
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    padding-right: 8px;
+
+                    if AppState.question-detail != "" : Text {
+                        text: AppState.question-detail;
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-body-small;
+                        wrap: word-wrap;
+                    }
+
+                    // Permission options: every option is shown; nothing is auto-selected and
+                    // "allow always" always requires an explicit click.
+                    if AppState.question-kind == 0 : VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for option in AppState.question-options : M3Button {
+                            label: option.label;
+                            variant: option.reject ? ButtonVariant.outlined
+                                : option.kind-label == "allow_always" ? ButtonVariant.tonal
+                                : ButtonVariant.filled;
+                            destructive: option.reject;
+                            horizontal-stretch: 1;
+                            clicked => { AppActions.question-answer-permission(option.option-id); }
+                        }
+                    }
+
+                    // Elicitation form fields by whitelisted kind.
+                    if AppState.question-kind == 1 : VerticalLayout {
+                        spacing: 14px;
+                        alignment: start;
+
+                        for field in AppState.question-fields : VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: field.required ? "\{field.label} *" : field.label;
+                                color: Theme.on-surface;
+                                font-size: Theme.text-label;
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            if field.description != "" : Text {
+                                text: field.description;
+                                color: Theme.on-surface-variant;
+                                font-size: Theme.text-caption;
+                                wrap: word-wrap;
+                            }
+
+                            if field.kind == 3 : HorizontalLayout {
+                                spacing: 10px;
+                                cross-axis-alignment: center;
+
+                                check-box := Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: Theme.radius-xs;
+                                    background: field.bool-value ? Theme.primary : Theme.surface-container-lowest;
+                                    border-width: 2px;
+                                    border-color: field.bool-value ? Theme.primary : Theme.outline;
+
+                                    if field.bool-value : Icon {
+                                        name: IconName.Check;
+                                        icon-size: 16px;
+                                        colorize: Theme.on-primary;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            AppActions.question-elicit-bool(field.key, !field.bool-value);
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: field.bool-value ? "Yes" : "No";
+                                    color: Theme.on-surface-variant;
+                                    font-size: Theme.text-body;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            if field.kind == 2 || field.kind == 6 : FlexboxLayout {
+                                spacing: 8px;
+                                horizontal-stretch: 1;
+                                for option in AppState.question-field-options : M3Chip {
+                                    visible: option.field-key == field.key;
+                                    label: option.label;
+                                    selected: option.selected;
+                                    show-check: field.kind == 6;
+                                    clicked => {
+                                        AppActions.question-elicit-option(option.field-key, option.value);
+                                    }
+                                }
+                            }
+
+                            if field.kind != 2 && field.kind != 3 && field.kind != 6 : M3TextField {
+                                text: field.value;
+                                placeholder: field.placeholder;
+                                input-type: field.secret ? InputType.password : InputType.text;
+                                clearable: !field.secret;
+                                field-height: 38px;
+                                edited(text) => {
+                                    AppActions.question-elicit-text(field.key, text);
+                                }
+                                accepted(text) => {
+                                    AppActions.question-elicit-text(field.key, text);
+                                }
+                            }
+                        }
+
+                        if AppState.question-fields.length == 0 : Text {
+                            text: "This form has no fields.";
+                            color: Theme.on-surface-variant;
+                            font-size: Theme.text-caption;
+                        }
+                    }
+
+                    if AppState.question-kind == 2 : Text {
+                        text: "Confirming switches the agent session mode. Never-asking modes require explicit approval and remain visible in the panel.";
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-caption;
+                        wrap: word-wrap;
+                    }
+
+                    if AppState.question-kind == 3 : Text {
+                        text: "Only the exact path shown above is requested. Decline if you did not expect this file access.";
+                        color: Theme.on-surface-variant;
+                        font-size: Theme.text-caption;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            if AppState.question-error != "" : Rectangle {
+                border-radius: Theme.radius-sm;
+                background: Theme.error-container;
+                height: error-text.preferred-height + 16px;
+
+                error-text := Text {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    text: AppState.question-error;
+                    color: Theme.on-error-container;
+                    font-size: Theme.text-caption;
+                    wrap: word-wrap;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+
+                M3Button {
+                    label: "Cancel";
+                    variant: ButtonVariant.text;
+                    clicked => { AppActions.question-answer-cancel(); }
+                }
+                if AppState.question-kind != 0 : M3Button {
+                    label: "Decline";
+                    variant: ButtonVariant.outlined;
+                    clicked => { AppActions.question-answer-decline(); }
+                }
+                if AppState.question-kind != 0 : M3Button {
+                    label: AppState.question-kind == 1 ? "Accept" : "Confirm";
+                    variant: ButtonVariant.filled;
+                    destructive: AppState.question-kind == 2 || AppState.question-kind == 3;
+                    clicked => { AppActions.question-answer-accept(); }
+                }
+            }
+        }
+    }
+}

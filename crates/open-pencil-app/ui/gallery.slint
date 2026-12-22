@@ -1,0 +1,194 @@
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { M3Button, ButtonVariant } from "components/m3_button.slint";
+import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
+import { M3TextField } from "components/m3_text_field.slint";
+import { M3Chip } from "components/m3_chip.slint";
+import { M3Tabs } from "components/m3_tabs.slint";
+import { M3Card, CardVariant } from "components/m3_card.slint";
+import { M3ListItem } from "components/m3_list_item.slint";
+import { M3Dialog } from "components/m3_dialog.slint";
+import { M3Menu } from "components/m3_menu.slint";
+import { M3Snackbar } from "components/m3_snackbar.slint";
+import { M3Tooltip } from "components/m3_tooltip.slint";
+
+// Component gallery used by headless component tests and design previews. It is not shown in the
+// application flow; `AppWindow` composes the real screens.
+export component MaterialGalleryWindow inherits Window {
+    title: "OpenPencil Material components";
+    preferred-width: 760px;
+    preferred-height: 640px;
+    background: Theme.surface;
+
+    in-out property <string> button-label: "Primary action";
+    in-out property <string> field-text: "Hello";
+    in-out property <string> field-placeholder: "Type something";
+    in-out property <bool> chip-selected: true;
+    in-out property <bool> dialog-open: false;
+    in-out property <bool> card-selected: false;
+    in-out property <int> tab-index: 1;
+    in-out property <string> snackbar-message: "Saved locally";
+    in-out property <bool> snackbar-error: false;
+
+    in-out property <int> button-clicks: 0;
+    in-out property <int> icon-button-clicks: 0;
+    in-out property <int> list-item-clicks: 0;
+    in-out property <int> dialog-confirms: 0;
+    in-out property <int> dialog-cancels: 0;
+    in-out property <int> menu-selected-index: -1;
+    in-out property <int> tab-selected-index: -1;
+    in-out property <string> field-edited: "";
+
+    VerticalLayout {
+        padding: 24px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            M3Button {
+                label: root.button-label;
+                has-icon: true;
+                icon: IconName.Plus;
+                clicked => { root.button-clicks += 1; }
+            }
+            M3Button { label: "Tonal"; variant: ButtonVariant.tonal; }
+            M3Button { label: "Outlined"; variant: ButtonVariant.outlined; }
+            M3Button { label: "Text"; variant: ButtonVariant.text; }
+            M3Button { label: "Elevated"; variant: ButtonVariant.elevated; }
+            M3Button { label: "Disabled"; enabled: false; }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            M3IconButton {
+                icon: IconName.Pencil;
+                label: "Rename";
+                clicked => { root.icon-button-clicks += 1; }
+            }
+            M3IconButton { icon: IconName.Trash2; label: "Delete"; variant: IconButtonVariant.filled; }
+            M3IconButton { icon: IconName.Sun; label: "Light"; selected: true; }
+            M3IconButton { icon: IconName.Folder; label: "Outlined"; variant: IconButtonVariant.outlined; }
+        }
+
+        M3TextField {
+            placeholder: root.field-placeholder;
+            has-leading-icon: true;
+            leading-icon: IconName.Search;
+            text <=> root.field-text;
+            edited(text) => { root.field-edited = text; }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            M3Chip {
+                label: "Selectable chip";
+                selected <=> root.chip-selected;
+                show-check: true;
+            }
+            M3Chip { label: "With icon"; has-icon: true; icon: IconName.StickyNote; }
+            M3Chip { label: "Disabled"; enabled: false; }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 32px;
+                background: transparent;
+                Tooltip { M3Tooltip { text: "Material tooltip"; } }
+            }
+        }
+
+        M3Tabs {
+            tabs: [
+                { label: "Design" },
+                { label: "Prototype" },
+                { label: "Variables" },
+            ];
+            current: root.tab-index;
+            selected(index) => { root.tab-selected-index = index; }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            M3Card {
+                width: 180px;
+                height: 96px;
+                variant: CardVariant.elevated;
+                selected: root.card-selected;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    Text { text: "Elevated card"; color: Theme.on-surface; font-size: 14px; font-weight: 600; }
+                    Text { text: "Secondary text"; color: Theme.on-surface-variant; font-size: 12px; }
+                }
+            }
+            M3ListItem {
+                horizontal-stretch: 1;
+                title: "Project row";
+                subtitle: "2 designs";
+                icon: IconName.Folder;
+                active: true;
+                has-trailing: true;
+                clicked => { root.list-item-clicks += 1; }
+                trailing-clicked => { root.list-item-clicks += 10; }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            M3Menu {
+                menu-width: 190px;
+                items: [
+                    {
+                        label: "Rename item",
+                        icon: IconName.Pencil,
+                        destructive: false,
+                        enabled: true,
+                        selected: true,
+                    },
+                    {
+                        label: "Delete item",
+                        icon: IconName.Trash2,
+                        destructive: true,
+                        enabled: true,
+                        selected: false,
+                    },
+                    {
+                        label: "Disabled item",
+                        icon: IconName.Lock,
+                        destructive: false,
+                        enabled: false,
+                        selected: false,
+                    },
+                ];
+                selected(index) => { root.menu-selected-index = index; }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                background: transparent;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+
+        M3Snackbar {
+            message: root.snackbar-message;
+            error: root.snackbar-error;
+        }
+    }
+
+    M3Dialog {
+        open: root.dialog-open;
+        title: "Confirm action";
+        message: "Apply this change to the selected design?";
+        confirm-label: "Confirm";
+        confirmed => {
+            root.dialog-confirms += 1;
+            root.dialog-open = false;
+        }
+        cancelled => {
+            root.dialog-cancels += 1;
+            root.dialog-open = false;
+        }
+    }
+}

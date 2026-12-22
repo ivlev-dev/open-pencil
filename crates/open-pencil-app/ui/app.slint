@@ -1,0 +1,50 @@
+import { Theme } from "theme.slint";
+import { AppActions, AppState } from "state.slint";
+import { HomeView } from "home.slint";
+import { EditorView } from "editor.slint";
+import { M3Snackbar } from "components/m3_snackbar.slint";
+import { QuestionDialog } from "question_dialog.slint";
+
+export { AppActions, AppState }
+export { Theme }
+export { MaterialGalleryWindow } from "gallery.slint";
+
+// Main application window. Library and editor are swapped by `AppState.editor-open`; dialogs live
+// inside HomeView, and the snackbar is the single global status surface on top of both screens.
+export component AppWindow inherits Window {
+    title: "OpenPencil";
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 1024px;
+    min-height: 640px;
+    background: Theme.surface;
+
+    if AppState.editor-open : EditorView {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+    if !AppState.editor-open : HomeView {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppState.question-open : QuestionDialog {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+    }
+
+    if AppState.status-message != "" : M3Snackbar {
+        width: min(560px, root.width - 48px);
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 24px;
+        message: AppState.status-message;
+        error: AppState.status-error;
+        dismissed => { AppActions.dismiss-status(); }
+    }
+}

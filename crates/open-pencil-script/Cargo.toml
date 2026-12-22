@@ -1,0 +1,12 @@
+[package]
+name = "open-pencil-script"
+version = "0.1.0"
+description = "Sandboxed scripting runtime for eval and design JSX in OpenPencil."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
