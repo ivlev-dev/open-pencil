@@ -99,6 +99,15 @@ export function createOpenPencilAliases(rootDir: string, options: { cloud?: bool
     { find: '@open-pencil/pen', replacement: resolve(rootDir, 'packages/pen/src') },
     { find: '@open-pencil/kiwi', replacement: resolve(rootDir, 'packages/kiwi/src') },
     { find: /^@open-pencil\/fig$/, replacement: resolve(rootDir, 'packages/fig/src/index.ts') },
+    {
+      find: /^@open-pencil\/fig\/crate$/,
+      replacement: resolve(rootDir, 'packages/fig/src/crate/index.ts')
+    },
+    // The crate's module ships at the package root, beside the sources rather than inside them.
+    {
+      find: /^@open-pencil\/fig\/wasm\//,
+      replacement: `${resolve(rootDir, 'packages/fig/wasm')}/`
+    },
     { find: '@open-pencil/fig', replacement: resolve(rootDir, 'packages/fig/src') },
     {
       find: /^@open-pencil\/mcp\/discovery$/,

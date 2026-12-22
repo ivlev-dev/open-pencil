@@ -38,6 +38,21 @@ Component changes        "Updated"               "Updated"
 Instance result          "Updated"               "Badge"
 ```
 
+## Rust crate
+
+`packages/fig/crate` (`open-pencil-fig`) ports archive reading, record indexing, page expansion,
+and resolved layer fields to Rust, with a raw WebAssembly export set behind the `exports`
+feature. The TypeScript reader stays the reference: `tests/crate/` compares their page trees and
+every field, and `bun run test:shadow` compares every read the fig tests make.
+
+`@open-pencil/fig/crate` loads `wasm/fig.wasm` lazily: the main thread sets its Vite `?url`
+locator in Core's runtime assets, the document worker receives that locator, and Node/Bun resolve
+the package export. The module is compiled once per thread. The document worker reads its page
+manifest with the crate when the caller awaits `onPages`, reporting pages before the TypeScript
+session finishes; a failed module load or read falls back to the TypeScript manifest. Synchronous
+reads, page materialization, clipboard, and export stay on the TypeScript reader until the
+expansion and resolved-field protocol is wired.
+
 ## Package documentation
 
 The canonical implementation documentation lives alongside the package in

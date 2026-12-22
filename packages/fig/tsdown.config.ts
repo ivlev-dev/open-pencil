@@ -8,7 +8,8 @@ export default defineConfig(
       index: './src/index.ts',
       'instance-overrides': './src/instance-overrides/index.ts',
       clipboard: './src/clipboard/index.ts',
-      'node-change': './src/node-change/index.ts'
+      'node-change': './src/node-change/index.ts',
+      crate: './src/crate/index.ts'
     },
     // Rolldown's own chunk grouping, which the package has always shipped with.
     chunks: 'default'

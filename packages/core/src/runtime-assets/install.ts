@@ -13,6 +13,8 @@ import emojiMetrics from '#core-assets/OpenPencilEmojiMetrics-Regular.ttf?url'
  * `dist`, so the app's Vite resolves them, the fonts through Core's `#core-assets` import.
  */
 import canvasKit from '@open-pencil/canvaskit/dist/canvaskit.wasm?url'
+import { setFigCrateLocator } from '@open-pencil/fig/crate'
+import figWasm from '@open-pencil/fig/wasm/fig.wasm?url'
 import { setHTMLEngineLocator } from '@open-pencil/html-engine/styles'
 import htmlEngine from '@open-pencil/html-engine/wasm/html-engine.wasm?url'
 
@@ -32,4 +34,6 @@ const FONT_URLS: Record<string, string> = {
 setCanvasKitLocator(() => canvasKit)
 // The HTML engine applies SVG stylesheets, so it loads where SVG is imported (`loadSVGStyles`).
 setHTMLEngineLocator(() => htmlEngine)
+// The .fig reader's Rust crate loads its manifest path only when a caller awaits the manifest.
+setFigCrateLocator(() => figWasm)
 fontManager.setBundledFontLocator((file) => FONT_URLS[file] ?? `/${file}`)

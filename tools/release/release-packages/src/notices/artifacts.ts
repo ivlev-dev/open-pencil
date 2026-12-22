@@ -32,6 +32,14 @@ export const DESKTOP_RUST_NOTICES = 'generated/THIRD-PARTY-NOTICES.md'
 
 export const NOTICED_ARTIFACTS: readonly NoticedArtifact[] = [
   {
+    name: 'fig.wasm',
+    manifest: 'packages/fig/crate/Cargo.toml',
+    deny: 'packages/fig/deny.toml',
+    targets: ['wasm32-unknown-unknown'],
+    directory: 'packages/fig',
+    notices: 'wasm/THIRD-PARTY-NOTICES.md'
+  },
+  {
     name: 'html-engine.wasm',
     manifest: 'packages/html-engine/crate/Cargo.toml',
     deny: 'packages/html-engine/deny.toml',

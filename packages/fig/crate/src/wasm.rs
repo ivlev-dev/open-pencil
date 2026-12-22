@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use crate::Document;
 use crate::expand::{Expansion, OccurrenceId, Step, Unresolved};
 use crate::index::NONE;
+use crate::manifest;
 
 #[derive(Default)]
 struct State {
@@ -25,6 +26,55 @@ struct State {
     layers: u32,
     /// The last `properties` call's values, one JSON object per line.
     json: String,
+    /// The last manifest: seven `u32`s per page (GUID session, GUID local, name offset and
+    /// length, position offset and length, flags) and the UTF-8 strings they slice.
+    manifest_rows: Vec<u32>,
+    manifest_strings: Vec<u8>,
+}
+
+/// Flags in a manifest row: the page is internal only, and it has a saved position.
+const MANIFEST_INTERNAL: u32 = 1;
+const MANIFEST_POSITION: u32 = 2;
+const MANIFEST_ROW: usize = 7;
+
+fn store_manifest(state: &mut State, pages: &[manifest::Page]) -> i32 {
+    state.manifest_rows.clear();
+    state.manifest_strings.clear();
+    state.manifest_rows.reserve(pages.len() * MANIFEST_ROW);
+    for page in pages {
+        let name_offset = state.manifest_strings.len() as u32;
+        state
+            .manifest_strings
+            .extend_from_slice(page.name.as_bytes());
+        let name_length = state.manifest_strings.len() as u32 - name_offset;
+        let (position_offset, position_length, mut flags) = match &page.position {
+            Some(position) => {
+                let offset = state.manifest_strings.len() as u32;
+                state
+                    .manifest_strings
+                    .extend_from_slice(position.as_bytes());
+                (
+                    offset,
+                    state.manifest_strings.len() as u32 - offset,
+                    MANIFEST_POSITION,
+                )
+            }
+            None => (0, 0, 0),
+        };
+        if page.internal_only {
+            flags |= MANIFEST_INTERNAL;
+        }
+        state.manifest_rows.extend([
+            (page.guid >> 32) as u32,
+            page.guid as u32,
+            name_offset,
+            name_length,
+            position_offset,
+            position_length,
+            flags,
+        ]);
+    }
+    pages.len() as i32
 }
 
 thread_local! {
@@ -35,6 +85,72 @@ thread_local! {
 #[unsafe(no_mangle)]
 pub extern "C" fn alloc(length: usize) -> *mut u8 {
     Box::into_raw(vec![0u8; length].into_boxed_slice()).cast()
+}
+
+/// Reads only the page manifest of the `.fig` file the host wrote at `pointer`, without
+/// building the record index. Returns the page count, or -1 with `error` describing why it
+/// could not be read.
+///
+/// # Safety
+/// `pointer` and `length` must come from one `alloc` call, and the host must not use them after.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn open_manifest(pointer: *mut u8, length: usize) -> i32 {
+    // SAFETY: the caller passes back the slice `alloc` leaked.
+    let file = unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(pointer, length)) };
+    STATE.with_borrow_mut(|state| {
+        *state = State::default();
+        match manifest::read_file(&file) {
+            Ok(pages) => store_manifest(state, &pages),
+            Err(error) => {
+                state.error = error.to_string();
+                -1
+            }
+        }
+    })
+}
+
+/// The page manifest of the document `open` opened. Returns its page count, or -1 with `error`.
+#[unsafe(no_mangle)]
+pub extern "C" fn manifest() -> i32 {
+    STATE.with_borrow_mut(|state| {
+        let pages = match &state.document {
+            Some(document) => document.page_manifest(),
+            None => {
+                state.error = String::from("no document is open");
+                return -1;
+            }
+        };
+        match pages {
+            Ok(pages) => store_manifest(state, &pages),
+            Err(error) => {
+                state.error = error.to_string();
+                -1
+            }
+        }
+    })
+}
+
+/// Releases the open document and every stored result.
+#[unsafe(no_mangle)]
+pub extern "C" fn close() {
+    STATE.with_borrow_mut(|state| *state = State::default());
+}
+
+/// The last manifest's rows, seven `u32`s per page.
+#[unsafe(no_mangle)]
+pub extern "C" fn manifest_rows() -> *const u32 {
+    STATE.with_borrow(|state| state.manifest_rows.as_ptr())
+}
+
+/// The UTF-8 strings the last manifest's rows slice.
+#[unsafe(no_mangle)]
+pub extern "C" fn manifest_strings() -> *const u8 {
+    STATE.with_borrow(|state| state.manifest_strings.as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn manifest_strings_length() -> usize {
+    STATE.with_borrow(|state| state.manifest_strings.len())
 }
 
 /// Opens the `.fig` file the host wrote at `pointer`. Returns the record count, or -1 with

@@ -17,6 +17,7 @@ Current ownership:
 - Component-property, symbol-override, derived-symbol-data, and instance synchronization policy through `@open-pencil/fig/instance-overrides`
 - Effective raw-metadata precedence and invalidation over SceneGraph's format-neutral edited-field tracking
 - SceneGraph-to-`NodeChange` export conversion with an explicit text-shaping runtime service for saved glyphs
+- The Rust crate's WebAssembly module (`@open-pencil/fig/crate`) for lazy page manifest reads, with the TypeScript reader as fallback and reference
 - Package-local archive, conversion, instance, export, and dist smoke tests
 
 ## Architecture documentation

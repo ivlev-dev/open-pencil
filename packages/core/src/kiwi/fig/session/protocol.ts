@@ -16,7 +16,12 @@ export interface FigSessionOpenRequest {
   type: 'open'
   /** The file, transferred: the worker reads it and keeps it as the original archive. */
   buffer: ArrayBuffer
-  options?: Pick<ParseFigFileOptions, 'populate'>
+  options?: Pick<ParseFigFileOptions, 'populate'> & {
+    /** The caller awaits the page manifest, so the crate may report it before the full open. */
+    manifest?: boolean
+    /** The URL the worker reads the crate's module from, as the main thread's host chose it. */
+    figCrateLocator?: string
+  }
   port: MessagePort
 }
 

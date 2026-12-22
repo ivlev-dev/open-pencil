@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "src",
+    "wasm",
     "README.md"
   ],
   "type": "module",
@@ -45,14 +46,21 @@
       "bun": "./src/instance-overrides/index.ts",
       "import": "./dist/instance-overrides.js",
       "default": "./dist/instance-overrides.js"
-    }
+    },
+    "./crate": {
+      "types": "./dist/crate.d.ts",
+      "bun": "./src/crate/index.ts",
+      "import": "./dist/crate.js",
+      "default": "./dist/crate.js"
+    },
+    "./wasm/*": "./wasm/*"
   },
   "publishConfig": {
     "access": "public",
     "provenance": true
   },
   "scripts": {
-    "build": "bunx tsdown --config tsdown.config.ts",
+    "build": "bun run build:wasm && bunx tsdown --config tsdown.config.ts",
     "build:wasm": "bun scripts/wasm.ts",
     "check": "bun run typecheck && bun run test && bun run build",
     "check:crates": "cargo deny --manifest-path crate/Cargo.toml check",

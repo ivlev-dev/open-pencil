@@ -1,3 +1,5 @@
+import { setFigCrateLocator, tryReadFigCrateManifest } from '@open-pencil/fig/crate'
+import type { FigPageManifestEntry } from '@open-pencil/kiwi/fig'
 import { loadFigDataDecompressor } from '@open-pencil/kiwi/fig/container'
 import { errorMessage } from '@open-pencil/std/errors'
 
@@ -153,12 +155,35 @@ function handleRequest(request: FigSessionRequest): void {
   }
 }
 
+function sameManifest(
+  left: readonly FigPageManifestEntry[],
+  right: readonly FigPageManifestEntry[]
+): boolean {
+  if (left.length !== right.length) return false
+  return left.every(
+    (page, at) =>
+      page.sourceId === right[at]?.sourceId &&
+      page.name === right[at]?.name &&
+      page.position === right[at]?.position &&
+      page.internalOnly === right[at]?.internalOnly
+  )
+}
+
 self.onmessage = async (event: MessageEvent<FigSessionOpenRequest>) => {
   const request = event.data
   port = request.port
   port.onmessage = (message: MessageEvent<FigSessionRequest>) => handleRequest(message.data)
   port.start()
   try {
+    let earlyManifest: FigPageManifestEntry[] | null = null
+    if (request.options?.manifest) {
+      if (request.options.figCrateLocator) {
+        const locator = request.options.figCrateLocator
+        setFigCrateLocator(() => locator)
+      }
+      earlyManifest = await tryReadFigCrateManifest(new Uint8Array(request.buffer))
+      if (earlyManifest) respond({ type: 'page-manifest', pages: earlyManifest })
+    }
     await loadFigDataDecompressor()
     const opened = openReaderSession(request.buffer, request.options?.populate)
     const keepsSession =
@@ -168,7 +193,12 @@ self.onmessage = async (event: MessageEvent<FigSessionOpenRequest>) => {
       request.buffer,
       () => archiveInfo ?? opened.session.archiveRecordInfo()
     )
-    respond({ type: 'page-manifest', pages: opened.pages })
+    if (!earlyManifest) {
+      respond({ type: 'page-manifest', pages: opened.pages })
+    } else if (!sameManifest(earlyManifest, opened.pages)) {
+      console.warn('The Rust .fig manifest differs from the TypeScript reader; using TypeScript')
+      respond({ type: 'page-manifest', pages: opened.pages })
+    }
     session = keepsSession ? opened : undefined
     const shipped = keepsSession ? request.buffer.slice(0) : request.buffer
     const graph = serializeSceneGraph(opened.graph)

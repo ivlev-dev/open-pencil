@@ -58,6 +58,13 @@ export async function parseFigFileViaWorker(
   options.signal?.throwIfAborted()
   // The worker loads its own; this thread patches the archive on save, which reads it again.
   await loadFigDataDecompressor()
+  let manifest = false
+  let figCrateLocator: string | undefined
+  if (options.onPages) {
+    const figCrate = await import('@open-pencil/fig/crate')
+    manifest = figCrate.figCrateMode() !== 'off'
+    figCrateLocator = figCrate.figCrateLocator()
+  }
   return new Promise((resolve, reject) => {
     options.signal?.throwIfAborted()
     const worker = createWorker()
@@ -128,7 +135,7 @@ export async function parseFigFileViaWorker(
     const request: FigSessionOpenRequest = {
       type: 'open',
       buffer,
-      options: { populate: options.populate },
+      options: { populate: options.populate, manifest, figCrateLocator },
       port: channel.port2
     }
     worker.postMessage(request, [buffer, channel.port2])
