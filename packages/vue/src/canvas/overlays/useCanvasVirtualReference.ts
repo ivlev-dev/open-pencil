@@ -3,6 +3,8 @@ import { computed, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } 
 import { worldToScreen, type ViewportTransform } from '@open-pencil/core/geometry'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
+
 type CanvasVirtualReference = {
   getBoundingClientRect: () => DOMRect
 }
@@ -26,7 +28,7 @@ export function useCanvasVirtualReference(
 
     return {
       getBoundingClientRect() {
-        const rect = canvas.getBoundingClientRect()
+        const rect = canvasClientRect(canvas)
         return new DOMRect(rect.left + screen.x, rect.top + screen.y, 0, 0)
       }
     }

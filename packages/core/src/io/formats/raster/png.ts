@@ -6,7 +6,10 @@ import {
   assemblePNG,
   deflateWithCompressionStream,
   filterPNGRows,
+  premultipliedUnpremultiplyTable,
   resolvePNGCrop,
+  transparentCrop,
+  unpremultiplyPixels,
   type PNGCrop,
   type PNGWorkerRequest,
   type PNGWorkerResponse
@@ -157,6 +160,75 @@ export async function encodePNGAsync(
 
   try {
     const filtered = filterPNGRows(rgba, width, resolved)
+    const compressed = await deflateWithCompressionStream(filtered)
+    return assemblePNG(resolved, compressed)
+  } catch {
+    return null
+  }
+}
+
+function encodePremulInWorker(
+  premul: Uint8Array,
+  width: number,
+  height: number,
+  trimTransparent: boolean
+): Promise<Uint8Array<ArrayBuffer>> | null {
+  const worker = startWorker()
+  if (!worker) return null
+  const id = nextWorkerRequest++
+  return new Promise((resolve, reject) => {
+    workerRequests.set(id, { resolve, reject })
+    try {
+      // The worker takes ownership of the pixels, so the buffer transfers without a copy.
+      worker.postMessage(
+        {
+          id,
+          rgba: premul,
+          width,
+          height,
+          premultiplied: true,
+          trimTransparent
+        } satisfies PNGWorkerRequest,
+        [premul.buffer as ArrayBuffer]
+      )
+    } catch (error) {
+      workerRequests.delete(id)
+      reject(toError(error))
+    }
+  })
+}
+
+/**
+ * Encodes premultiplied sRGB RGBA pixels as a lossless PNG without holding the main thread on
+ * unpremultiplication or compression: the worker straightens alpha, trims and compresses. Takes
+ * ownership of `premul`, whose buffer transfers to the worker. Null when this host has neither a
+ * worker nor a compression stream; callers then fall back to CanvasKit.
+ */
+export async function encodePremulPNGAsync(
+  premul: Uint8Array,
+  width: number,
+  height: number,
+  trimTransparent = false
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (typeof CompressionStream !== 'function') return null
+  if (typeof Worker !== 'undefined') {
+    try {
+      const pending = encodePremulInWorker(premul, width, height, trimTransparent)
+      if (pending) return await pending
+    } catch (error) {
+      failWorker(toError(error))
+      // The transferred pixels went with the worker; the caller draws again instead.
+      if (premul.byteLength === 0) return null
+    }
+  }
+  if (premul.byteLength === 0) return null
+  try {
+    const pixels = premul.slice()
+    unpremultiplyPixels(pixels, premultipliedUnpremultiplyTable())
+    const crop = trimTransparent ? transparentCrop(pixels, width, height) : undefined
+    const resolved = resolvePNGCrop(width, height, pixels.length, crop)
+    if (!resolved) return null
+    const filtered = filterPNGRows(pixels, width, resolved)
     const compressed = await deflateWithCompressionStream(filtered)
     return assemblePNG(resolved, compressed)
   } catch {

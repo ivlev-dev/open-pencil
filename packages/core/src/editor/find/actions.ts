@@ -23,7 +23,7 @@ export function createFindActions(
   function setTextMatches(overlay: TextMatchOverlay | null) {
     if (ctx.state.textMatches === overlay) return
     ctx.state.textMatches = overlay
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function replaceInLayer(

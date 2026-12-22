@@ -1,4 +1,4 @@
-import type { Canvas, CanvasKit, Surface } from '@open-pencil/canvaskit'
+import type { Canvas, CanvasKit, MallocObj, Surface } from '@open-pencil/canvaskit'
 import type { ColorProfile, SceneGraph } from '@open-pencil/scene-graph'
 import Matrix from '@open-pencil/scene-graph/matrix'
 
@@ -11,7 +11,19 @@ import { documentImageInfo, skColorSpace } from '#core/canvas/renderer/colors'
 import type { RenderOverlays } from '#core/canvas/renderer/types'
 
 import { ckImageFormat, type RGBAImage } from './pixels'
-import { canEncodePNG, canEncodePNGAsync, encodePNG, encodePNGAsync } from './png'
+import {
+  canEncodePNG,
+  canEncodePNGAsync,
+  encodePNG,
+  encodePNGAsync,
+  encodePremulPNGAsync
+} from './png'
+import {
+  alphaBoundsOf,
+  premultipliedUnpremultiplyTable,
+  shouldTrimAlphaBounds,
+  unpremultiplyPixels
+} from './png/encode'
 import type { ExportFormat } from './render'
 
 /**
@@ -100,8 +112,34 @@ export function drawRasterForEncoding(
   encoding: RasterEncoding
 ): RasterEncodeJob | null {
   const colorSpace = target.colorSpace ?? target.graph.documentColorSpace
-  return drawRaster(ck, renderer, target, (surface): RasterEncodeJob => {
+  return drawRaster(ck, renderer, target, (surface, raw): RasterEncodeJob => {
     if (encoding.format === 'PNG' && colorSpace === 'srgb' && canEncodePNGAsync()) {
+      // Browsers have no synchronous deflate, so the worker does the alpha straightening the
+      // raster surface holds premultiplied, trimming, filtering, and compression off this thread.
+      if (
+        !canEncodePNG() &&
+        typeof Worker !== 'undefined' &&
+        typeof CompressionStream === 'function' &&
+        raw.colorSpace === 'srgb'
+      ) {
+        const premul = new Uint8Array(raw.premul)
+        return {
+          kind: 'encode',
+          encode: async () => {
+            const encoded = await encodePremulPNGAsync(
+              premul,
+              target.width,
+              target.height,
+              encoding.trimTransparent === true
+            )
+            // A worker that failed after taking the pixels leaves them to a fresh CanvasKit draw.
+            return (
+              encoded ??
+              renderer.withoutTextEdit(() => renderToBytes(ck, renderer, target, encoding))
+            )
+          }
+        }
+      }
       const pixels = readSRGBPixels(ck, surface, target.width, target.height)
       if (!pixels) {
         return {
@@ -134,9 +172,16 @@ export function renderToPixels(
 ): RasterPixels | null {
   const { width, height } = target
   const colorSpace = target.colorSpace ?? target.graph.documentColorSpace
-  return drawRaster(ck, renderer, target, (surface) =>
-    readSurfacePixels(ck, surface, width, height, colorSpace)
-  )
+  return drawRaster(ck, renderer, target, (surface, raw) => {
+    // sRGB pixels are already in the surface's color space: straighten them here rather than
+    // paying Skia's readPixels conversion pass on the main thread.
+    if (colorSpace === 'srgb' && raw.colorSpace === 'srgb') {
+      const data = new Uint8Array(raw.premul)
+      unpremultiplyPixels(data, premultipliedUnpremultiplyTable())
+      return { width, height, data, colorSpace }
+    }
+    return readSurfacePixels(ck, surface, width, height, colorSpace)
+  })
 }
 
 /** The pixels `surface` holds, unpremultiplied and in `colorSpace`; null when they cannot be read. */
@@ -166,6 +211,22 @@ function supersampledOutput(canvas: Canvas, renderScale: number): SupersampledOu
   }
 }
 
+/** Premultiplied RGBA pixels a raster surface drew, and the color space they are in. */
+export interface RawSurfacePixels {
+  width: number
+  height: number
+  colorSpace: ColorProfile
+  /** Row-major premultiplied bytes backed by the surface; valid only during the read call. */
+  premul: Uint8Array
+}
+
+/** Bytes of a Malloc'd buffer grown by `ck.Malloc(Uint8Array, length)`. */
+function mallocBytes(pixels: MallocObj, length: number): Uint8Array {
+  const bytes = pixels.subarray(0, length)
+  if (!(bytes instanceof Uint8Array)) throw new Error('Malloc did not return bytes')
+  return bytes
+}
+
 /**
  * Draws `target` onto a fresh raster surface, supersampled when it asks for it and fits, and hands
  * `read` the surface scaled down to the target's size; null when a surface cannot be made.
@@ -174,7 +235,7 @@ function drawRaster<T>(
   ck: CanvasKit,
   renderer: SkiaRenderer,
   target: RasterTarget,
-  read: (surface: Surface) => T | null
+  read: (surface: Surface, raw: RawSurfacePixels) => T | null
 ): T | null {
   const { graph, pageId, width, height, setup, overlays } = target
   const oversized = oversizedRaster(width, height)
@@ -222,7 +283,14 @@ function drawRaster<T>(
     surface.flush()
 
     // Nothing to scale down or convert: read the drawn surface as it is.
-    if (renderScale === 1 && outputSpace === profile) return read(surface)
+    if (renderScale === 1 && outputSpace === profile) {
+      return read(surface, {
+        width: renderWidth,
+        height: renderHeight,
+        colorSpace: profile,
+        premul: mallocBytes(pixels, renderWidth * renderHeight * 4)
+      })
+    }
 
     const highResImage = surface.makeImageSnapshot()
     const downsamplePixels = ck.Malloc(Uint8Array, width * height * 4)
@@ -250,7 +318,12 @@ function drawRaster<T>(
       )
       downsampleSurface.flush()
       highResImage.delete()
-      return read(downsampleSurface)
+      return read(downsampleSurface, {
+        width,
+        height,
+        colorSpace: outputSpace,
+        premul: mallocBytes(downsamplePixels, width * height * 4)
+      })
     } finally {
       downsampleSurface.dispose()
       ck.Free(downsamplePixels)
@@ -399,42 +472,4 @@ function findAlphaBounds(ck: CanvasKit, canvas: Canvas, width: number, height: n
   })
   if (!(pixels instanceof Uint8Array)) return null
   return alphaBoundsOf(pixels, width, height)
-}
-
-function alphaBoundsOf(pixels: Uint8Array, width: number, height: number) {
-  let minX = width
-  let minY = height
-  let maxX = -1
-  let maxY = -1
-
-  for (let y = 0; y < height; y++) {
-    const row = y * width * 4
-    for (let x = 0; x < width; x++) {
-      if (pixels[row + x * 4 + 3] === 0) continue
-      minX = Math.min(minX, x)
-      minY = Math.min(minY, y)
-      maxX = Math.max(maxX, x + 1)
-      maxY = Math.max(maxY, y + 1)
-    }
-  }
-
-  if (maxX < minX || maxY < minY) return null
-  return { minX, minY, maxX, maxY }
-}
-
-const MIN_TRANSPARENT_TRIM_INSET = 2
-
-function shouldTrimAlphaBounds(
-  alphaBounds: NonNullable<ReturnType<typeof findAlphaBounds>>,
-  width: number,
-  height: number
-): boolean {
-  return (
-    Math.max(
-      alphaBounds.minX,
-      alphaBounds.minY,
-      width - alphaBounds.maxX,
-      height - alphaBounds.maxY
-    ) >= MIN_TRANSPARENT_TRIM_INSET
-  )
 }

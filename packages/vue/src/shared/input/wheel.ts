@@ -5,6 +5,7 @@ import type { Editor } from '@open-pencil/core'
 import { IS_WEBKITGTK } from '@open-pencil/core/constants'
 import { emitNavigationTrace } from '@open-pencil/core/profiler/navigation-trace'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
 import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
 import { createRafScheduler } from '#vue/shared/input/raf-scheduler'
 
@@ -259,7 +260,7 @@ export function setupWheelPanZoom(
     navigate(step.kind, performance.now())
 
     if (step.kind === 'zoom') {
-      const rect = canvas.getBoundingClientRect()
+      const rect = canvasClientRect(canvas)
       wheelAccum.zoomCenterX = event.clientX - rect.left
       wheelAccum.zoomCenterY = event.clientY - rect.top
       wheelAccum.zoomScale *= step.scale

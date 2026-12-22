@@ -24,6 +24,7 @@ import { useCanvasResizeObserver } from '#vue/canvas/surface/resize-observer'
 import { createShaderRasterizer } from '#vue/canvas/surface/shader/rasterizer'
 import type { UseCanvasOptions } from '#vue/canvas/surface/types'
 import { messageStores } from '#vue/i18n'
+import { releaseCanvasClientRect } from '#vue/shared/input/geometry'
 
 /**
  * The device's memory in bytes where the browser reports it. Browsers round it and stop at 8 GB,
@@ -349,6 +350,7 @@ export function createCanvasSurfaceManager({
   function destroy() {
     cancelBackgroundTileFrame()
     stopPlaceholders()
+    releaseCanvasClientRect(canvasRef.value)
     stopPresentationRefresh()
     stopColorSpaceRefresh()
     renderLoop.pause()

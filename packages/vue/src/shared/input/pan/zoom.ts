@@ -3,6 +3,7 @@ import type { Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
 import { setupGestureZoom } from '#vue/shared/input/gesture'
 import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
 import { createPanMomentum, pannedAfterPinch, type PanSample } from '#vue/shared/input/pan/momentum'
@@ -88,7 +89,7 @@ export function setupPanZoom(
       const [a, b] = activeTouches
       pinchStartDist = touchDist(a, b)
       pinchStartZoom = editor.state.zoom
-      const rect = canvas.getBoundingClientRect()
+      const rect = canvasClientRect(canvas)
       pinchMidX = (a.clientX + b.clientX) / 2 - rect.left
       pinchMidY = (a.clientY + b.clientY) / 2 - rect.top
     } else if (activeTouches.length === 1) {
@@ -119,7 +120,7 @@ export function setupPanZoom(
 
     if (activeTouches.length === 2) {
       const [a, b] = activeTouches
-      const rect = canvas.getBoundingClientRect()
+      const rect = canvasClientRect(canvas)
       const newMidX = (a.clientX + b.clientX) / 2 - rect.left
       const newMidY = (a.clientY + b.clientY) / 2 - rect.top
 

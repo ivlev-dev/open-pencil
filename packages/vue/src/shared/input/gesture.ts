@@ -3,6 +3,7 @@ import { computed, type Ref } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
 import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
 import { createRafScheduler } from '#vue/shared/input/raf-scheduler'
 import { PINCH_SCALE_EXPONENT } from '#vue/shared/input/wheel'
@@ -67,7 +68,7 @@ export function setupGestureZoom(
       const canvas = canvasRef.value
       if (!canvas || touchPinching()) return
       navigate('zoom', performance.now())
-      const rect = canvas.getBoundingClientRect()
+      const rect = canvasClientRect(canvas)
       pendingGesture = {
         scale: ge.scale,
         sx: ge.clientX - rect.left,

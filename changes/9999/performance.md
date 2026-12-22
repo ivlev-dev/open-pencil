@@ -11,3 +11,5 @@
 - The editor's conditional property panels and fill-gradient/image/mesh/shader editors now mount on demand, so opening a document no longer loads their code or styles until a layer needs them.
 - Opening large `.fig` files uses noticeably less memory and CPU: strings decode as flat text, layers are constructed faster, and fewer temporary per-layer allocations are made.
 - The editor's selection property sections, conditional canvas overlays, Cloud and AI clients, campaign scheduling, and file-type detection now load only when used, and the core shaders no longer pull the `.fig` package at import, shrinking the production startup graph by about a fifth.
+- Exporting PNG in the browser no longer stalls the editor on large frames: straightening alpha, trimming transparent margins, and compression run in the background worker, reading the raster surface directly.
+- Moving the pointer over the canvas and panning or zooming no longer measure the canvas box on every event, so hover and navigation read the DOM less often.

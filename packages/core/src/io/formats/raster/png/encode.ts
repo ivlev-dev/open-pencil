@@ -112,6 +112,117 @@ function filterRows(
   return filtered
 }
 
+const BYTE = Math.fround(1 / 255)
+const FULL = Math.fround(255)
+
+function roundHalfToEven(value: number): number {
+  const floor = Math.floor(value)
+  const fraction = value - floor
+  if (fraction > 0.5) return floor + 1
+  if (fraction < 0.5) return floor
+  return floor % 2 === 0 ? floor : floor + 1
+}
+
+let unpremultiplyTable: Uint8Array | null = null
+
+/**
+ * The map Skia's sRGB readPixels applies to premultiplied 8-bit RGBA: `table[(a << 8) | c]` is
+ * the straight-alpha byte for a premultiplied channel byte `c` at alpha `a`. Skia loads channels
+ * as `b * (1/255)` in float32, multiplies by `1 / alpha` and stores `x * 255` rounded half to
+ * even; computing it here keeps the browser worker and raster readback byte-identical to Skia
+ * without a readback of its own.
+ */
+export function premultipliedUnpremultiplyTable(): Uint8Array {
+  if (unpremultiplyTable) return unpremultiplyTable
+  const table = new Uint8Array(256 * 256)
+  for (let a = 1; a < 256; a++) {
+    const inverse = Math.fround(1 / Math.fround(a * BYTE))
+    for (let c = 1; c < 256; c++) {
+      const straightened = Math.fround(Math.fround(c * BYTE) * inverse)
+      const value = roundHalfToEven(Math.fround(straightened * FULL))
+      // A channel rounded a level above its alpha clamps, as Skia's float-to-byte store does.
+      table[(a << 8) | c] = Math.min(255, value)
+    }
+  }
+  unpremultiplyTable = table
+  return table
+}
+
+/**
+ * Replaces premultiplied RGBA pixels in place with unpremultiplied ones, as Skia's readPixels
+ * renders them: `table[(a << 8) | c]` maps a premultiplied channel byte at alpha `a` to straight
+ * alpha. Opaque pixels need no mapping.
+ */
+export function unpremultiplyPixels(pixels: Uint8Array, table: Uint8Array): void {
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3]
+    if (a === 255) continue
+    if (a === 0) {
+      pixels[i] = 0
+      pixels[i + 1] = 0
+      pixels[i + 2] = 0
+      continue
+    }
+    const base = a << 8
+    pixels[i] = table[base | pixels[i]]
+    pixels[i + 1] = table[base | pixels[i + 1]]
+    pixels[i + 2] = table[base | pixels[i + 2]]
+  }
+}
+
+/** Bounding box of pixels with non-zero alpha, or null when every pixel is transparent. */
+export function alphaBoundsOf(
+  pixels: Uint8Array,
+  width: number,
+  height: number
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = width
+  let minY = height
+  let maxX = -1
+  let maxY = -1
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width * 4
+    for (let x = 0; x < width; x++) {
+      if (pixels[row + x * 4 + 3] === 0) continue
+      minX = Math.min(minX, x)
+      minY = Math.min(minY, y)
+      maxX = Math.max(maxX, x + 1)
+      maxY = Math.max(maxY, y + 1)
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null
+  return { minX, minY, maxX, maxY }
+}
+
+export const MIN_TRANSPARENT_TRIM_INSET = 2
+
+export function shouldTrimAlphaBounds(
+  alphaBounds: NonNullable<ReturnType<typeof alphaBoundsOf>>,
+  width: number,
+  height: number
+): boolean {
+  return (
+    Math.max(
+      alphaBounds.minX,
+      alphaBounds.minY,
+      width - alphaBounds.maxX,
+      height - alphaBounds.maxY
+    ) >= MIN_TRANSPARENT_TRIM_INSET
+  )
+}
+
+/** The crop that trims transparent margins the same way as the sync encoder, or undefined. */
+export function transparentCrop(
+  pixels: Uint8Array,
+  width: number,
+  height: number
+): TileWorldBounds | undefined {
+  const bounds = alphaBoundsOf(pixels, width, height)
+  return bounds && shouldTrimAlphaBounds(bounds, width, height) ? bounds : undefined
+}
+
 /** Validates the requested crop against the pixel buffer; null when the size or pixels are invalid. */
 export function resolvePNGCrop(
   width: number,
@@ -190,7 +301,13 @@ export interface PNGWorkerRequest {
   id: number
   rgba: Uint8Array
   width: number
-  crop: PNGCrop
+  /** Height of premultiplied `rgba` pixels, which the worker crops and unpremultiplies. */
+  height?: number
+  crop?: PNGCrop
+  /** `rgba` holds premultiplied pixels that the worker unpremultiplies before filtering. */
+  premultiplied?: boolean
+  /** Trim transparent margins as the sync encoder does, computed by the worker. */
+  trimTransparent?: boolean
 }
 
 /** The PNG worker's answer: the file's bytes transferred, or why the encode failed. */

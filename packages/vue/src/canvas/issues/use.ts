@@ -4,6 +4,8 @@ import { computed, onScopeDispose, shallowRef, type Ref } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import type { PlacedIssueMarker } from '@open-pencil/core/canvas'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
+
 export interface CanvasIssueMarkerOptions {
   /** Marker under a point in canvas-element CSS pixels; `useCanvas()` returns one. */
   hitTest: (screenX: number, screenY: number) => PlacedIssueMarker | null
@@ -34,7 +36,7 @@ export function useCanvasIssueMarkers(
   function localPoint(event: MouseEvent) {
     const canvas = canvasRef.value
     if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
+    const rect = canvasClientRect(canvas)
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
   }
 

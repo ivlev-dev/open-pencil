@@ -17,12 +17,15 @@ import { SceneGraph, type ColorProfile } from '@open-pencil/scene-graph'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
 import { SkiaRenderer } from '#core/canvas/renderer/skia'
-import { encodePNG, encodePNGAsync } from '#core/io/formats/raster/png'
+import { encodePNG, encodePNGAsync, encodePremulPNGAsync } from '#core/io/formats/raster/png'
 import {
   assemblePNG,
   deflateWithCompressionStream,
   filterPNGRows,
-  resolvePNGCrop
+  premultipliedUnpremultiplyTable,
+  resolvePNGCrop,
+  transparentCrop,
+  unpremultiplyPixels
 } from '#core/io/formats/raster/png/encode'
 
 const ck = await getCanvasKit()
@@ -191,5 +194,104 @@ describe('async PNG encoding', () => {
       expect(asyncImage.height).toBe(syncImage.height)
       expect(asyncImage.data).toEqual(syncImage.data)
     }
+  })
+
+  test('straightens premultiplied pixels in the worker exactly as readPixels does', async () => {
+    const width = 256
+    const height = 256
+    const pixels = ck.Malloc(Uint8Array, width * height * 4)
+    const premul = expectDefined(pixels.toTypedArray(), 'premul buffer')
+    for (let a = 0; a < 256; a++) {
+      for (let c = 0; c < 256; c++) {
+        const value = a === 0 ? 0 : c
+        const offset = (a * width + c) * 4
+        premul[offset] = value
+        premul[offset + 1] = value
+        premul[offset + 2] = value
+        premul[offset + 3] = a
+      }
+    }
+    const imageInfo = (alphaType: 'Premul' | 'Unpremul') => ({
+      width,
+      height,
+      alphaType: ck.AlphaType[alphaType],
+      colorType: ck.ColorType.RGBA_8888,
+      colorSpace: ck.ColorSpace.SRGB
+    })
+    const surface = expectDefined(
+      ck.MakeRasterDirectSurface(imageInfo('Premul'), pixels, width * 4),
+      'raster surface'
+    )
+    try {
+      const expected = expectDefined(
+        surface.getCanvas().readPixels(0, 0, imageInfo('Unpremul')),
+        'straight pixels'
+      )
+      if (!(expected instanceof Uint8Array)) throw new Error('RGBA_8888 reads back as bytes')
+      const actual = new Uint8Array(premul.length)
+      actual.set(premul)
+      unpremultiplyPixels(actual, premultipliedUnpremultiplyTable())
+      expect(Array.from(actual)).toEqual(Array.from(expected))
+    } finally {
+      surface.dispose()
+      ck.Free(pixels)
+    }
+  })
+
+  test('encodes premultiplied pixels through the async worker as the sync encoder does', async () => {
+    const width = 48
+    const height = 32
+    const surface = expectDefined(ck.MakeSurface(width, height), 'surface')
+    const unpremultiplied = (() => {
+      try {
+        const canvas = surface.getCanvas()
+        canvas.clear(ck.TRANSPARENT)
+        const paint = new ck.Paint()
+        paint.setColor(ck.Color4f(0.9, 0.2, 0.4, 0.6))
+        canvas.drawRect(ck.XYWHRect(9, 7, 21, 13), paint)
+        paint.delete()
+        surface.flush()
+        return expectDefined(
+          canvas.readPixels(0, 0, {
+            width,
+            height,
+            alphaType: ck.AlphaType.Unpremul,
+            colorType: ck.ColorType.RGBA_8888,
+            colorSpace: ck.ColorSpace.SRGB
+          }),
+          'straight pixels'
+        )
+      } finally {
+        surface.delete()
+      }
+    })()
+    // Draw the same pixels premultiplied for the encoder input.
+    const premul = new Uint8Array(unpremultiplied.length)
+    for (let i = 0; i < premul.length; i += 4) {
+      const a = unpremultiplied[i + 3] / 255
+      premul[i] = Math.round(unpremultiplied[i] * a)
+      premul[i + 1] = Math.round(unpremultiplied[i + 1] * a)
+      premul[i + 2] = Math.round(unpremultiplied[i + 2] * a)
+      premul[i + 3] = unpremultiplied[i + 3]
+    }
+    const table = premultipliedUnpremultiplyTable()
+    const straight = Uint8Array.from(premul)
+    unpremultiplyPixels(straight, table)
+    const png = expectDefined(
+      await encodePremulPNGAsync(premul.slice(), width, height),
+      'premultiplied PNG'
+    )
+    expect(decoded(png)).toEqual({ width, height, data: straight })
+
+    const crop = transparentCrop(straight, width, height)
+    expect(crop).toEqual({ minX: 9, minY: 7, maxX: 30, maxY: 20 })
+    const trimmed = expectDefined(
+      await encodePremulPNGAsync(premul.slice(), width, height, true),
+      'trimmed premultiplied PNG'
+    )
+    const decodedTrimmed = decoded(trimmed)
+    expect([decodedTrimmed.width, decodedTrimmed.height]).toEqual([21, 13])
+    const syncTrimmed = expectDefined(encodePNG(straight, width, height, crop), 'sync trimmed PNG')
+    expect(decodedTrimmed.data).toEqual(decoded(syncTrimmed).data)
   })
 })

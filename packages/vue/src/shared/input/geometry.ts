@@ -1,5 +1,9 @@
 import type { Editor } from '@open-pencil/core'
-import { HANDLE_HIT_RADIUS, ROTATION_HANDLE_DISTANCE } from '@open-pencil/core/constants'
+import {
+  HANDLE_HIT_RADIUS,
+  IS_BROWSER,
+  ROTATION_HANDLE_DISTANCE
+} from '@open-pencil/core/constants'
 import {
   createSceneGeometry,
   isLineLike,
@@ -25,9 +29,70 @@ import rotateCursorSVG from '#vue/shared/assets/cursors/rotate.svg?raw'
 /** Figma's four-way cursor over a handle that moves a point, such as a line's end. */
 export const MOVE_CURSOR = `url("${svgDataURL(moveCursorSVG)}") 12 12, auto`
 
+interface CanvasClientRectEntry {
+  rect: DOMRect | null
+  stop: (() => void) | null
+}
+
+const canvasClientRects = new WeakMap<Element, CanvasClientRectEntry>()
+
+function watchCanvasClientRect(canvas: Element, entry: CanvasClientRectEntry): void {
+  const invalidate = () => {
+    entry.rect = null
+  }
+  const stops: Array<() => void> = []
+  if (IS_BROWSER && typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(invalidate)
+    observer.observe(canvas)
+    stops.push(() => observer.disconnect())
+  }
+  if (IS_BROWSER) {
+    window.addEventListener('resize', invalidate, { passive: true })
+    stops.push(() => window.removeEventListener('resize', invalidate))
+    for (const type of ['scroll', 'transitionend', 'animationend'] as const) {
+      document.addEventListener(type, invalidate, { capture: true, passive: true })
+      stops.push(() => document.removeEventListener(type, invalidate, true))
+    }
+  }
+  entry.stop = () => {
+    for (const stop of stops) stop()
+  }
+}
+
+/**
+ * The canvas's box in client pixels, measured on demand and kept until its layout changes: pointer
+ * moves map their coordinates without forcing a layout each time, while a resize, a scroll, an
+ * animation, or `invalidateCanvasClientRect` drops the measurement.
+ */
+export function canvasClientRect(canvas: Element): DOMRect {
+  let entry = canvasClientRects.get(canvas)
+  if (!entry) {
+    entry = { rect: null, stop: null }
+    canvasClientRects.set(canvas, entry)
+    watchCanvasClientRect(canvas, entry)
+  }
+  entry.rect ??= canvas.getBoundingClientRect()
+  return entry.rect
+}
+
+/** Drops the cached canvas box, as when the canvas's own style changed under it. */
+export function invalidateCanvasClientRect(canvas: Element | null): void {
+  const entry = canvas ? canvasClientRects.get(canvas) : undefined
+  if (entry) entry.rect = null
+}
+
+/** Stops observing a canvas that leaves the document. */
+export function releaseCanvasClientRect(canvas: Element | null): void {
+  if (!canvas) return
+  const entry = canvasClientRects.get(canvas)
+  if (!entry) return
+  entry.stop?.()
+  canvasClientRects.delete(canvas)
+}
+
 export function getPointerCoords(e: MouseEvent, canvas: HTMLCanvasElement | null, editor: Editor) {
   if (!canvas) return { sx: 0, sy: 0, cx: 0, cy: 0 }
-  const rect = canvas.getBoundingClientRect()
+  const rect = canvasClientRect(canvas)
   const sx = e.clientX - rect.left
   const sy = e.clientY - rect.top
   const { x: cx, y: cy } = editor.screenToCanvas(sx, sy)

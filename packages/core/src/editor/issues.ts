@@ -25,27 +25,27 @@ export function createDesignIssueActions(ctx: EditorContext) {
     const overlay = current()
     if (overlay.markers.length === 0 && markers.length === 0) return
     ctx.state.designIssues = { ...overlay, markers }
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setDesignIssueHighlight(highlight: DesignIssueHighlight | null) {
     const overlay = current()
     if (sameHighlight(overlay.highlight, highlight)) return
     ctx.state.designIssues = { ...overlay, highlight }
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function setHoveredIssueMarker(key: string | null) {
     const overlay = current()
     if (overlay.hoveredMarkerKey === key) return
     ctx.state.designIssues = { ...overlay, hoveredMarkerKey: key }
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   function clearDesignIssues() {
     if (!ctx.state.designIssues) return
     ctx.state.designIssues = null
-    ctx.requestRepaint()
+    ctx.requestRepaint('overlays')
   }
 
   return {

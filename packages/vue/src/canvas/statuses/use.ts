@@ -4,6 +4,8 @@ import { computed, onScopeDispose, shallowRef, type Ref } from 'vue'
 import type { Editor } from '@open-pencil/core'
 import type { PlacedStatusLabel } from '@open-pencil/core/canvas'
 
+import { canvasClientRect } from '#vue/shared/input/geometry'
+
 export interface CanvasStatusLabelOptions {
   /** Status label under a point in canvas-element CSS pixels; `useCanvas()` returns one. */
   hitTest: (screenX: number, screenY: number) => PlacedStatusLabel | null
@@ -28,7 +30,7 @@ export function useCanvasStatusLabels(
   function labelAt(event: MouseEvent) {
     const canvas = canvasRef.value
     if (!canvas) return null
-    const rect = canvas.getBoundingClientRect()
+    const rect = canvasClientRect(canvas)
     return options.hitTest(event.clientX - rect.left, event.clientY - rect.top)
   }
 

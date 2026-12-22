@@ -5,6 +5,7 @@ import type { ColorProfile } from '@open-pencil/scene-graph'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 
 import type { UseCanvasOptions } from '#vue/canvas/surface/types'
+import { invalidateCanvasClientRect } from '#vue/shared/input/geometry'
 
 import { configurePresentation, supportsWideGamutPresentation } from './color-space'
 
@@ -157,6 +158,7 @@ export function sizeCanvas(
     canvas.style.marginTop = `${px(layout.marginTop) + top - contentTop}px`
   }
   rememberWrittenStyle(canvas)
+  invalidateCanvasClientRect(canvas)
   if (onViewportResize) onViewportResize(width, height)
   else editor.setViewportSize(width, height)
   return { x: left, y: top }
