@@ -171,17 +171,26 @@ export function keyframeTrackFromRecords(
 }
 
 /** A record's keyframe tracks by address, read through `lookup`. */
+const NO_KEYFRAME_TRACKS: Record<string, KeyframeTrack> = {}
+
 export function keyframeTracksOf(
   record: NodeChange,
   lookup: KeyframeTrackLookup
 ): Record<string, KeyframeTrack> {
-  const tracks: Record<string, KeyframeTrack> = {}
+  if (
+    !record.parameterConsumptionMap?.entries?.length &&
+    !record.fillPaints?.length &&
+    !record.strokePaints?.length &&
+    !record.effects?.length
+  )
+    return NO_KEYFRAME_TRACKS
+  let tracks: Record<string, KeyframeTrack> | undefined
   for (const [address, trackId] of keyframeTrackReferences(record)) {
     const records = lookup(trackId)
     const track = records && keyframeTrackFromRecords(records, address)
-    if (track) tracks[address] = track
+    if (track) (tracks ??= {})[address] = track
   }
-  return tracks
+  return tracks ?? NO_KEYFRAME_TRACKS
 }
 
 const timelineRecordSchema = v.looseObject({

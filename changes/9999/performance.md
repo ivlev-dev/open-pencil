@@ -9,3 +9,4 @@
 - Exporting PNG in the browser no longer freezes the editor: PNG encoding runs in a background worker.
 - The editor loads less JavaScript before the canvas is ready: Cloud watchers and overlays, AI search and generation tools, design JSX spec emitters, Markdown/PPTX/design-token formats, raster and SVG vectorization helpers, icon matchers, conditional property panels, and fill pickers now load only when used, shrinking the production startup graph by about a third.
 - The editor's conditional property panels and fill-gradient/image/mesh/shader editors now mount on demand, so opening a document no longer loads their code or styles until a layer needs them.
+- Opening large `.fig` files uses noticeably less memory and CPU: strings decode as flat text, layers are constructed faster, and fewer temporary per-layer allocations are made.

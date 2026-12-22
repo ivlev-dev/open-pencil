@@ -76,7 +76,9 @@ const OWN_FIELDS = new Set(['childIds', 'source', 'instanceOverrides'])
 function holdsCollections(value: unknown): boolean {
   if (value instanceof Map || value instanceof Set) return true
   if (value === null || typeof value !== 'object' || ArrayBuffer.isView(value)) return false
-  return Object.values(value).some(holdsCollections)
+  for (const key in value)
+    if (Object.hasOwn(value, key) && holdsCollections(Reflect.get(value, key))) return true
+  return false
 }
 
 /**

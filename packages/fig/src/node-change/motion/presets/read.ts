@@ -133,8 +133,12 @@ export function motionPresetFromRecords({
 }
 
 /** The presets a layer applies, in its order, read through `lookup`. */
+const NO_MOTION_PRESETS: MotionPreset[] = []
+
 export function motionPresetsOf(record: NodeChange, lookup: MotionPresetLookup): MotionPreset[] {
-  return appliedMotionPresetIds(record).flatMap((id) => {
+  const ids = appliedMotionPresetIds(record)
+  if (ids.length === 0) return NO_MOTION_PRESETS
+  return ids.flatMap((id) => {
     const records = lookup(id)
     return (records && motionPresetFromRecords(records)) ?? []
   })

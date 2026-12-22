@@ -93,24 +93,35 @@ function aliasOf(data: unknown): VariableAliasValue | undefined {
  * The variable references of a record's transitions and layer animations, as the objects the
  * record holds, so a load can resolve a library variable's key to its record in place.
  */
-export function motionVariableAliases(record: NodeChange): VariableAliasValue[] {
-  const aliases: VariableAliasValue[] = []
-  const interactions = [record.prototypeInteractions, record.objectAnimations]
-    .filter(Array.isArray)
-    .flat()
-  for (const interaction of interactions) {
-    if (!isObject(interaction)) continue
-    const parts = [
-      interaction.event,
-      ...(Array.isArray(interaction.actions) ? interaction.actions : [])
-    ]
-    for (const part of parts) {
-      if (!isObject(part)) continue
-      for (const field of MOTION_VARIABLE_FIELDS) {
-        const alias = aliasOf(part[field])
-        if (alias) aliases.push(alias)
-      }
+const NO_ALIASES: VariableAliasValue[] = []
+
+function aliasesOfInteraction(interaction: unknown, aliases: VariableAliasValue[]): void {
+  if (!isObject(interaction)) return
+  const event = interaction.event
+  if (isObject(event))
+    for (const field of MOTION_VARIABLE_FIELDS) {
+      const alias = aliasOf(event[field])
+      if (alias) aliases.push(alias)
+    }
+  const actions = interaction.actions
+  if (!Array.isArray(actions)) return
+  for (const action of actions) {
+    if (!isObject(action)) continue
+    for (const field of MOTION_VARIABLE_FIELDS) {
+      const alias = aliasOf(action[field])
+      if (alias) aliases.push(alias)
     }
   }
-  return aliases
+}
+
+export function motionVariableAliases(record: NodeChange): VariableAliasValue[] {
+  const interactions = record.prototypeInteractions
+  const animations = record.objectAnimations
+  if (!Array.isArray(interactions) && !Array.isArray(animations)) return NO_ALIASES
+  const aliases: VariableAliasValue[] = []
+  if (Array.isArray(interactions))
+    for (const interaction of interactions) aliasesOfInteraction(interaction, aliases)
+  if (Array.isArray(animations))
+    for (const interaction of animations) aliasesOfInteraction(interaction, aliases)
+  return aliases.length > 0 ? aliases : NO_ALIASES
 }

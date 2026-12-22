@@ -2,6 +2,7 @@ import { idOf, type SourceIndex } from '#fig/instance-overrides/source-index'
 import { extractVariantPropSpecs } from '#fig/node-change/convert'
 
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
+import { decodeWhole } from '@open-pencil/kiwi/schema-runtime'
 import type { VariantPropSpec } from '@open-pencil/scene-graph'
 
 /**
@@ -47,9 +48,13 @@ export function createSavedVariants(source: {
 }) {
   const savedVariant = (id: string): SavedVariant => {
     const header = source.header(id)
+    const whole =
+      header && header.name === undefined
+        ? (decodeWhole(header) as NodeChange | undefined)
+        : undefined
     return {
       id,
-      name: header?.name ?? '',
+      name: header?.name ?? whole?.name ?? '',
       specs: header ? extractVariantPropSpecs(header) : [],
       layerId: source.isBuilt(id) ? source.layerOf().get(id) : undefined
     }

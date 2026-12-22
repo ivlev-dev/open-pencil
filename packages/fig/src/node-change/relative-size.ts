@@ -25,18 +25,29 @@ function matching(
 }
 
 /**
- * A record's relative sizes. Figma keeps only the size, as fixed; OpenPencil's plugin data keeps
- * the share beside the size it laid out at. A share counts while the record's size still is that
- * size; once someone resized the layer in Figma, the size is its own.
+ * A record's relative sizes as node fields. Figma keeps only the size, as fixed; OpenPencil's
+ * plugin data keeps the share beside the size it laid out at. A share counts while the record's
+ * size still is that size; once someone resized the layer in Figma, the size is its own.
  */
+export function assignRelativeSizes(
+  nc: NodeChange,
+  target: Partial<Pick<SceneNode, 'relativeWidth' | 'relativeHeight'>>
+): void {
+  const saved = readNodeChangePluginData(nc, OPEN_PENCIL_PLUGIN_DATA.relativeSize)
+  target.relativeWidth = matching(saved?.width, nc.size?.x)
+  target.relativeHeight = matching(saved?.height, nc.size?.y)
+}
+
+/** A record's relative sizes as their own object. */
 export function extractRelativeSizes(
   nc: NodeChange
 ): Pick<SceneNode, 'relativeWidth' | 'relativeHeight'> {
-  const saved = readNodeChangePluginData(nc, OPEN_PENCIL_PLUGIN_DATA.relativeSize)
-  return {
-    relativeWidth: matching(saved?.width, nc.size?.x),
-    relativeHeight: matching(saved?.height, nc.size?.y)
-  }
+  const sizes = { relativeWidth: null, relativeHeight: null } as Pick<
+    SceneNode,
+    'relativeWidth' | 'relativeHeight'
+  >
+  assignRelativeSizes(nc, sizes)
+  return sizes
 }
 
 /** Writes a layer's relative sizes as plugin data, each with the size it laid out at. */

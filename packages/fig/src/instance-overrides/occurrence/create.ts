@@ -51,24 +51,26 @@ function applySwappedName(
 }
 
 /** The component assignments of an instance occurrence, and those its owners assigned. */
+const NO_ASSIGNMENTS: ComponentPropAssignment[] = []
+
 function assignInstanceProperties(
   sources: Sources,
   occurrence: InstanceOccurrence,
   groups: RootResolution['groups']
 ): void {
-  const assignments: ComponentPropAssignment[] = []
-  const owned: string[] = []
+  let assignments: ComponentPropAssignment[] | undefined
+  let owned: string[] | undefined
   let ownerGroup = false
   for (const group of groups) {
     for (const assignment of group.assignments) {
       // A slot whose content frame is gone falls back to its component's content.
       if (namesMissingSlotContent(sources, assignment)) continue
-      assignments.push(assignment)
-      if (ownerGroup && assignment.defID) owned.push(guidString(assignment.defID))
+      ;(assignments ??= []).push(assignment)
+      if (ownerGroup && assignment.defID) (owned ??= []).push(guidString(assignment.defID))
     }
     ownerGroup = true
   }
-  occurrence.properties.componentPropAssignments = assignments
+  occurrence.properties.componentPropAssignments = assignments ?? NO_ASSIGNMENTS
   occurrence.ownerAssignedProperties = owned
 }
 
@@ -76,20 +78,25 @@ export function markEffectsWrittenByInstance(occurrence: InstanceOccurrence): vo
   occurrence.scaleSavedInOwnEffectBindings = symbolDataOf(occurrence.properties)?.uniformScaleFactor
 }
 
-const UNINHERITED = new Set<string>(UNINHERITED_COMPONENT_FIELDS)
+const UNINHERITED: Record<string, true | undefined> = Object.create(null) as Record<
+  string,
+  true | undefined
+>
+for (const field of UNINHERITED_COMPONENT_FIELDS) UNINHERITED[field] = true
 const EMPTY_PROPERTIES: Record<string, unknown> = {}
 
 /** A shallow copy of a record without the fields an instance inherits nothing of. */
 function copyWithoutFields(record: NodeChange): NodeChange {
   const properties: Record<string, unknown> = {}
   for (const key in record) {
-    if (UNINHERITED.has(key)) continue
+    if (UNINHERITED[key]) continue
     properties[key] = record[key]
   }
   return properties
 }
 
 /** The occurrence a record places: its own fields over the subtree it expanded. */
+// eslint-disable-next-line complexity -- one occurrence's identity, properties, and claims are built together
 export function createOccurrence(
   sources: Sources,
   id: string,
@@ -103,14 +110,29 @@ export function createOccurrence(
   const sourceComponentOverrideKey = original
     ? readOverrideKey(sources.get(guidString(original))?.overrideKey)
     : undefined
-  const properties = base ? copyWithoutFields(base.properties) : {}
-  Object.assign(properties, source)
+  const properties: NodeChange = base ? copyWithoutFields(base.properties) : { ...source }
+  if (base) Object.assign(properties, source)
   if (effective && source.symbolData)
     properties.symbolData = { ...source.symbolData, symbolID: effective }
-  Object.assign(
-    properties,
-    shareVariableConsumptionMaps(base?.properties ?? EMPTY_PROPERTIES, source)
+  const baseProperties = base?.properties
+  if (
+    baseProperties?.variableConsumptionMap ||
+    baseProperties?.parameterConsumptionMap ||
+    source.variableConsumptionMap ||
+    source.parameterConsumptionMap
   )
+    Object.assign(
+      properties,
+      shareVariableConsumptionMaps(baseProperties ?? EMPTY_PROPERTIES, source)
+    )
+  let variableBindingScales: Record<string, number> | undefined
+  if (base?.variableBindingScales) {
+    for (const field in base.variableBindingScales)
+      if (Object.hasOwn(base.variableBindingScales, field)) {
+        variableBindingScales = { ...base.variableBindingScales }
+        break
+      }
+  }
   const occurrence: InstanceOccurrence = {
     sourceId: id,
     sourceComponentId: original,
@@ -121,7 +143,7 @@ export function createOccurrence(
       : undefined,
     hasOwnName: baseHasOwnName(sources, base),
     propertyClaims: base ? [...base.propertyClaims] : [],
-    variableBindingScales: base ? { ...base.variableBindingScales } : {},
+    variableBindingScales,
     bindingClaims,
     overrideKey: readOverrideKey(source.overrideKey),
     // The record is the top layer of its own root: its fields are placed state.

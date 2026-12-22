@@ -144,7 +144,7 @@ function applyPropertyClaim(
   // materializing records which fields an instance overrides.
   owner.propertyClaims.push({
     declaredBy: owner.sourceId,
-    path: cloneRecord(layer.path),
+    path: layer.path,
     properties: retained
   })
 }

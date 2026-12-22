@@ -20,16 +20,23 @@ export interface BindingReferenceDiagnostic {
   path: readonly GUID[]
 }
 
+const NO_GUID_PATH: readonly GUID[] = []
+
 function visitChildren(
   node: NodeChange,
   path: readonly GUID[],
+  reportPath: boolean,
   visit: (node: NodeChange, path: readonly GUID[]) => void
 ): void {
-  for (const override of symbolOverridesOf(node)) {
-    visit(override, [...path, ...(override.guidPath?.guids ?? [])])
+  const overrides = symbolOverridesOf(node)
+  for (const override of overrides) {
+    visit(override, reportPath ? [...path, ...(override.guidPath?.guids ?? [])] : path)
   }
-  for (const derived of (node.derivedSymbolData as SymbolOverride[] | undefined) ?? []) {
-    visit(derived, [...path, ...(derived.guidPath?.guids ?? [])])
+  const derived = node.derivedSymbolData as SymbolOverride[] | undefined
+  if (derived?.length) {
+    for (const override of derived) {
+      visit(override, reportPath ? [...path, ...(override.guidPath?.guids ?? [])] : path)
+    }
   }
 }
 
@@ -46,7 +53,8 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
       if (!reference?.assetRef || reference.guid) return
       const id = resolve(reference)
       if (!id) {
-        report?.({ sourceId, field, key: reference.assetRef.key, path: structuredClone(path) })
+        if (report)
+          report({ sourceId, field, key: reference.assetRef.key, path: structuredClone(path) })
         return
       }
       reference.guid = stringToGuid(id)
@@ -59,17 +67,30 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
           normalize(reference, entry.variableField ?? 'unknown', path)
         )
       }
-      if (node.fillPaints?.length)
-        for (const paint of node.fillPaints)
-          normalize(paint.colorVar?.value?.alias, 'fillPaints', path)
-      if (node.strokePaints?.length)
-        for (const paint of node.strokePaints)
-          normalize(paint.colorVar?.value?.alias, 'strokePaints', path)
-      if (node.effects?.length)
-        for (const effect of node.effects)
+      const fills = node.fillPaints
+      if (fills?.length)
+        for (const paint of fills) {
+          const alias = paint.colorVar?.value?.alias
+          if (alias) normalize(alias, 'fillPaints', path)
+        }
+      const strokes = node.strokePaints
+      if (strokes?.length)
+        for (const paint of strokes) {
+          const alias = paint.colorVar?.value?.alias
+          if (alias) normalize(alias, 'strokePaints', path)
+        }
+      const effects = node.effects
+      if (effects?.length)
+        for (const effect of effects)
           for (const alias of effectVariableAliases(effect)) normalize(alias, 'effects', path)
-      for (const alias of motionVariableAliases(node))
-        normalize(alias, 'prototypeInteractions', path)
+      const interactions: unknown = node.prototypeInteractions
+      const animations: unknown = node.objectAnimations
+      if (
+        (Array.isArray(interactions) && interactions.length > 0) ||
+        (Array.isArray(animations) && animations.length > 0)
+      )
+        for (const alias of motionVariableAliases(node))
+          normalize(alias, 'prototypeInteractions', path)
       const modeMap = node.variableModeBySetMap as
         | {
             entries?: Array<{ variableSetID?: NodeChange['variableSetID']; variableModeID?: GUID }>
@@ -79,16 +100,17 @@ function createRecordNormalizer(resolve: ReturnType<typeof createResourceResolve
         for (const entry of modeMap.entries)
           normalize(entry.variableSetID, 'variableModeBySetMap', path)
       for (const field of STYLE_REFERENCE_FIELDS) {
-        normalize(node[field], field, path)
+        const reference = node[field]
+        if (reference) normalize(reference, field, path)
       }
       // A text's ranges and a vector's regions bind variables and use styles in their own style
       // overrides.
       if (node.textData?.styleOverrideTable?.length)
         for (const override of node.textData.styleOverrideTable) visit(override, path)
       for (const override of vectorStyleTable(node)) visit(override, path)
-      visitChildren(node, path, visit)
+      visitChildren(node, path, report !== undefined, visit)
     }
-    visit(record, [])
+    visit(record, report ? [] : NO_GUID_PATH)
   }
 }
 

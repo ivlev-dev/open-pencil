@@ -174,11 +174,30 @@ const RECORD_FIELDS = [
   'variableModes'
 ] as const satisfies readonly (keyof SceneNode)[]
 
-function defaultFields(type: NodeType) {
+const defaultNamesByType = new Map<NodeType, string>()
+
+function defaultNameFor(type: NodeType): string {
+  let name = defaultNamesByType.get(type)
+  if (name === undefined) {
+    name = defaultNodeName(type)
+    defaultNamesByType.set(type, name)
+  }
+  return name
+}
+
+function defaultFields(
+  type: NodeType,
+  id: string,
+  source: SourceMetadata,
+  fills: SceneNode['fills'],
+  instanceOverrides: SceneNode['instanceOverrides'],
+  keyframeTracks: SceneNode['keyframeTracks'],
+  motionPresets: SceneNode['motionPresets']
+) {
   return {
-    id: '',
+    id,
     type,
-    name: defaultNodeName(type),
+    name: defaultNameFor(type),
     parentId: null,
     childIds: EMPTY_LIST,
     x: 0,
@@ -187,9 +206,9 @@ function defaultFields(type: NodeType) {
     height: 100,
     rotation: 0,
     skew: 0,
-    source: createDefaultSourceMetadata(),
+    source,
     derivedLayout: null,
-    fills: defaultFills(type),
+    fills,
     strokes: EMPTY_LIST,
     effects: EMPTY_LIST,
     layoutGrids: EMPTY_LIST,
@@ -313,13 +332,13 @@ function defaultFields(type: NodeType) {
     shapeWithTextType: 'SQUARE',
     slide: null,
     animation: null,
-    keyframeTracks: {},
+    keyframeTracks,
     timeline: null,
-    motionPresets: [],
+    motionPresets,
     shapeUserHeight: 0,
     shapeTruncates: false,
     componentId: null,
-    instanceOverrides: createInstanceOverrideState(),
+    instanceOverrides,
     componentPropertyDefinitions: EMPTY_LIST,
     componentPropertyReferences: EMPTY_LIST,
     componentPropertyAssignments: EMPTY_RECORD,
@@ -360,18 +379,12 @@ function defaultFields(type: NodeType) {
   } satisfies CompleteNodeFields
 }
 
-type DefaultFields = ReturnType<typeof defaultFields>
-
-const defaultFieldsByType = new Map<NodeType, DefaultFields>()
-
-function sharedDefaultFields(type: NodeType): DefaultFields {
-  let fields = defaultFieldsByType.get(type)
-  if (!fields) {
-    // V8 spreads a copy of the literal about seven times faster than the literal itself.
-    fields = { ...defaultFields(type) }
-    defaultFieldsByType.set(type, fields)
+function applyOverrides(node: SceneNode, overrides: Partial<SceneNode>): void {
+  const fields: Record<keyof SceneNode, unknown> = node
+  for (const key of Object.keys(overrides) as (keyof SceneNode)[]) {
+    const value = overrides[key]
+    if (value !== undefined) fields[key] = value
   }
-  return fields
 }
 
 export function createDefaultNode(
@@ -379,39 +392,47 @@ export function createDefaultNode(
   type: NodeType,
   overrides: Partial<SceneNode> = {}
 ): SceneNode {
-  const defaults = sharedDefaultFields(type)
-  const node: SceneNode = { ...defaults, id: generateId(), ...overrides }
+  const source = overrides.source
+    ? withSharedEmpties(overrides.source)
+    : createDefaultSourceMetadata()
+  const instanceOverrides =
+    'instanceOverrides' in overrides
+      ? (overrides.instanceOverrides as SceneNode['instanceOverrides'])
+      : createInstanceOverrideState()
+  const keyframeTracks =
+    'keyframeTracks' in overrides ? (overrides.keyframeTracks as SceneNode['keyframeTracks']) : {}
+  const motionPresets =
+    'motionPresets' in overrides ? (overrides.motionPresets as SceneNode['motionPresets']) : []
+  let fills: SceneNode['fills']
+  if ('fills' in overrides) {
+    const given = overrides.fills
+    fills = given ? sharedList(given) : defaultFills(type)
+  } else {
+    fills = type === 'TEXT' ? defaultFills(type) : EMPTY_LIST
+  }
+  const node: SceneNode = defaultFields(
+    type,
+    generateId(),
+    source,
+    fills,
+    instanceOverrides,
+    keyframeTracks,
+    motionPresets
+  )
+  const fields: Record<keyof SceneNode, unknown> = node
+  applyOverrides(node, overrides)
   for (const field of LIST_FIELDS) {
     if (!(field in overrides)) continue
     const value = sharedList<unknown>(overrides[field])
-    if (node[field] !== value) Reflect.set(node, field, value)
+    if (node[field] !== value) fields[field] = value
   }
   for (const field of RECORD_FIELDS) {
     if (!(field in overrides)) continue
     const value = sharedRecord<unknown>(overrides[field])
-    if (node[field] !== value) Reflect.set(node, field, value)
+    if (node[field] !== value) fields[field] = value
   }
-  if ('fills' in overrides) {
-    const fills = overrides.fills ? sharedList(overrides.fills) : defaultFills(type)
-    if (node.fills !== fills) node.fills = fills
-  } else if (type === 'TEXT') {
-    node.fills = defaultFills(type)
-  }
-  if (overrides.source) {
-    const source = withSharedEmpties(overrides.source)
-    if (node.source !== source) node.source = source
-  } else {
-    node.source = createDefaultSourceMetadata()
-  }
-  if (node.instanceOverrides === defaults.instanceOverrides) {
-    node.instanceOverrides = createInstanceOverrideState()
-  }
-  if (node.keyframeTracks === defaults.keyframeTracks) {
-    node.keyframeTracks = {}
-  }
-  if (node.motionPresets === defaults.motionPresets) {
-    node.motionPresets = []
-  }
+  node.fills = fills
+  node.source = source
   return node
 }
 

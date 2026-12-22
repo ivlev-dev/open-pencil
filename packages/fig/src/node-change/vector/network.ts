@@ -55,8 +55,9 @@ function readVectorNetworkBlob(
   const regionCount = view.getUint32(offset, true)
   offset += 4
 
-  const styles = new Map<number, StyleOverride>()
-  for (const entry of styleOverrideTable ?? []) styles.set(entry.styleID, entry)
+  const styles = styleOverrideTable?.length
+    ? new Map<number, StyleOverride>(styleOverrideTable.map((entry) => [entry.styleID, entry]))
+    : undefined
 
   const vertices: VectorVertex[] = []
   for (let index = 0; index < vertexCount; index++) {
@@ -66,7 +67,7 @@ function readVectorNetworkBlob(
     offset += 4
     const y = view.getFloat32(offset, true)
     offset += 4
-    const style = styles.get(styleIndex)
+    const style = styles?.get(styleIndex)
     const vertex: VectorVertex = {
       x,
       y,
@@ -108,7 +109,7 @@ function readVectorNetworkBlob(
     // The low bit is the winding rule; the rest is the region's style ID, which names its fill.
     const word = view.getUint32(offset, true)
     const windingRule: WindingRule = (word & 1) === 1 ? 'NONZERO' : 'EVENODD'
-    const style = styles.get(word >>> 1)
+    const style = styles?.get(word >>> 1)
     offset += 4
     const loopCount = view.getUint32(offset, true)
     offset += 4

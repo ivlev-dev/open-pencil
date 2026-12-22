@@ -82,13 +82,23 @@ const PAINT_BINDING_FIELD = /^(fills|strokes)\/(\d+)\/color$/
  * The paint a binding field names the colour of, such as the second fill for `fills/1/color`, or
  * null for a field that binds anything else.
  */
+const paintBindingTargets = new Map<string, { list: PaintBindingList; index: number } | null>()
+const MAX_CACHED_BINDING_TARGETS = 4096
+
 export function paintBindingTarget(
   field: string
 ): { list: PaintBindingList; index: number } | null {
-  if (!field.endsWith('/color')) return null
-  const match = PAINT_BINDING_FIELD.exec(field)
-  if (!match) return null
-  return { list: match[1] === 'fills' ? 'fills' : 'strokes', index: Number(match[2]) }
+  const known = paintBindingTargets.get(field)
+  if (known !== undefined) return known
+  let target: { list: PaintBindingList; index: number } | null = null
+  if (field.endsWith('/color')) {
+    const match = PAINT_BINDING_FIELD.exec(field)
+    if (match)
+      target = { list: match[1] === 'fills' ? 'fills' : 'strokes', index: Number(match[2]) }
+  }
+  if (paintBindingTargets.size >= MAX_CACHED_BINDING_TARGETS) paintBindingTargets.clear()
+  paintBindingTargets.set(field, target)
+  return target
 }
 
 /** The effect fields that bind to variables, in the order Figma's messages list them. */
@@ -115,13 +125,24 @@ export function effectBindingField(index: number, property: EffectBindingPropert
  * The effect and property a binding field names, such as the second effect's blur for
  * `effects/1/radius`, or null for a field that binds anything else.
  */
+const effectBindingTargets = new Map<
+  string,
+  { index: number; property: EffectBindingProperty } | null
+>()
+
 export function effectBindingTarget(
   field: string
 ): { index: number; property: EffectBindingProperty } | null {
-  if (!field.startsWith('effects/')) return null
-  const match = EFFECT_BINDING_FIELD.exec(field)
-  if (!match) return null
-  return { index: Number(match[1]), property: match[2] as EffectBindingProperty }
+  const known = effectBindingTargets.get(field)
+  if (known !== undefined) return known
+  let target: { index: number; property: EffectBindingProperty } | null = null
+  if (field.startsWith('effects/')) {
+    const match = EFFECT_BINDING_FIELD.exec(field)
+    if (match) target = { index: Number(match[1]), property: match[2] as EffectBindingProperty }
+  }
+  if (effectBindingTargets.size >= MAX_CACHED_BINDING_TARGETS) effectBindingTargets.clear()
+  effectBindingTargets.set(field, target)
+  return target
 }
 
 /**

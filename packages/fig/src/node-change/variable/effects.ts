@@ -103,11 +103,19 @@ export function hasEffectVariableBindings(effects: readonly KiwiEffect[]): boole
   return false
 }
 
+const NO_EFFECT_BINDINGS: Record<string, string> = {}
+const effectBindingsCache = new WeakMap<readonly KiwiEffect[], Record<string, string>>()
+
 export function effectBindingsFromKiwi(effects: readonly KiwiEffect[]): Record<string, string> {
-  if (!hasEffectVariableBindings(effects)) return {}
-  return Object.fromEntries(
-    modeledEffectBindings(effects).map(({ field, guid }) => [field, guidString(guid)])
-  )
+  const known = effectBindingsCache.get(effects)
+  if (known !== undefined) return known
+  const bindings = hasEffectVariableBindings(effects)
+    ? Object.fromEntries(
+        modeledEffectBindings(effects).map(({ field, guid }) => [field, guidString(guid)])
+      )
+    : NO_EFFECT_BINDINGS
+  effectBindingsCache.set(effects, bindings)
+  return bindings
 }
 
 const FLOAT32_TOLERANCE = 1e-6

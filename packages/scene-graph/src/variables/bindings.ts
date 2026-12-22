@@ -248,10 +248,22 @@ export function resolvedTextStyleBindings(
     return {}
   }
   const styleBound = inheritedTextStyleBindings(node, styles)
-  return {
-    ...resolvedNumbers(graph, node, styleBound, styleBound),
-    ...resolvedRuns(graph, node, (run) => inheritedRunStyleBindings(run, styles))
-  }
+  let hasStyleBinding = false
+  for (const field in styleBound)
+    if (Object.hasOwn(styleBound, field)) {
+      hasStyleBinding = true
+      break
+    }
+  if (!hasStyleBinding && node.styleRuns.length === 0) return {}
+  const updates: Partial<SceneNode> = hasStyleBinding
+    ? resolvedNumbers(graph, node, styleBound, styleBound)
+    : {}
+  if (node.styleRuns.length > 0)
+    Object.assign(
+      updates,
+      resolvedRuns(graph, node, (run) => inheritedRunStyleBindings(run, styles))
+    )
+  return updates
 }
 
 /** The variables a node binds: its own, its characters' and those its text styles bind. */

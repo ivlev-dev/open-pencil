@@ -286,29 +286,60 @@ const ENUM_FEATURE_EXPORT: Partial<
   TITL: { field: 'fontVariantCaps', value: 'TITLING' }
 }
 
-function addFeature(features: FontFeature[], tag: string, enabled: boolean): void {
+function addFeature(
+  features: FontFeature[] | undefined,
+  tag: string,
+  enabled: boolean
+): FontFeature[] {
   const normalizedTag = tag.toUpperCase()
-  if (features.some((feature) => feature.tag === normalizedTag)) return
+  if (features === undefined) return [{ tag: normalizedTag, enabled }]
+  for (const feature of features) if (feature.tag === normalizedTag) return features
   features.push({ tag: normalizedTag, enabled })
+  return features
 }
 
 const EMPTY_FEATURES: FontFeature[] = []
 
+// eslint-disable-next-line complexity -- one text's font features read from its record fields
 export function convertFontFeatures(nc: NodeChange): FontFeature[] {
-  const features: FontFeature[] = []
-  for (const [field, tag] of BOOLEAN_FEATURES) {
-    const enabled = nc[field]
-    if (enabled !== undefined) addFeature(features, tag, enabled)
-  }
-  for (const [field, values] of ENUM_FEATURES) {
-    const tag = (values as Partial<Record<string, string | string[]>>)[String(nc[field])]
-    if (Array.isArray(tag)) {
-      for (const item of tag) addFeature(features, item, true)
-    } else if (tag) addFeature(features, tag, true)
-  }
-  for (const tag of nc.toggledOnOTFeatures ?? []) addFeature(features, tag, true)
-  for (const tag of nc.toggledOffOTFeatures ?? []) addFeature(features, tag, false)
-  return features.length > 0 ? features : EMPTY_FEATURES
+  let features: FontFeature[] | undefined
+  const common = nc.fontVariantCommonLigatures
+  if (common !== undefined) features = addFeature(features, 'LIGA', common)
+  const contextual = nc.fontVariantContextualLigatures
+  if (contextual !== undefined) features = addFeature(features, 'CALT', contextual)
+  const discretionary = nc.fontVariantDiscretionaryLigatures
+  if (discretionary !== undefined) features = addFeature(features, 'DLIG', discretionary)
+  const historical = nc.fontVariantHistoricalLigatures
+  if (historical !== undefined) features = addFeature(features, 'HLIG', historical)
+  const ordinal = nc.fontVariantOrdinal
+  if (ordinal !== undefined) features = addFeature(features, 'ORDN', ordinal)
+  const slashedZero = nc.fontVariantSlashedZero
+  if (slashedZero !== undefined) features = addFeature(features, 'ZERO', slashedZero)
+  const figure = nc.fontVariantNumericFigure
+  if (figure === 'LINING') features = addFeature(features, 'LNUM', true)
+  else if (figure === 'OLDSTYLE') features = addFeature(features, 'ONUM', true)
+  const spacing = nc.fontVariantNumericSpacing
+  if (spacing === 'PROPORTIONAL') features = addFeature(features, 'PNUM', true)
+  else if (spacing === 'TABULAR') features = addFeature(features, 'TNUM', true)
+  const fraction = nc.fontVariantNumericFraction
+  if (fraction === 'DIAGONAL') features = addFeature(features, 'FRAC', true)
+  else if (fraction === 'STACKED') features = addFeature(features, 'AFRC', true)
+  const caps = nc.fontVariantCaps
+  if (caps === 'SMALL') features = addFeature(features, 'SMCP', true)
+  else if (caps === 'PETITE') features = addFeature(features, 'PCAP', true)
+  else if (caps === 'ALL_SMALL') {
+    features = addFeature(features, 'SMCP', true)
+    features = addFeature(features, 'C2SC', true)
+  } else if (caps === 'ALL_PETITE') {
+    features = addFeature(features, 'PCAP', true)
+    features = addFeature(features, 'C2PC', true)
+  } else if (caps === 'UNICASE') features = addFeature(features, 'UNIC', true)
+  else if (caps === 'TITLING') features = addFeature(features, 'TITL', true)
+  const toggledOn = nc.toggledOnOTFeatures
+  if (toggledOn?.length) for (const tag of toggledOn) features = addFeature(features, tag, true)
+  const toggledOff = nc.toggledOffOTFeatures
+  if (toggledOff?.length) for (const tag of toggledOff) features = addFeature(features, tag, false)
+  return features ?? EMPTY_FEATURES
 }
 
 function applyFontFeatureToKiwi(

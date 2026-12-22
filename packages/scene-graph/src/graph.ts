@@ -162,6 +162,8 @@ export class SceneGraph {
   private readonly outsideWaits = new Map<NodeChangeObserver, number>()
   private outsideWrites = 0
   private importedIdGenerator: (() => string) | undefined
+  /** Bumped around each document import, so cached import reads never outlive the graph they read. */
+  importedStateEpoch = 0
   private layoutWrites: LayoutWrites | null = null
   positionPreviewVersion = 0
   instanceIndex = new Map<string, Set<string>>()
@@ -681,6 +683,7 @@ export class SceneGraph {
       return this.withScope('importedState', () => this.preserveSourceMetadataDuring(fn))
     } finally {
       this.importedIdGenerator = previousGenerator
+      this.importedStateEpoch++
     }
   }
 

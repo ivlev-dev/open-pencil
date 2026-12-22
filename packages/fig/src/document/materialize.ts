@@ -12,6 +12,7 @@ import { SHAPE_ADDRESS } from '@open-pencil/scene-graph/motion'
 import { OPEN_PENCIL_PLUGIN_DATA } from '@open-pencil/scene-graph/plugin-data'
 import { internalCanvas } from '@open-pencil/scene-graph/shared-styles'
 import { remapStyleRunReferences } from '@open-pencil/scene-graph/text'
+import { clearImportedModeCache } from '@open-pencil/scene-graph/variables'
 
 import {
   reconcileLiveComponentEdits,
@@ -315,10 +316,14 @@ export function materializeReader(
   forgetDeletedComponents(state)
   const plan = reader.planComponents(pages, readOptions, (id) => state.components.has(id))
   assertBindings(reader, options)
-  return state.graph.applyImportedStateDuring(
-    () => materializeReaderInto(pages, plan, blobs, state, load, enclosingSymbols(plan, reader)),
-    () => mintImportedId(state)
-  )
+  try {
+    return state.graph.applyImportedStateDuring(
+      () => materializeReaderInto(pages, plan, blobs, state, load, enclosingSymbols(plan, reader)),
+      () => mintImportedId(state)
+    )
+  } finally {
+    clearImportedModeCache(state.graph)
+  }
 }
 
 /** The instances a definition holds itself, not those inside its instances or nested definitions. */
@@ -506,9 +511,9 @@ function assembleReader(
    * that hold them.
    */
   const motion = (record: NodeChange, own: VectorNetwork | null): Partial<SceneNode> => {
-    const keyframeTracks = keyframeTracksOf(record, state.keyframeTrack)
+    let keyframeTracks = keyframeTracksOf(record, state.keyframeTrack)
     const shape = extractShapeTrack(record, own)
-    if (shape) keyframeTracks[SHAPE_ADDRESS] = shape
+    if (shape) keyframeTracks = { ...keyframeTracks, [SHAPE_ADDRESS]: shape }
     const motionPresets = motionPresetsOf(record, state.motionPreset)
     return {
       ...(Object.keys(keyframeTracks).length > 0 && { keyframeTracks }),

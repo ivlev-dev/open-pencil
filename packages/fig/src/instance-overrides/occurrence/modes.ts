@@ -207,6 +207,7 @@ export function createModeScopes(index: InterpreterIndex) {
       const placed = parentId ? modesInDocument(parentId) : NO_MODES
       return { placed, descendantClaims: NO_CLAIMS }
     },
+    // eslint-disable-next-line complexity -- mode scopes layer, route, and claim modes in one read
     enter(
       scope: ModeScope,
       record: NodeChange,
@@ -216,13 +217,21 @@ export function createModeScopes(index: InterpreterIndex) {
       if (scope.expandedComponent === record) {
         return scope
       }
+      if (
+        !component &&
+        scope.descendantClaims.length === 0 &&
+        record.variableModeBySetMap === undefined
+      )
+        return scope
       const routing = scope.descendantClaims.length
         ? routeClaims(scope.descendantClaims, record)
         : undefined
       const expandedComponent = recordOf(component)
       // A swap whose replacement is missing leaves the layer's modes as the file keeps them.
       const replacement = expandedComponent ? component : undefined
-      const own = modesSetBy(modesWhereExpanded(sources, record, replacement))
+      const own = modesSetBy(
+        replacement ? modesWhereExpanded(sources, record, replacement) : record
+      )
       const claimed = routing?.ending
       if (!component) {
         if (!own && !routing) {
@@ -231,6 +240,18 @@ export function createModeScopes(index: InterpreterIndex) {
         return {
           placed: layered(scope.placed, own, claimed),
           descendantClaims: routing?.passing ?? scope.descendantClaims
+        }
+      }
+      if (
+        !routing &&
+        ownClaims.every((claim) => claim.props.variableModeBySetMap === undefined) &&
+        record.variableModeBySetMap === undefined &&
+        expandedComponent?.variableModeBySetMap === undefined
+      ) {
+        return {
+          placed: scope.placed,
+          descendantClaims: NO_CLAIMS,
+          expandedComponent
         }
       }
       const isComponentRoot = componentRootTest(record, component)

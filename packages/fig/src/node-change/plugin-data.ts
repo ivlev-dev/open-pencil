@@ -37,7 +37,7 @@ import {
   variableConsumptionEntries,
   referencesVariable
 } from './variable/bindings'
-import { effectBindingsFromKiwi, hasEffectVariableBindings } from './variable/effects'
+import { effectBindingsFromKiwi } from './variable/effects'
 import { staticVariableData } from './variable/expression'
 
 const { boundVariables, exportSettings, libraryLayer, librarySource, shapeTrack, textPathBox } =
@@ -167,10 +167,28 @@ function hasEntries(record: Record<string, string>): boolean {
   return false
 }
 
-function hasPaintColorVariables(paints: NodeChange['fillPaints']): boolean {
-  if (!paints) return false
-  for (const paint of paints) if (paint.colorVar != null) return true
-  return false
+interface PaintColorBinding {
+  index: number
+  variableId: string
+}
+
+const paintColorBindingsCache = new WeakMap<object, PaintColorBinding[] | null>()
+
+function paintColorBindings(
+  paints: NonNullable<NodeChange['fillPaints']> | undefined
+): PaintColorBinding[] | null {
+  if (!paints?.length) return null
+  const known = paintColorBindingsCache.get(paints)
+  if (known !== undefined) return known
+  let bindings: PaintColorBinding[] | null = null
+  for (let index = 0; index < paints.length; index++) {
+    const paint = paints[index]
+    if (paint.colorVar === undefined) continue
+    const variableGuid = staticVariableData(paint.colorVar)?.value?.alias?.guid
+    if (variableGuid) (bindings ??= []).push({ index, variableId: guidString(variableGuid) })
+  }
+  paintColorBindingsCache.set(paints, bindings)
+  return bindings
 }
 
 function addStoredBindings(
@@ -209,13 +227,10 @@ function addConsumptionBindings(
 function addPaintBindings(
   bindings: Record<string, string>,
   field: 'fills' | 'strokes',
-  paints: NonNullable<NodeChange['fillPaints']>
+  paintBindings: readonly PaintColorBinding[]
 ): void {
-  for (const [index, paint] of paints.entries()) {
-    if (paint.colorVar === undefined) continue
-    const variableGuid = staticVariableData(paint.colorVar)?.value?.alias?.guid
-    if (variableGuid) bindings[`${field}/${index}/color`] = guidString(variableGuid)
-  }
+  for (const { index, variableId } of paintBindings)
+    bindings[`${field}/${index}/color`] = variableId
 }
 
 export function extractBoundVariables(nc: NodeChange): Record<string, string> {
@@ -224,15 +239,22 @@ export function extractBoundVariables(nc: NodeChange): Record<string, string> {
   const hasConsumption = consumption.length > 0
   const fillPaints = nc.fillPaints
   const strokePaints = nc.strokePaints
-  const hasFillVars = hasPaintColorVariables(fillPaints)
-  const hasStrokeVars = hasPaintColorVariables(strokePaints)
+  const fillBindings = paintColorBindings(fillPaints)
+  const strokeBindings = paintColorBindings(strokePaints)
   const effects = nc.effects
-  const hasEffects = effects !== undefined && hasEffectVariableBindings(effects)
+  const effectBindings = effects?.length ? effectBindingsFromKiwi(effects) : undefined
+  let hasEffects = false
+  if (effectBindings)
+    for (const key in effectBindings)
+      if (Object.hasOwn(effectBindings, key)) {
+        hasEffects = true
+        break
+      }
   if (
     (stored === undefined || !hasEntries(stored)) &&
     !hasConsumption &&
-    !hasFillVars &&
-    !hasStrokeVars &&
+    !fillBindings &&
+    !strokeBindings &&
     !hasEffects
   )
     return EMPTY_BOUND_VARIABLES
@@ -245,9 +267,9 @@ export function extractBoundVariables(nc: NodeChange): Record<string, string> {
     addStoredBindings(nc, bindings, stored, decidedByPaints)
   }
   if (hasConsumption) addConsumptionBindings(nc, bindings, consumption)
-  if (hasFillVars && fillPaints) addPaintBindings(bindings, 'fills', fillPaints)
-  if (hasStrokeVars && strokePaints) addPaintBindings(bindings, 'strokes', strokePaints)
-  if (hasEffects) Object.assign(bindings, effectBindingsFromKiwi(effects))
+  if (fillBindings) addPaintBindings(bindings, 'fills', fillBindings)
+  if (strokeBindings) addPaintBindings(bindings, 'strokes', strokeBindings)
+  if (hasEffects && effectBindings) Object.assign(bindings, effectBindings)
   return bindings
 }
 
@@ -270,11 +292,13 @@ function mapNativeImageType(imageType: unknown): ExportFormatId | null {
   return null
 }
 
+const NO_EXPORT_SETTINGS: ExportSetting[] = []
+
 export function extractExportSettings(nc: NodeChange): ExportSetting[] {
   const pluginSettings = readNodeChangePluginData(nc, exportSettings)
   if (pluginSettings) return pluginSettings
   const settings = nc.exportSettings as Array<Record<string, unknown>> | undefined
-  if (!settings?.length) return []
+  if (!settings?.length) return NO_EXPORT_SETTINGS
   const result: ExportSetting[] = []
   for (const entry of settings) {
     const native = v.safeParse(nativeExportSettingSchema, entry)

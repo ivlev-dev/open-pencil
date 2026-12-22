@@ -1,5 +1,5 @@
 import { guidString } from '#fig/document/guid'
-import { forEachOverrideRecord } from '#fig/instance-overrides/types'
+import { forEachOverrideRecord, symbolOverridesOf } from '#fig/instance-overrides/types'
 
 import type { AssetRef, CodeComponentId, NodeChange } from '@open-pencil/kiwi/fig/codec'
 
@@ -14,15 +14,21 @@ interface ShaderPaint {
  * Visit every shader paint and effect a record names: its own, its text decorations', its
  * overrides', and those its text ranges and vector regions name in their style tables.
  */
+function visitPaintList(
+  paints: readonly ShaderPaint[] | undefined,
+  visit: (paint: ShaderPaint) => void
+): void {
+  if (!paints?.length) return
+  for (const paint of paints) {
+    if (paint.type === 'CUSTOM' && paint.customEffectId) visit(paint)
+  }
+}
+
 function visitRecordShaderPaints(record: NodeChange, visit: (paint: ShaderPaint) => void): void {
-  for (const paints of [
-    record.fillPaints,
-    record.strokePaints,
-    record.textDecorationFillPaints,
-    record.effects
-  ])
-    for (const paint of (paints as ShaderPaint[] | undefined) ?? [])
-      if (paint.type === 'CUSTOM' && paint.customEffectId) visit(paint)
+  visitPaintList(record.fillPaints, visit)
+  visitPaintList(record.strokePaints, visit)
+  visitPaintList(record.textDecorationFillPaints, visit)
+  visitPaintList(record.effects, visit)
 }
 
 function forEachShaderPaint(node: NodeChange, visit: (paint: ShaderPaint) => void): void {
@@ -42,6 +48,16 @@ export function shaderDependencies(
   resolve: (reference: CodeComponentId) => string | undefined,
   available: ReadonlySet<string>
 ): ReadonlySet<string> {
+  if (
+    !node.fillPaints?.length &&
+    !node.strokePaints?.length &&
+    !node.textDecorationFillPaints?.length &&
+    !node.effects?.length &&
+    symbolOverridesOf(node).length === 0 &&
+    !node.textData?.styleOverrideTable?.length &&
+    vectorStyleTable(node).length === 0
+  )
+    return NO_DEPENDENCIES
   let result: Set<string> | undefined
   forEachShaderPaint(node, (paint) => {
     const id = paint.customEffectId ? resolve(paint.customEffectId) : undefined

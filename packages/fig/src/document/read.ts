@@ -83,7 +83,6 @@ export const RECORD_HEADER_FIELDS = [
   'parentIndex',
   'type',
   'phase',
-  'name',
   'internalOnly',
   'key',
   'version',
@@ -169,21 +168,41 @@ interface ReaderRecords {
  * vector's regions, whose style table entry may name a style without its paints. A style's own
  * record keeps its fields: Figma ignores the style references it carries, even one naming itself.
  */
+function hasStyleReference(record: NodeChange): boolean {
+  for (const field of STYLE_REFERENCE_FIELDS) {
+    const reference = record[field]
+    if (reference) return true
+  }
+  return false
+}
+
 function resolveStyleFields(
   styles: Parameters<typeof applyStyleRefsToFields>[0],
   node: NodeChange,
   assets: ReadonlyMap<string, string>
 ): void {
   if (node.styleType) return
-  applyStyleRefsToFields(styles, node, assets)
-  paintTextRangesFromFillStyles(styles, node, assets)
-  for (const entry of vectorStyleTable(node)) applyStyleRefsToFields(styles, entry, assets)
-  for (const record of [
-    node,
-    ...(node.textData?.styleOverrideTable ?? []),
-    ...vectorStyleTable(node)
-  ])
-    detachDeletedStyles(styles, record, assets)
+  const nodeStyles = hasStyleReference(node)
+  if (nodeStyles) applyStyleRefsToFields(styles, node, assets)
+  const ranges = node.textData?.styleOverrideTable
+  if (ranges?.length)
+    for (const range of ranges) {
+      if (range.styleIdForFill) applyFillStyleRef(styles, range, assets)
+    }
+  const regions = vectorStyleTable(node)
+  if (regions.length)
+    for (const entry of regions) {
+      if (hasStyleReference(entry)) applyStyleRefsToFields(styles, entry, assets)
+    }
+  if (nodeStyles) detachDeletedStyles(styles, node, assets)
+  if (ranges?.length)
+    for (const range of ranges) {
+      if (hasStyleReference(range)) detachDeletedStyles(styles, range, assets)
+    }
+  if (regions.length)
+    for (const entry of regions) {
+      if (hasStyleReference(entry)) detachDeletedStyles(styles, entry, assets)
+    }
   for (const override of symbolOverridesOf(node)) resolveStyleFields(styles, override, assets)
 }
 
@@ -205,16 +224,6 @@ function detachDeletedStyles(
       Object.assign(record, mergeVariableConsumptionMaps(record, style))
     rememberDetachedStyle(record, field, record[field])
     record[field] = undefined
-  }
-}
-
-function paintTextRangesFromFillStyles(
-  styles: Parameters<typeof applyFillStyleRef>[0],
-  node: NodeChange,
-  assets: ReadonlyMap<string, string>
-): void {
-  for (const range of node.textData?.styleOverrideTable ?? []) {
-    applyFillStyleRef(styles, range, assets)
   }
 }
 
@@ -275,11 +284,6 @@ function decodeRecord(header: NodeChange): NodeChange {
  */
 function archiveRecords(headers: readonly NodeChange[], _eager: boolean): ReaderRecords {
   const records = headers.filter(isActiveRecord)
-  // Only pages and variants read their header's name; other records decode it whole when needed.
-  for (const record of records) {
-    if (record.type !== 'CANVAS' && record.type !== 'SYMBOL' && record.name !== undefined)
-      Reflect.deleteProperty(record, 'name')
-  }
   const index = createSourceIndex(records)
   const normalize = createBindingNormalizer(records)
   const assets = assetIdsByKey(records)
@@ -333,9 +337,6 @@ function archiveRecords(headers: readonly NodeChange[], _eager: boolean): Reader
         Reflect.deleteProperty(record, 'componentPropAssignments')
       if (record.overriddenSymbolID !== undefined)
         Reflect.deleteProperty(record, 'overriddenSymbolID')
-      // Only pages list by name and variants keep it for sets no load has built.
-      if (record.type !== 'CANVAS' && record.type !== 'SYMBOL' && record.name !== undefined)
-        Reflect.deleteProperty(record, 'name')
       // Header definitions answer which copies a variant has and whether a frame is a set.
       const definitions = record.componentPropDefs as
         | ReadonlyArray<{ id?: unknown; parentPropDefId?: unknown; type?: unknown }>
@@ -497,9 +498,10 @@ function indexDocument(records: ReaderRecords): DocumentIndex {
   const scene = createSceneDocument(records.records, records.index)
   const pages = scene.pages.toSorted(bySavedPosition).map((page): FigDocumentPage => {
     if (!page.guid) throw new Error('Page has no GUID')
+    const name = page.name ?? (decodeWhole(page) as NodeChange | undefined)?.name ?? ''
     return {
       id: guidString(page.guid),
-      name: page.name ?? '',
+      name,
       position: page.parentIndex?.position ?? null,
       internalOnly: page.internalOnly === true
     }

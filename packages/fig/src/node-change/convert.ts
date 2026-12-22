@@ -38,7 +38,7 @@ import {
   extractPluginRelaunchData,
   readNodeChangePluginData
 } from './plugin-data'
-import { extractRelativeSizes } from './relative-size'
+import { assignRelativeSizes } from './relative-size'
 import { extractSlideSettings } from './slides'
 import { extractNodeStatus } from './status'
 import { styleRefId } from './style/refs'
@@ -533,11 +533,13 @@ function visibleContainerDerivedLayout(
   primaryAxisSizing: SceneNode['primaryAxisSizing'],
   counterAxisSizing: SceneNode['counterAxisSizing']
 ): SceneNode['derivedLayout'] | undefined {
+  if (layoutMode === 'NONE') return undefined
   const hasHugAxis = primaryAxisSizing === 'HUG' || counterAxisSizing === 'HUG'
+  if (!hasHugAxis) return undefined
   const hasVisiblePaint =
     (nc.fillPaints?.some((paint) => paint.visible !== false) ?? false) ||
     (nc.strokePaints?.some((paint) => paint.visible !== false) ?? false)
-  if (layoutMode === 'NONE' || !hasHugAxis || !hasVisiblePaint) return undefined
+  if (!hasVisiblePaint) return undefined
 
   const { x, y, width, height } = convertFigmaTransformProps(nc)
   return { x, y, width, height }
@@ -897,9 +899,7 @@ export function nodeChangeToPropsParts(
   props.borderLeftWeight = (nc.borderLeftWeight ?? 0) as number
   props.independentStrokeWeights = (nc.borderStrokeWeightsIndependent ?? false) as boolean
   props.strokeMiterLimit = (nc.miterLimit ?? DEFAULT_STROKE_MITER_LIMIT) as number
-  const relativeSizes = extractRelativeSizes(nc)
-  props.relativeWidth = relativeSizes.relativeWidth
-  props.relativeHeight = relativeSizes.relativeHeight
+  assignRelativeSizes(nc, props)
   assignComponentMetadata(nc, props, variantSpecs)
 
   // See path/text-layout.ts — expand the layout box before node creation so
@@ -1157,9 +1157,11 @@ function booleanOrFalse(value: unknown): boolean {
   return typeof value === 'boolean' ? value : false
 }
 
+const NO_SYMBOL_LINKS: SymbolLink[] = []
+
 function extractSymbolLinks(nc: NodeChange): SymbolLink[] {
   const symbolLinks = nc.symbolLinks as Array<Partial<SymbolLink>> | undefined
-  if (!symbolLinks?.length) return []
+  if (!symbolLinks?.length) return NO_SYMBOL_LINKS
   const links: SymbolLink[] = []
   for (const link of symbolLinks) {
     if (typeof link.uri !== 'string') continue

@@ -136,21 +136,14 @@ export class ByteBuffer {
   readString(): string {
     const data = this._data
     const start = this._index
-    let i = start
-    let ascii = true
-    while (i < data.length) {
-      const byte = data[i]
-      if (byte === 0) {
-        this._index = i + 1
-        if (!ascii) return textDecoder.decode(data.subarray(start, i))
-        let result = ''
-        for (let j = start; j < i; j++) result += String.fromCharCode(data[j])
-        return result
-      }
-      if (byte >= 0x80) ascii = false
-      i++
-    }
-    throw new Error('Unterminated string in Kiwi message')
+    const end = data.indexOf(0, start)
+    if (end === -1) throw new Error('Unterminated string in Kiwi message')
+    this._index = end + 1
+    const length = end - start
+    if (length === 0) return ''
+    // Decoding the view gives one flat string; joining characters one by one leaves
+    // JavaScriptCore holding a rope of intermediate strings, many times the bytes of the text.
+    return textDecoder.decode(data.subarray(start, end))
   }
 
   skipString(): void {

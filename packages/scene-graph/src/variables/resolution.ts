@@ -1,4 +1,5 @@
 import type { SceneGraph } from '../graph'
+import { isSharedEmpty } from '../node-defaults'
 import type { Color } from '../primitives'
 import type { Variable, VariableLiteral, VariableType, VariableValue } from '../types'
 import { MAX_FORMULA_DEPTH, VariableFormulaError } from './formula/tree'
@@ -36,16 +37,76 @@ export function collectionHoldsMode(
   return !collection || collection.modes.some((mode) => mode.modeId === modeId)
 }
 
+interface ImportedModeAncestors {
+  epoch: number
+  byNode: Map<string, string | null>
+}
+
+const importedModeAncestors = new WeakMap<SceneGraph, ImportedModeAncestors>()
+
+/** Releases the mode-ancestor cache an import filled, once the loaded layers no longer read it. */
+export function clearImportedModeCache(graph: SceneGraph): void {
+  importedModeAncestors.delete(graph)
+}
+
+/** The nearest node above `nodeId` whose own `variableModes` is not empty, memoized per import. */
+function nearestModeAncestor(
+  graph: SceneGraph,
+  nodeId: string,
+  cache: ImportedModeAncestors
+): string | null {
+  const path: string[] = []
+  let currentId: string | null = nodeId
+  let found: string | null = null
+  while (currentId !== null) {
+    const known = cache.byNode.get(currentId)
+    if (known !== undefined) {
+      found = known
+      break
+    }
+    path.push(currentId)
+    const current = graph.nodes.get(currentId)
+    if (!current) break
+    if (!isSharedEmpty(current.variableModes)) {
+      found = currentId
+      break
+    }
+    currentId = current.parentId
+  }
+  for (const id of path) cache.byNode.set(id, found)
+  return found
+}
+
 /** The nearest mode set on a node or an ancestor for a collection, or null where none is. */
 export function getNodeExplicitVariableModeId(
   graph: SceneGraph,
   nodeId: string,
   collectionId: string
 ): string | null {
+  if (graph.isApplyingImportedState) {
+    let cache = importedModeAncestors.get(graph)
+    if (!cache || cache.epoch !== graph.importedStateEpoch) {
+      cache = { epoch: graph.importedStateEpoch, byNode: new Map() }
+      importedModeAncestors.set(graph, cache)
+    }
+    let currentId: string | null = nodeId
+    while (currentId !== null) {
+      const current = graph.nodes.get(currentId)
+      if (!current) break
+      if (!isSharedEmpty(current.variableModes)) {
+        const modeId = current.variableModes[collectionId]
+        if (modeId && collectionHoldsMode(graph, collectionId, modeId)) return modeId
+      }
+      currentId = current.parentId ? nearestModeAncestor(graph, current.parentId, cache) : null
+    }
+    return null
+  }
   let node = graph.nodes.get(nodeId)
   while (node) {
-    const modeId = node.variableModes[collectionId]
-    if (modeId && collectionHoldsMode(graph, collectionId, modeId)) return modeId
+    if (!isSharedEmpty(node.variableModes)) {
+      const modeId = node.variableModes[collectionId]
+      if (modeId && collectionHoldsMode(graph, collectionId, modeId)) return modeId
+    }
     node = node.parentId ? graph.nodes.get(node.parentId) : undefined
   }
   return null
