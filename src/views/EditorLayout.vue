@@ -15,7 +15,7 @@ import { startCloud } from '@/app/cloud/integration'
 import { useAutosaveFeedback } from '@/app/document/autosave/feedback'
 import { closePrompt } from '@/app/document/close/prompt'
 import { useDocumentCloseProtection } from '@/app/document/close/use'
-import { openURLDialogOpen } from '@/app/document/io/url/dialog'
+import { openURLDialogOpen } from '@/app/document/io/url/state'
 import { endRecoverySession, startRecoverySession } from '@/app/document/recovery/session'
 import { provideEditorStore, useFollowingEditorStore } from '@/app/editor/active-store'
 import {
@@ -30,6 +30,7 @@ import { watchLibraryUpdatesOnOpen } from '@/app/libraries/notice'
 import { offerCrashReports } from '@/app/reports/crash'
 import { reportDialogOpen } from '@/app/reports/state'
 import { settingsDialogOpen } from '@/app/settings/dialog'
+import { useAfterStartup } from '@/app/shell/after-startup'
 import {
   forgetFrozenSession,
   rememberFrozenSession,
@@ -48,7 +49,6 @@ import { openSaveTo, saveToSession } from '@/app/storage/save-to/session'
 import { kickSyncEngine } from '@/app/storage/sync'
 import { activeTab, documentStores, prepareForReload } from '@/app/tabs'
 import { usageStatsPrompt } from '@/app/telemetry'
-import { CloudHosts } from '@/components/cloud/integration'
 import AppShell from '@/components/shell/AppShell.vue'
 import AppToaster from '@/components/shell/AppToaster.vue'
 import VoiceCallAudio from '@/components/voice-call/VoiceCallAudio.vue'
@@ -90,6 +90,10 @@ const AISetupDialog = defineAsyncComponent(() =>
 const SettingsDialog = defineAsyncComponent(() =>
   loadSettingsDialog().then((module) => module.SettingsDialog)
 )
+const CloudHosts = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudHosts)
+)
+const cloudHostsMounted = useAfterStartup()
 const UsageStatsPrompt = defineAsyncComponent(() =>
   loadMiscDialogs().then((module) => module.UsageStatsPrompt)
 )
@@ -204,7 +208,7 @@ onMounted(() => {
   <SettingsDialog v-if="settingsMounted" />
   <AISetupDialog v-if="aiSetupMounted" />
   <SaveToHost v-if="saveToMounted" />
-  <CloudHosts />
+  <CloudHosts v-if="cloudHostsMounted" />
   <UnsavedChangesDialog v-if="unsavedMounted" />
   <OpenURLDialog v-if="openURLMounted" />
   <LibraryManagerDialog

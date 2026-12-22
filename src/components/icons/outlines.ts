@@ -1,6 +1,6 @@
 import { toRaw, type FunctionalComponent } from 'vue'
 
-import { nodeOutlinePath } from '@open-pencil/core/io/formats/svg'
+import { nodeOutlinePath } from '@open-pencil/core/io/formats/svg/paths'
 import { getNodeLocalMatrix } from '@open-pencil/scene-graph/coordinate'
 import Matrix from '@open-pencil/scene-graph/matrix'
 import { validateVectorNetwork } from '@open-pencil/scene-graph/vector-network'

@@ -1,6 +1,9 @@
 import type { CloudServicesClient } from '@open-pencil/cloud/client'
 import type { ServiceErrorCode } from '@open-pencil/cloud/contract'
-import { WebSearchRefusedError, type WebSearchProvider } from '@open-pencil/core/tools'
+import {
+  WebSearchRefusedError,
+  type WebSearchProvider
+} from '@open-pencil/core/tools/web-search/shared'
 
 import type { AIModelConnection } from '@/app/ai/models/types'
 import { cloudAIClient } from '@/app/cloud/integration'

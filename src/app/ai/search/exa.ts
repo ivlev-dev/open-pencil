@@ -1,12 +1,12 @@
 import * as v from 'valibot'
 
 import { searchResultSchema } from '@open-pencil/cloud/contract'
+import type { StockPhotoKeyCheck } from '@open-pencil/core/tools/stock-photo/registry'
 import {
   WebSearchRefusedError,
-  type StockPhotoKeyCheck,
   type WebSearchProvider,
   type WebSearchResult
-} from '@open-pencil/core/tools'
+} from '@open-pencil/core/tools/web-search/shared'
 
 import { tauriFetch } from '@/app/tauri/http'
 

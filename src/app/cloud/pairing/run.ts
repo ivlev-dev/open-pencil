@@ -4,7 +4,7 @@ import { AGENT_PAIRING_COMMANDS } from '@open-pencil/cloud/contract'
 import { errorMessage } from '@open-pencil/std/errors'
 import { isRecord } from '@open-pencil/std/records'
 
-import { isToolError } from '@/app/ai/tools/runner'
+import { isToolError } from '@/app/ai/tools/error'
 import type { RunAgentTool } from '@/app/cloud/rooms/agent-tools'
 import type { EditorStore } from '@/app/editor/session'
 

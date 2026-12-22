@@ -29,6 +29,7 @@ import { appWebPageImporter } from '@/app/document/io/url/layers'
 import type { EditorStore } from '@/app/editor/active-store'
 
 import { recordToolChange } from './changes/capture'
+import { isToolError } from './error'
 
 // `import_web_page` reads pages as File › Open from URL does, for every client's calls.
 setWebPageImporter(appWebPageImporter)
@@ -41,10 +42,7 @@ class ToolAnsweredError extends Error {
   }
 }
 
-/** Whether a tool answered with an error rather than throwing it. */
-export function isToolError(result: unknown): result is { error: unknown } {
-  return typeof result === 'object' && result !== null && 'error' in result
-}
+export { isToolError } from './error'
 
 /** The reply a call belongs to: its run, and the call's id in the reply's transcript. */
 export interface ReplyCall {

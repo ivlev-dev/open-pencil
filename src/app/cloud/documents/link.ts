@@ -2,11 +2,7 @@ import { until, useSessionStorage } from '@vueuse/core'
 import * as v from 'valibot'
 import { ref, watch } from 'vue'
 
-import {
-  cloudDocumentPath,
-  cloudDocumentURL,
-  parseCloudLinkPath
-} from '@open-pencil/cloud/contract'
+import { cloudDocumentURL } from '@open-pencil/cloud/contract'
 import { messageStores } from '@open-pencil/vue/i18n'
 
 import { useComments } from '@/app/comments/use'
@@ -15,27 +11,16 @@ import { toast } from '@/app/shell/ui'
 import { openStorageDocumentInNewTab } from '@/app/tabs'
 import { IS_BROWSER } from '@/constants'
 
-import { cloudCommunityAddress } from '../community/link'
 import { cloudSignedIn, signInToOpen } from '../connect/flow'
+import type { CloudDocumentLink } from '../links/read'
 import { cloudServerHost, normalizeCloudServerURL } from '../servers/address'
-import { cloudServerForLink, findCloudServer, isCloudSiteServer } from '../servers/store'
+import { cloudServerForLink, findCloudServer } from '../servers/store'
 import { cloudAPIClient, recheckedCloudConnection } from '../sessions/connection'
 import { CLOUD_STORAGE_PROVIDER_ID } from '../sessions/token'
-import { openVersionHistory, previewVersion, versionHistoryOf } from '../versions/history'
-import { isCloudBinding } from './status'
+import { previewVersion } from '../versions/preview'
+import { openVersionHistory, versionHistoryOf } from '../versions/state'
 
-/**
- * A document's address for its members, `/documents/:id` on its server, with `?version=…` for
- * one of its versions or `?comment=…` for a comment thread, as emails about comments link.
- * Unlike invitations and share links it carries no secret: the server decides whether whoever
- * signs in may open it.
- */
-export type CloudDocumentLink = {
-  documentId: string
-  server: string
-  versionId: string | null
-  threadId?: string | null
-}
+export { readCloudDocumentLink, type CloudDocumentLink } from '../links/read'
 
 const linkSchema = v.object({
   documentId: v.string(),
@@ -51,36 +36,6 @@ const THREAD_WAIT_MS = 30_000
 const stored = IS_BROWSER
   ? useSessionStorage<string | null>('open-pencil:cloud-document-link', null)
   : ref<string | null>(null)
-
-/** The document link a web address carries, if it is one; its server is the address's own. */
-export function readCloudDocumentLink(url: URL): CloudDocumentLink | null {
-  const path = parseCloudLinkPath(url.pathname)
-  if (path?.kind !== 'documents') return null
-  return {
-    documentId: path.id,
-    server: url.origin,
-    versionId: url.searchParams.get('version'),
-    threadId: url.searchParams.get('comment')
-  }
-}
-
-/**
- * What the tab of `store` has at its address: its Cloud document, and the version shown in place
- * of it, or the community gallery document it shows. Null for anything else, and for a document
- * of any server but the one serving this editor, whose address could not name it.
- */
-export function cloudDocumentAddress(
-  store: EditorStore
-): { path: string; query: Record<string, string> } | null {
-  const community = cloudCommunityAddress(store)
-  if (community) return community
-  const history = versionHistoryOf(store)
-  const binding = (history?.store ?? store).getStorageBinding()
-  if (!binding || !isCloudBinding(binding) || !binding.profileId) return null
-  if (!isCloudSiteServer(binding.profileId)) return null
-  const version = history?.preview?.version.id
-  return { path: cloudDocumentPath(binding.documentId), query: version ? { version } : {} }
-}
 
 /** Where links to the Cloud document in `store` go: its server. */
 function linkTarget(store: EditorStore) {

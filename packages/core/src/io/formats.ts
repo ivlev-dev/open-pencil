@@ -1,22 +1,13 @@
 import { findKey } from 'es-toolkit'
 import { filename } from 'pathe/utils'
 
-import { sceneNodeToJSX, selectionToJSX } from '@open-pencil/design-jsx'
-import { isDrawIOExportFileName } from '@open-pencil/drawio'
 import type { DocumentKind, SceneGraph } from '@open-pencil/scene-graph'
 
-import { layoutAuthoredNodes } from '#core/layout'
-import { prepareGraphFonts } from '#core/text/prepare'
-
 import type { DrawIOExportTarget } from './formats/drawio/export'
-import { exportFigFile, parseFigFile } from './formats/fig'
 import { dotLottieFormat, lottieFormat } from './formats/lottie/adapter'
 import { designMarkdownFormat, markdownFormat, specBundleFormat } from './formats/markdown/adapter'
-import { planExportPDFPages } from './formats/pdf/plan'
-import { readPenDocument } from './formats/pen/read'
 import type { PPTXExportOptions } from './formats/pptx'
 import { rasterFormat } from './formats/raster/adapter'
-import { withBooleanOutlines } from './formats/svg/boolean/combine'
 import { extractExportGraph } from './subgraph'
 import {
   resolveExportNodes,
@@ -103,6 +94,7 @@ export const figFormat: IOFormatAdapter<'fig'> = {
     return Object.values<string>(DOCUMENT_EXTENSIONS).includes(ext)
   },
   async readDocument(input) {
+    const { parseFigFile } = await import('./formats/fig')
     const graph = await parseFigFile(input.data, { populate: 'first-page' })
     return { graph, sourceFormat: 'fig' }
   },
@@ -132,6 +124,7 @@ async function writeFig(
   pageId: string | undefined,
   fileName?: string
 ): Promise<ExportResult> {
+  const { exportFigFile } = await import('./formats/fig')
   const data = await exportFigFile(graph, {
     ck: context?.canvasKit,
     renderer: context?.renderer,
@@ -158,6 +151,7 @@ export const penFormat: IOFormatAdapter<'pen'> = {
     return lowerExt(fileName) === 'pen' || mimeType === 'application/json'
   },
   async readDocument(input, context) {
+    const { readPenDocument } = await import('./formats/pen/read')
     return { graph: await readPenDocument(input, context), sourceFormat: 'pen' }
   }
 }
@@ -204,16 +198,20 @@ export const drawioFormat: IOFormatAdapter<'drawio'> = {
   // A draw.io PNG or SVG export opens as its diagram when its name says it is one.
   matchesFile(fileName, mimeType) {
     const ext = lowerExt(fileName)
+    const lower = fileName.toLowerCase()
     return (
       ext === 'drawio' ||
       ext === 'dio' ||
-      isDrawIOExportFileName(fileName) ||
+      lower.endsWith('.drawio.png') ||
+      lower.endsWith('.drawio.svg') ||
       mimeType === 'application/vnd.jgraph.mxfile'
     )
   },
   async readDocument(input) {
     const { readDrawIOBytes } = await import('@open-pencil/drawio')
     const { drawioToSceneGraph } = await import('./formats/drawio')
+    const { layoutAuthoredNodes } = await import('#core/layout')
+    const { prepareGraphFonts } = await import('#core/text/prepare')
     const file = readDrawIOBytes(input.data)
     if (!file) throw new Error('This file holds no draw.io diagram')
     if (file.unreadable.length > 0) {
@@ -281,6 +279,7 @@ async function writeDrawIO(graph: SceneGraph, target: DrawIOExportTarget): Promi
   const { sceneGraphToDrawIO } = await import('./formats/drawio')
   const warnings: NonNullable<ExportResult['warnings']> = []
   const rootIds = 'pageIds' in target ? target.pageIds : target.nodeIds
+  const { withBooleanOutlines } = await import('./formats/svg/boolean/combine')
   const diagram = await withBooleanOutlines(graph, rootIds, async (booleanOutlines) =>
     sceneGraphToDrawIO(graph, target, {
       onWarning: (warning) => warnings.push(warning),
@@ -344,6 +343,7 @@ export const pdfFormat: IOFormatAdapter<'pdf'> = {
   support: EXPORT_EVERY_TARGET,
   exportOptions: FIXED_SIZE_EXPORT,
   async exportContent(request, _options, context?: IOContext) {
+    const { planExportPDFPages } = await import('./formats/pdf/plan')
     const specs = planExportPDFPages(request)
     if (!specs) throw new Error('Nothing to export')
     const { exportPDFDocument } = await import('./formats/pdf/document')
@@ -417,6 +417,7 @@ export const jsxFormat: IOFormatAdapter<'jsx'> = {
   },
   exportOptions: FIXED_SIZE_EXPORT,
   async exportContent(request): Promise<ExportResult> {
+    const { sceneNodeToJSX, selectionToJSX } = await import('@open-pencil/design-jsx')
     const nodeId = singleExportNode(request.target)
     let data = ''
     if (nodeId) {
@@ -479,6 +480,7 @@ export const tailwindJSXFormat: IOFormatAdapter<'tailwind-jsx'> = {
     if (!target) throw new Error('Nothing to export')
     const { sceneNodesToTailwindJSX } = await import('@open-pencil/dom-css/export')
     const { vectorElementWith } = await import('#core/io/formats/html/vectors')
+    const { withBooleanOutlines } = await import('./formats/svg/boolean/combine')
     const data = await withBooleanOutlines(request.graph, target.nodeIds, async (outlines) =>
       sceneNodesToTailwindJSX(request.graph, target.nodeIds, {
         vectorElement: vectorElementWith(outlines)

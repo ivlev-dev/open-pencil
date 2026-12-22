@@ -15,7 +15,6 @@ import {
   offerAISetupOnFirstRun
 } from '@/app/ai/models/settings/onboarding/dialog'
 import { exposeAutomationTestRequests } from '@/app/automation/bridge/test-hooks'
-import { startMCPRuntime, stopMCPRuntime } from '@/app/automation/mcp/runtime'
 import { exposeCollaborationActions } from '@/app/browser-bridge'
 import { offerCampaignPrompt, startCampaignClock } from '@/app/campaigns'
 import { openingCloudLink, shownEditorStore, versionPreviewKey } from '@/app/cloud/integration'
@@ -30,6 +29,7 @@ import { setActiveEditorStore } from '@/app/editor/active-store'
 import { focusNodesByName } from '@/app/editor/selection/focus'
 import { notificationMessages } from '@/app/i18n/notifications'
 import { appRuntimeConfig } from '@/app/runtime/config'
+import { useAfterStartup } from '@/app/shell/after-startup'
 import { useDocumentDrop } from '@/app/shell/document-drop'
 import { useKeyboard } from '@/app/shell/keyboard/use'
 import { useEditorMenu } from '@/app/shell/menu/use'
@@ -52,13 +52,6 @@ import { syncTabAddress } from '@/app/tabs/address'
 import { isTauri } from '@/app/tauri/env'
 import { offerUsageStatsPrompt, startSharing, usageStatsPrompt } from '@/app/telemetry'
 import ColorSpaceBanner from '@/components/canvas/ColorSpaceBanner.vue'
-import {
-  CloudCreditsBanner,
-  CloudCommunityBanner,
-  CloudEditorUpdateBanner,
-  CloudMovingBanner,
-  CloudVersionDialog
-} from '@/components/cloud/integration'
 import CommandPalette from '@/components/commands/CommandPalette.vue'
 import { useWarmWorkspaces } from '@/components/editor/useWarmWorkspaces'
 import FileApiBanner from '@/components/FileApiBanner.vue'
@@ -68,6 +61,22 @@ import TabBar from '@/components/tabs/TabBar.vue'
 import { IS_BROWSER } from '@/constants'
 
 const HomeWorkspace = defineAsyncComponent(() => import('@/components/home/HomeWorkspace.vue'))
+const CloudMovingBanner = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudMovingBanner)
+)
+const CloudCreditsBanner = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudCreditsBanner)
+)
+const CloudEditorUpdateBanner = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudEditorUpdateBanner)
+)
+const CloudCommunityBanner = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudCommunityBanner)
+)
+const CloudVersionDialog = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudVersionDialog)
+)
+const cloudOverlaysMounted = useAfterStartup()
 
 const route = useRoute()
 /**
@@ -279,6 +288,26 @@ async function bindAssociatedFileOpen(): Promise<void> {
 let stopWebMCP: (() => void) | undefined
 let stopEmbedderBridge: (() => void) | undefined
 let unmounted = false
+let mcpStarted = false
+
+// The local MCP runtime carries the tool catalogue and its validation; start it once the
+// document has presented, so it does not delay the first draw.
+watch(
+  cloudOverlaysMounted,
+  (ready) => {
+    if (!ready || mcpStarted || unmounted) return
+    mcpStarted = true
+    void import('@/app/automation/mcp/runtime')
+      .then(({ startMCPRuntime }) => {
+        if (unmounted) return undefined
+        return startMCPRuntime(getActiveStore)
+      })
+      .catch((error: unknown) => {
+        console.warn('[MCP] Could not start the MCP runtime', error)
+      })
+  },
+  { immediate: true }
+)
 
 onMounted(async () => {
   void import('@/app/automation/webmcp/runtime')
@@ -290,8 +319,6 @@ onMounted(async () => {
     .catch((error: unknown) => {
       console.warn('[WebMCP] Could not start browser agent tools', error)
     })
-  await startMCPRuntime(getActiveStore)
-
   try {
     await bindAssociatedFileOpen()
   } catch (error) {
@@ -331,7 +358,11 @@ onUnmounted(() => {
   unmounted = true
   stopEmbedderBridge?.()
   stopWebMCP?.()
-  void stopMCPRuntime()
+  if (mcpStarted) {
+    void import('@/app/automation/mcp/runtime')
+      .then(({ stopMCPRuntime }) => stopMCPRuntime())
+      .catch(() => undefined)
+  }
   fileAssociationCleanup.value?.()
   roomLinksCleanup.value?.()
 })
@@ -341,16 +372,18 @@ onUnmounted(() => {
   <div data-test-id="editor-root" class="flex h-screen w-screen flex-col">
     <!-- First, because on the desktop it can be the window's title bar (`src/app/shell/title-bar`). -->
     <TabBar />
-    <CloudMovingBanner />
+    <template v-if="cloudOverlaysMounted">
+      <CloudMovingBanner />
+      <CloudCreditsBanner />
+      <CloudEditorUpdateBanner />
+      <CloudCommunityBanner />
+      <CloudVersionDialog />
+    </template>
     <FileApiBanner />
     <ColorSpaceBanner />
-    <CloudCreditsBanner />
-    <CloudEditorUpdateBanner />
-    <CloudCommunityBanner />
     <RenameSelectionDialog />
     <CommandPalette />
     <HomeWorkspace v-if="homeMounted" v-show="homeShown" @new-document="createDocumentTab" />
-    <CloudVersionDialog />
     <!-- Tabs shown lately keep their editor, so coming back finds it as it was left. -->
     <KeepAlive :include="warmWorkspaces">
       <component

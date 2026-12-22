@@ -1,11 +1,6 @@
 import { ref } from 'vue'
 
-import {
-  checkStockPhotoKey,
-  setPexelsAPIKey,
-  setUnsplashAccessKey,
-  type StockPhotoKeyCheck
-} from '@open-pencil/core/tools'
+import type { StockPhotoKeyCheck } from '@open-pencil/core/tools/stock-photo/registry'
 
 import { checkExaKey } from '@/app/ai/search/exa'
 
@@ -41,6 +36,8 @@ export async function refreshMediaCredentials(): Promise<void> {
   pexelsKeyStatus.value = pexelsStatus
   unsplashKeyStatus.value = unsplashStatus
   exaKeyStatus.value = exaStatus
+  const { setPexelsAPIKey, setUnsplashAccessKey } =
+    await import('@open-pencil/core/tools/stock-photo/providers')
   setPexelsAPIKey(
     pexelsStatus === 'configured' ? () => resolveMediaCredential(PEXELS_CREDENTIAL) : null
   )
@@ -58,12 +55,14 @@ async function setMediaKey(reference: CredentialRef, key: string): Promise<Crede
 }
 export async function setPexelsKey(key: string): Promise<void> {
   pexelsKeyStatus.value = await setMediaKey(PEXELS_CREDENTIAL, key)
+  const { setPexelsAPIKey } = await import('@open-pencil/core/tools/stock-photo/providers')
   setPexelsAPIKey(
     pexelsKeyStatus.value === 'configured' ? () => resolveMediaCredential(PEXELS_CREDENTIAL) : null
   )
 }
 export async function setUnsplashKey(key: string): Promise<void> {
   unsplashKeyStatus.value = await setMediaKey(UNSPLASH_CREDENTIAL, key)
+  const { setUnsplashAccessKey } = await import('@open-pencil/core/tools/stock-photo/providers')
   setUnsplashAccessKey(
     unsplashKeyStatus.value === 'configured'
       ? () => resolveMediaCredential(UNSPLASH_CREDENTIAL)
@@ -96,7 +95,9 @@ export async function checkMediaKey(
   const reference = KEY_REFERENCES[service]
   const key = typed.trim() || (useSaved ? await resolveMediaCredential(reference) : null)
   if (!key) return 'missing'
-  return service === 'exa' ? checkExaKey(key) : checkStockPhotoKey(service, key)
+  if (service === 'exa') return checkExaKey(key)
+  const { checkStockPhotoKey } = await import('@open-pencil/core/tools/stock-photo/providers')
+  return checkStockPhotoKey(service, key)
 }
 export async function setRememberCredentials(remembered: boolean): Promise<void> {
   await initializeCredentialMigration()

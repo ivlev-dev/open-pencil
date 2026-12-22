@@ -2,11 +2,7 @@ import { useSessionStorage } from '@vueuse/core'
 import * as v from 'valibot'
 import { ref, watch } from 'vue'
 
-import {
-  cloudDesktopLinkURL,
-  parseCloudLinkPath,
-  type CloudLinkKind
-} from '@open-pencil/cloud/contract'
+import { cloudDesktopLinkURL } from '@open-pencil/cloud/contract'
 import { useViewportKind } from '@open-pencil/vue/editor/viewport-kind'
 import { messageStores } from '@open-pencil/vue/i18n'
 
@@ -19,6 +15,7 @@ import { IS_BROWSER } from '@/constants'
 import { openCloudCommunityLink } from './community/link'
 import { cloudSignedIn, signInToOpen } from './connect/flow'
 import { beginCloudInvitation } from './invitations/flow'
+import type { CloudLink } from './links/read'
 import { cloudServerHost, normalizeCloudServerURL } from './servers/address'
 import { cloudServerForLink, findCloudServer } from './servers/store'
 import { cloudGuestLinkTabs, openCloudShareLink } from './sharing/link'
@@ -28,7 +25,7 @@ import { cloudGuestLinkTabs, openCloudShareLink } from './sharing/link'
  * the server they belong to. The desktop app gets the same link as
  * `openpencil://cloud?url=<link>#secret`.
  */
-export type CloudLink = { kind: CloudLinkKind; id: string; server: string; secret: string }
+export { readCloudLink, type CloudLink } from './links/read'
 
 /** Desktop events and commands for `openpencil://cloud` links (`desktop/src/launch/mod.rs`). */
 const CLOUD_LINKS_EVENT = 'open-cloud-links'
@@ -64,14 +61,6 @@ function openDesktopCloudLink(link: v.InferOutput<typeof desktopCloudLinkSchema>
     })
   }
   return openCloudLink(link)
-}
-
-/** The Cloud link a web address carries, if it is one; its server is the address's own. */
-export function readCloudLink(url: URL): CloudLink | null {
-  const path = parseCloudLinkPath(url.pathname)
-  const secret = url.hash.slice(1)
-  if (!path || path.kind === 'documents' || path.kind === 'community' || !secret) return null
-  return { kind: path.kind, id: path.id, server: url.origin, secret }
 }
 
 /** Hands a Cloud link to the desktop app; the browser asks before it opens the app. */

@@ -7,3 +7,5 @@
 - Importing `@open-pencil/core` loads fewer modules and starts faster: layout arranging, specs, token import, flatten and outline stroke, lint, icon, clipboard asset, and web-font/stand-in code now load on demand, and the OpenCC dictionary is replaced by a compact Traditional-only Han table.
 - Opening and materializing large `.fig` files is faster and uses about a quarter less memory.
 - Exporting PNG in the browser no longer freezes the editor: PNG encoding runs in a background worker.
+- The editor loads less JavaScript before the canvas is ready: Cloud watchers and overlays, AI search and generation tools, design JSX spec emitters, Markdown/PPTX/design-token formats, raster and SVG vectorization helpers, icon matchers, conditional property panels, and fill pickers now load only when used, shrinking the production startup graph by about a third.
+- The editor's conditional property panels and fill-gradient/image/mesh/shader editors now mount on demand, so opening a document no longer loads their code or styles until a layer needs them.

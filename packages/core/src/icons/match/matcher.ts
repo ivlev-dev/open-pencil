@@ -5,7 +5,6 @@ import { DEADLINE_MS } from '@open-pencil/std/timing'
 
 import { parseIconName, type IconProvider } from '#core/icons/provider'
 import type { RGBAImage } from '#core/io/formats/raster/pixels'
-import { createSVGNodes } from '#core/io/formats/svg/import'
 
 /**
  * The Iconify icon each SVG draws, as `prefix:name`, or null where it draws none closely enough.
@@ -82,6 +81,7 @@ export async function drawSVG(
   const graph = new SceneGraph()
   // A new graph starts with one page.
   const [page] = graph.getPages()
+  const { createSVGNodes } = await import('#core/io/formats/svg/import')
   const node = createSVGNodes(graph, page.id, svg, { defaultColor: '#000000' })
   if (!node || node.width <= 0 || node.height <= 0) return null
   // SVG import gives its frame a white fill, which would cover the whole box.

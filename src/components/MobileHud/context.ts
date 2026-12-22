@@ -105,7 +105,7 @@ function createMobileHudContext() {
   async function share() {
     // A Cloud document shares through its server; signed out, there is nothing to open yet.
     if (isCloudBinding(store.getStorageBinding())) {
-      openCloudShare(store)
+      await openCloudShare(store)
       return
     }
     if (!collab) return

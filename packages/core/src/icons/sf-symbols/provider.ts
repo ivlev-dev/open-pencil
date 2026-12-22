@@ -4,10 +4,10 @@ import { parseColor } from '@open-pencil/scene-graph/color'
 import type { IconOptions } from '@open-pencil/scene-graph/icons'
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path'
 
-import { tintedIconPath } from '#core/icons/artwork'
 import { parseIconName } from '#core/icons/name'
 import { resolveIconOptions } from '#core/icons/options'
 import type { IconProvider } from '#core/icons/provider'
+import { tintedIconPath } from '#core/icons/tint'
 import type {
   IconCollection,
   IconData,

@@ -1,7 +1,5 @@
 import { iconToSVG, type IconifyIcon } from '@iconify/utils'
 
-import type { VectorNetwork } from '@open-pencil/scene-graph'
-import { BLACK } from '@open-pencil/scene-graph/constants'
 import type { Rect, Size } from '@open-pencil/scene-graph/primitives'
 
 import { extractSVGContent, type SVGContent } from '#core/icons/svg'
@@ -12,6 +10,7 @@ import {
 } from '#core/vector/vectorize/svg/transform'
 
 import { isSVGPathShown } from './path-shown'
+export { tintedIconPath } from './tint'
 import type { IconData, IconPath } from './types'
 
 /**
@@ -28,16 +27,6 @@ export function svgIconPaths(
   return vectorizeSVGContent({ ...content, texts: [] }, viewport)
     .paths.filter(isSVGPathShown)
     .map(({ vectorNetwork, fills, strokes, tint }) => ({ vectorNetwork, fills, strokes, tint }))
-}
-
-/** A path filled in the icon's color, as a glyph from a symbol font draws. */
-export function tintedIconPath(vectorNetwork: VectorNetwork, opacity = 1): IconPath {
-  return {
-    vectorNetwork,
-    fills: [{ type: 'SOLID', color: BLACK, opacity, visible: true }],
-    strokes: [],
-    tint: ['fill']
-  }
 }
 
 /**

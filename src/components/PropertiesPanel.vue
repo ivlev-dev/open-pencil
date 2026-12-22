@@ -10,21 +10,23 @@ import { propertiesTab as activeTab, type PropertiesTab } from '@/app/ai/chat/pa
 import { isVersionHistoryOpen } from '@/app/cloud/integration'
 import { useEditorStore } from '@/app/editor/active-store'
 import { countIssues } from '@/app/editor/design-check/issues'
-import { CloudVersionHistory } from '@/components/cloud/integration'
 import propertiesTabsTheme from '@/theme/panel/properties-tabs'
 
-import CodePanel from './CodePanel.vue'
-import CommentsPanel from './comments/CommentsPanel.vue'
-import DesignCheckPanel from './design-check/DesignCheckPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import ZoomDropdown from './editor/ZoomDropdown.vue'
-import MotionPanel from './motion/panel/MotionPanel.vue'
-import AnimatePanel from './slides/animate/AnimatePanel.vue'
 
 // The chat carries the AI SDK, so it loads when its tab first opens.
 const ChatPanel = defineAsyncComponent(() =>
   import('@/components/chat/lazy').then((module) => module.ChatPanel)
 )
+const CloudVersionHistory = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudVersionHistory)
+)
+const CodePanel = defineAsyncComponent(() => import('./CodePanel.vue'))
+const CommentsPanel = defineAsyncComponent(() => import('./comments/CommentsPanel.vue'))
+const DesignCheckPanel = defineAsyncComponent(() => import('./design-check/DesignCheckPanel.vue'))
+const MotionPanel = defineAsyncComponent(() => import('./motion/panel/MotionPanel.vue'))
+const AnimatePanel = defineAsyncComponent(() => import('./slides/animate/AnimatePanel.vue'))
 
 const propertiesTabs = tv(propertiesTabsTheme)
 
@@ -172,7 +174,7 @@ const problemCount = computed(() => {
         :force-mount="true"
         :hidden="activeTab !== 'code'"
       >
-        <CodePanel :active="activeTab === 'code'" />
+        <CodePanel v-if="visitedTabs.has('code')" :active="activeTab === 'code'" />
       </TabsContent>
 
       <TabsContent

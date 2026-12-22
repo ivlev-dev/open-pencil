@@ -1,3 +1,5 @@
+import type { layerCode as LayerCode } from './code/index'
+import type { renderNodesToPPTX as RenderNodesToPPTX } from './formats/pptx'
 export { IORegistry } from './registry'
 export { extractExportGraph, findPageId } from './subgraph'
 export {
@@ -19,17 +21,21 @@ export {
 export { vectorElement } from './formats/html/vectors'
 export {
   CODE_FRAMEWORKS,
-  layerCode,
   type CodeFile,
   type CodeFramework,
   type LayerCodeOptions
-} from './code'
-export {
-  renderNodesToPPTX,
-  type PPTXExportOptions,
-  type PPTXExportStats,
-  type PPTXRasterize
-} from './formats/pptx'
+} from './code/meta'
+/** Loads the code generators only when a layer is turned into code. */
+export const layerCode: typeof LayerCode = async (...args) => {
+  const { layerCode: run } = await import('./code/index')
+  return run(...args)
+}
+export type { PPTXExportOptions, PPTXExportStats, PPTXRasterize } from './formats/pptx'
+/** Loads the PPTX writer only when a deck is exported as PowerPoint. */
+export const renderNodesToPPTX: typeof RenderNodesToPPTX = async (...args) => {
+  const { renderNodesToPPTX: run } = await import('./formats/pptx')
+  return run(...args)
+}
 export type {
   IOFormatRole,
   IOFormatCategory,

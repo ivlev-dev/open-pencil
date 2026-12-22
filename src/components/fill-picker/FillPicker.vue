@@ -2,7 +2,7 @@
 import { omit } from 'es-toolkit'
 import { PopoverContent, PopoverPortal, PopoverTrigger } from 'reka-ui'
 import { tv } from 'tailwind-variants'
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import IconGrid from '~icons/lucide/grid-3x3'
 
 import type { Fill } from '@open-pencil/scene-graph'
@@ -25,11 +25,20 @@ import { FillRoot } from '@open-pencil/vue/primitives/Fill'
 
 import ColorPickerPanel from '@/components/color-picker-panel/ColorPickerPanel.vue'
 import { useEyedropperKeepOpen } from '@/components/color-picker-panel/eyedropper'
-import GradientEditor from '@/components/fill-picker/GradientEditor.vue'
-import ImageFillPicker from '@/components/fill-picker/ImageFillPicker.vue'
-import MeshFillPicker from '@/components/fill-picker/mesh/MeshFillPicker.vue'
 import type { ShaderTarget } from '@/components/fill-picker/shader/shader-edit'
-import ShaderFillPicker from '@/components/fill-picker/shader/ShaderFillPicker.vue'
+
+const GradientEditor = defineAsyncComponent(
+  () => import('@/components/fill-picker/GradientEditor.vue')
+)
+const ImageFillPicker = defineAsyncComponent(
+  () => import('@/components/fill-picker/ImageFillPicker.vue')
+)
+const MeshFillPicker = defineAsyncComponent(
+  () => import('@/components/fill-picker/mesh/MeshFillPicker.vue')
+)
+const ShaderFillPicker = defineAsyncComponent(
+  () => import('@/components/fill-picker/shader/ShaderFillPicker.vue')
+)
 import { useInlineSide } from '@/components/ui/direction/inline-side'
 import AppPopoverRoot from '@/components/ui/overlay/AppPopoverRoot.vue'
 import { usePopoverUI } from '@/components/ui/overlay/popover'

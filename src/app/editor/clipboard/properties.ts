@@ -23,7 +23,7 @@ export async function pasteClipboardProperties(store: EditorStore) {
       toast.error(notificationMessages.get().clipboardMissingDesignData)
       return
     }
-    const snapshot = matchingClipboardSnapshot(html)
+    const snapshot = await matchingClipboardSnapshot(html)
     if (snapshot) await store.pastePropertiesFromSnapshot(snapshot)
     else await store.pastePropertiesFromHTML(html)
   } catch (error) {

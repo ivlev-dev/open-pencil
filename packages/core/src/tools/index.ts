@@ -90,31 +90,10 @@ export {
 export {
   photoPlacementOutputSchema,
   photoSearchOutputSchema,
-  setPexelsAPIKey,
-  setUnsplashAccessKey,
   type PhotoPlacementOutput,
   type PhotoSearchOutput,
   type StockPhoto
 } from './stock-photo'
-export {
-  GenerationRefusedError,
-  MAX_GENERATION_PROMPT_LENGTH,
-  MAX_IMAGE_REFERENCES,
-  setImageGenerator,
-  setVectorGenerator,
-  type AspectRatio,
-  type ImageGenerationRequest,
-  type ImageGenerator,
-  type VectorGenerator
-} from './generate'
-export {
-  MAX_WEB_SEARCH_QUERY_LENGTH,
-  MAX_WEB_SEARCH_RESULTS,
-  setWebSearchProvider,
-  WebSearchRefusedError,
-  type WebSearchProvider,
-  type WebSearchResult
-} from './web-search'
 export {
   importMermaid,
   importSVG,
@@ -124,16 +103,3 @@ export {
   type WebPageImportRequest
 } from './create'
 export { arrangeNodes } from './structure'
-export {
-  checkStockPhotoKey,
-  getStockPhotoProvider,
-  getStockPhotoProviders,
-  registerStockPhotoProvider,
-  unregisterStockPhotoProvider,
-  setActiveStockPhotoProvider,
-  type StockPhotoKeyCheck,
-  type StockPhotoOrientation,
-  type StockPhotoProvider,
-  type StockPhotoResult,
-  type StockPhotoSearchOptions
-} from './stock-photo/providers'

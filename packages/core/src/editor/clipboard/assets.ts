@@ -226,7 +226,7 @@ export function createClipboardAssetActions(
   /** Paste SVG markup as layers, as Figma does; false when the text is not SVG. */
   async function pasteSVG(markup: string, cx: number, cy: number): Promise<boolean> {
     const [{ isSVGMarkup }, { prepareSVGStyles }, { prepareSVGImport }] = await Promise.all([
-      import('#core/io/formats/svg/metadata'),
+      import('#core/io/formats/svg/markup'),
       import('#core/io/formats/svg/styles/engine'),
       import('#core/io/formats/svg/import')
     ])

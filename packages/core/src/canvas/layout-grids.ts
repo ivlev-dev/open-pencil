@@ -1,5 +1,4 @@
 import type { Canvas, Path } from '@open-pencil/canvaskit'
-import { readEffectiveFigmaRawField } from '@open-pencil/fig'
 import type { SceneNode } from '@open-pencil/scene-graph'
 import {
   hasLayoutGridAlignment,
@@ -42,7 +41,12 @@ function rawLayoutGrids(node: SceneNode): RawLayoutGrid[] {
   const modeledGrids = (node as Partial<SceneNode>).layoutGrids ?? []
   if (modeledGrids.length > 0) return modeledGrids
   const source = (node as Partial<SceneNode>).source
-  const grids = source ? readEffectiveFigmaRawField(node, 'layoutGrids') : undefined
+  // The raw grids are stale once an edit has set layout grids; fig's source metadata pairs
+  // `layoutGrids` with that one edited field.
+  const grids =
+    source && !source.editedFields.includes('layoutGrids')
+      ? source.fig.rawNodeFields.layoutGrids
+      : undefined
   if (!Array.isArray(grids)) return []
   // The raw records still hold what the import dropped; they follow the import's rule.
   return grids.filter(

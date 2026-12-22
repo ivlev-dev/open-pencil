@@ -6,7 +6,7 @@ import { storeImage } from '#core/figma-api/images'
 import { imageTarget } from '#core/tools/image-target'
 
 import { describePhoto, foundPhoto } from './found'
-import { getStockPhotoProvider, type StockPhotoProvider, type StockPhotoResult } from './providers'
+import { getStockPhotoProvider, type StockPhotoProvider, type StockPhotoResult } from './registry'
 import type { PhotoPlacement } from './schema'
 
 export interface PhotoRequest {

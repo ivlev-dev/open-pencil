@@ -3,7 +3,10 @@ import { describe, expect, test } from 'bun:test'
 import { encode, fromUint8Array, toUint8Array } from 'js-base64'
 import * as v from 'valibot'
 
-import { GenerationRefusedError, type ImageGenerationRequest } from '@open-pencil/core/tools'
+import {
+  GenerationRefusedError,
+  type ImageGenerationRequest
+} from '@open-pencil/core/tools/generate/providers'
 import { imageDataURL } from '@open-pencil/scene-graph/images'
 import { createDeferred } from '@open-pencil/std/async'
 import { isDeadline } from '@open-pencil/std/timing'

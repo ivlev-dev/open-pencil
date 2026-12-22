@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 
 import { isCloudBinding } from '@/app/cloud/integration'
 import { useEditorStore } from '@/app/editor/active-store'
-import { CloudShareButton } from '@/components/cloud/integration'
 import CollabAvatarStack from '@/components/collab-panel/CollabAvatarStack.vue'
 import CollabSharePopover from '@/components/collab-panel/CollabSharePopover.vue'
 import { provideCollabPanel } from '@/components/collab-panel/context'
 import VoiceCallControl from '@/components/voice-call/VoiceCallControl.vue'
 
+const CloudShareButton = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudShareButton)
+)
 const collab = provideCollabPanel()
 const store = useEditorStore()
 // Cloud documents share through their server; everything else through a peer-to-peer room.

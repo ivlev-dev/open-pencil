@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 
-import { getStockPhotoProvider, type StockPhotoResult } from '@open-pencil/core/tools'
+import {
+  getStockPhotoProvider,
+  type StockPhotoResult
+} from '@open-pencil/core/tools/stock-photo/registry'
 import { useMessages } from '@open-pencil/vue/i18n'
 
 import { PHOTO_SERVICES, usePhotoSearch, type PhotoService } from '@/app/editor/photos/search'

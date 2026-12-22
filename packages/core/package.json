@@ -99,6 +99,36 @@
       "import": "./dist/tools/index.js",
       "default": "./dist/tools/index.js"
     },
+    "./tools/stock-photo/providers": {
+      "types": "./dist/tools/stock-photo/providers.d.ts",
+      "import": "./dist/tools/stock-photo/providers.js",
+      "default": "./dist/tools/stock-photo/providers.js"
+    },
+    "./tools/stock-photo/registry": {
+      "types": "./dist/tools/stock-photo/registry.d.ts",
+      "import": "./dist/tools/stock-photo/registry.js",
+      "default": "./dist/tools/stock-photo/registry.js"
+    },
+    "./tools/web-search/shared": {
+      "types": "./dist/tools/web-search/shared.d.ts",
+      "import": "./dist/tools/web-search/shared.js",
+      "default": "./dist/tools/web-search/shared.js"
+    },
+    "./tools/generate/providers": {
+      "types": "./dist/tools/generate/providers.d.ts",
+      "import": "./dist/tools/generate/providers.js",
+      "default": "./dist/tools/generate/providers.js"
+    },
+    "./tools/web-search": {
+      "types": "./dist/tools/web-search.d.ts",
+      "import": "./dist/tools/web-search.js",
+      "default": "./dist/tools/web-search.js"
+    },
+    "./tools/generate": {
+      "types": "./dist/tools/generate.d.ts",
+      "import": "./dist/tools/generate.js",
+      "default": "./dist/tools/generate.js"
+    },
     "./ai": {
       "types": "./dist/ai/index.d.ts",
       "import": "./dist/ai/index.js",
@@ -184,6 +214,16 @@
       "types": "./dist/io/formats/svg/index.d.ts",
       "import": "./dist/io/formats/svg/index.js",
       "default": "./dist/io/formats/svg/index.js"
+    },
+    "./io/formats/svg/markup": {
+      "types": "./dist/io/formats/svg/markup.d.ts",
+      "import": "./dist/io/formats/svg/markup.js",
+      "default": "./dist/io/formats/svg/markup.js"
+    },
+    "./io/formats/svg/paths": {
+      "types": "./dist/io/formats/svg/paths.d.ts",
+      "import": "./dist/io/formats/svg/paths.js",
+      "default": "./dist/io/formats/svg/paths.js"
     },
     "./clipboard": {
       "types": "./dist/clipboard.d.ts",

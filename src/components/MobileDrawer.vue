@@ -3,7 +3,7 @@ import { useElementSize, useWindowSize } from '@vueuse/core'
 import { motion } from 'motion-v'
 import type { PanInfo } from 'motion-v'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 
 import { resolveEditorProfile } from '@open-pencil/core'
 import { useMessages } from '@open-pencil/vue/i18n'
@@ -20,8 +20,6 @@ import {
   SWIPE_VELOCITY_THRESHOLD
 } from '@/constants'
 
-import CodePanel from './CodePanel.vue'
-import CommentsPanel from './comments/CommentsPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import FindPanel from './find/FindPanel.vue'
 import LayerTree from './LayerTree/LayerTree.vue'
@@ -30,6 +28,9 @@ import SlidesPanel from './slides/SlidesPanel.vue'
 
 type Snap = 'closed' | 'half' | 'full'
 type DrawerTab = 'layers' | 'design' | 'code' | 'ai'
+
+const CodePanel = defineAsyncComponent(() => import('./CodePanel.vue'))
+const CommentsPanel = defineAsyncComponent(() => import('./comments/CommentsPanel.vue'))
 
 const store = useEditorStore()
 const filmstrip = computed(() => resolveEditorProfile(store.state).filmstrip)
@@ -64,6 +65,14 @@ function setDrawerTab(tab: DrawerTab) {
 }
 
 const isOpen = computed(() => snap.value !== 'closed')
+const codeVisited = ref(false)
+watch(
+  () => isOpen.value && getDrawerTab() === 'code',
+  (yes) => {
+    if (yes) codeVisited.value = true
+  },
+  { immediate: true }
+)
 
 function toggleTab(tab: DrawerTab) {
   if (getDrawerTab() === tab && isOpen.value) {
@@ -215,7 +224,7 @@ const drawerTransition = useMotionTransition({
 
         <TabsContent value="code" class="mt-0 h-full data-[state=inactive]:hidden">
           <div data-test-id="mobile-drawer-code" class="flex h-full flex-col">
-            <CodePanel :active="isOpen && getDrawerTab() === 'code'" />
+            <CodePanel v-if="codeVisited" :active="isOpen && getDrawerTab() === 'code'" />
           </div>
         </TabsContent>
 

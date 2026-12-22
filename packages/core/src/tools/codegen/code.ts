@@ -4,7 +4,7 @@ import * as v from 'valibot'
 import { COMPONENT_STYLINGS } from '@open-pencil/dom-css/export'
 
 import { graphOf } from '#core/figma-api/graph'
-import { CODE_FRAMEWORKS, layerCode } from '#core/io/code'
+import { CODE_FRAMEWORKS, layerCode } from '#core/io/code/index'
 import { defineTool, nodeNotFound } from '#core/tools/schema'
 
 /** A file `export_code` returns: text as it is, binary as Base64. */

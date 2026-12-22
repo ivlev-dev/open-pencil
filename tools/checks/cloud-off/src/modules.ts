@@ -16,8 +16,10 @@ const CLOUD_MODULES = [
 const ALLOWED_MODULES = [
   /^packages\/cloud\/src\/contract\//,
   /^src\/app\/cloud\/integration\/off\//,
-  // The storage provider's identifier, which Home and Save to compare locations with.
+  // The storage provider's identifier, which Home and Save to compare locations with, and the
+  // constant module it shares with the allowed session token module.
   /^src\/app\/cloud\/sessions\/token\.ts$/,
+  /^src\/app\/cloud\/constants\.ts$/,
   /^src\/components\/cloud\/integration\/off\.ts$/
 ]
 

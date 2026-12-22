@@ -2,7 +2,6 @@ import { sumBy } from 'es-toolkit'
 import * as v from 'valibot'
 
 import { LibraryRevisionConflictError } from '@open-pencil/core/library'
-import { extractFigThumbnailFromReader } from '@open-pencil/fig'
 import { appendAll } from '@open-pencil/std/arrays'
 import { errorMessage } from '@open-pencil/std/errors'
 import { compareCodeUnits } from '@open-pencil/std/strings'
@@ -285,6 +284,7 @@ export function createS3StorageAdapter(runtime: StorageProviderRuntime): S3Stora
       const figKey = documentFigKey(id)
       const size = await headObjectSize(config, figKey)
       if (size == null) return null
+      const { extractFigThumbnailFromReader } = await import('@open-pencil/fig')
       return extractFigThumbnailFromReader({
         size,
         async read(start: number, endExclusive: number) {

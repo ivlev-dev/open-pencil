@@ -4,7 +4,7 @@ import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5'
 
 import { SceneGraph } from '@open-pencil/scene-graph'
 
-import { layerCode } from '#core/io/code'
+import { layerCode } from '#core/io/code/index'
 
 type Node = DefaultTreeAdapterTypes.Node
 

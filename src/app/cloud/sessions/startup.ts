@@ -1,5 +1,3 @@
-import { ref } from 'vue'
-
 import type { HandleAutomationRequest } from '@/app/cloud/pairing/run'
 import { followAgentPairing } from '@/app/cloud/pairing/session'
 import { appRuntimeConfig } from '@/app/runtime/config'
@@ -7,12 +5,11 @@ import { isTauri } from '@/app/tauri/env'
 import { IS_BROWSER, IS_CLOUD_SITE } from '@/constants'
 
 import { checkCloudAvailability } from '../availability'
-import { openCloudCommunityLink, readCloudCommunityLink } from '../community/link'
+import { openCloudCommunityLink } from '../community/link'
 import { cloudSignedIn } from '../connect/flow'
 import {
   forgetCloudDocumentLink,
   openCloudDocumentLink,
-  readCloudDocumentLink,
   reopenCloudDocumentLink,
   resumeCloudDocumentLink
 } from '../documents/link'
@@ -22,32 +19,15 @@ import {
   bindDesktopCloudLinks,
   forgetCloudLink,
   openCloudLink,
-  readCloudLink,
   reopenCloudLink,
   resumeCloudLink
 } from '../links'
+import { readCloudCommunityLink, readCloudDocumentLink, readCloudLink } from '../links/read'
 import { addCloudSiteServer, cloudServers, findCloudServer } from '../servers/store'
 import { cloudConnection, refreshCloudConnection, tellCloudConnectionLocale } from './connection'
 import { onCloudLocaleChange } from './locale'
-import { leftForCloudSignIn, takePendingCloudSignIn } from './sign-in'
-
-/**
- * Whether the tab is still opening what it started with: a document or shared file its address
- * links to, or whatever a sign-in it comes back from was for. The window shows only that it is
- * opening until the document shows or nothing is left to open, so no empty editor or Home comes
- * first.
- */
-export const openingCloudLink = ref(IS_BROWSER && opensWithCloudDocument())
-
-function opensWithCloudDocument(): boolean {
-  const address = new URL(globalThis.location.href)
-  return (
-    readCloudDocumentLink(address) !== null ||
-    readCloudCommunityLink(address) !== null ||
-    readCloudLink(address)?.kind === 'share' ||
-    leftForCloudSignIn()
-  )
-}
+import { openingCloudLink } from './opening'
+import { leftForCloudSignIn, takePendingCloudSignIn } from './pending-sign-in'
 
 /** Tells every server the app is signed in to the language the person picks. */
 function followCloudLocale(): void {

@@ -11,7 +11,7 @@ import {
   setActiveStockPhotoProvider,
   unregisterStockPhotoProvider,
   type StockPhotoProvider
-} from '#core/tools/stock-photo/providers'
+} from '#core/tools/stock-photo/registry'
 import { searchPhotos } from '#core/tools/stock-photo/search'
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])

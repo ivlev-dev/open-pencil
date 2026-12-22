@@ -86,7 +86,7 @@ export function isVersionHistoryOpen(): boolean {
   return false
 }
 
-export function openCloudShare(): boolean {
+export async function openCloudShare(): Promise<boolean> {
   return false
 }
 export const openVersionDialog = noop
@@ -104,7 +104,7 @@ export async function cloudSaveDestinations(): Promise<SaveDestination[]> {
   return []
 }
 
-export function signInToSaveTo(): boolean {
+export async function signInToSaveTo(): Promise<boolean> {
   return false
 }
 

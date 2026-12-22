@@ -1,20 +1,12 @@
 import { partition, uniq } from 'es-toolkit/array'
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import type { Zippable } from 'fflate'
 
-import {
-  DESIGN_SPEC_NAME,
-  designSystemMarkdown,
-  readTokenSources,
-  writeDesignMarkdown
-} from '@open-pencil/core/io/formats/design-md'
-import {
-  exportDesignTokens,
-  type DesignTokenBundle,
-  type DesignTokenIssue,
-  type DesignTokenSourceFile
+import type {
+  DesignTokenBundle,
+  DesignTokenIssue,
+  DesignTokenSourceFile
 } from '@open-pencil/core/io/formats/design-tokens'
 
-import { saveExportedFile } from '@/app/document/export/files'
 import { downloadBlob } from '@/app/document/io/browser'
 import type { EditorStore } from '@/app/editor/active-store'
 import { pastePoint } from '@/app/editor/clipboard/paste/content'
@@ -58,6 +50,11 @@ function issueName(issue: DesignTokenIssue): string {
  * collection mode, the styles, and the resolver that combines them.
  */
 export async function exportDesignTokenArchive(store: EditorStore): Promise<void> {
+  const [{ exportDesignTokens }, { strToU8, zipSync }, { saveExportedFile }] = await Promise.all([
+    import('@open-pencil/core/io/formats/design-tokens'),
+    import('fflate'),
+    import('@/app/document/export/files')
+  ])
   const { files, issues } = exportDesignTokens(store.graph)
   const entries: Zippable = {}
   for (const file of files)
@@ -89,6 +86,7 @@ function insidePickedFolder(file: File): string {
  * paths inside it, which is how a resolver's `$ref`s and per-folder collections find them.
  */
 async function readDesignTokenFiles(files: readonly File[]): Promise<DesignTokenSourceFile[]> {
+  const { strFromU8, unzipSync } = await import('fflate')
   const sources: DesignTokenSourceFile[] = []
   for (const file of files) {
     const path = file.webkitRelativePath || file.name
@@ -117,6 +115,7 @@ async function readDesignTokenFiles(files: readonly File[]): Promise<DesignToken
 /** What picked token files, folders, or archives of them would define in the document. */
 export async function readDesignTokenImport(files: readonly File[]): Promise<DesignTokenBundle> {
   // Files that cannot be read leave the reader unloaded.
+  const { readTokenSources } = await import('@open-pencil/core/io/formats/design-md')
   const sources = await readDesignTokenFiles(files)
   return readTokenSources(sources)
 }
@@ -124,6 +123,7 @@ export async function readDesignTokenImport(files: readonly File[]): Promise<Des
 /** Copy the document's tokens as a DESIGN.md, and name what it had no place for. */
 export async function copyDesignMarkdown(store: EditorStore): Promise<void> {
   // The clipboard write starts while the click still allows it, before the Markdown is written.
+  const { writeDesignMarkdown } = await import('@open-pencil/core/io/formats/design-md')
   const written = writeDesignMarkdown(store.graph)
   await copyPendingText(
     written.then((result) => result.markdown),
@@ -140,6 +140,8 @@ export async function copyDesignMarkdown(store: EditorStore): Promise<void> {
  * DESIGN.md's sections, its tokens showing their values, as one undo step, and closes the window.
  */
 export async function placeDesignSystemSpec(store: EditorStore): Promise<void> {
+  const { DESIGN_SPEC_NAME, designSystemMarkdown } =
+    await import('@open-pencil/core/io/formats/design-md')
   const { markdown, issues } = await designSystemMarkdown(store.graph, DESIGN_SPEC_NAME)
   store.state.variablesOpen = false
   await store.placeSpecMarkdown(store.state.currentPageId, pastePoint(store), markdown, {

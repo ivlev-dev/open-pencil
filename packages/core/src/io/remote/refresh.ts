@@ -1,4 +1,4 @@
-import { parse, type DefaultTreeAdapterTypes } from 'parse5'
+import type { DefaultTreeAdapterTypes } from 'parse5'
 
 import { minOf } from '@open-pencil/std/arrays'
 
@@ -38,7 +38,8 @@ function unquoted(value: string): string {
  * and the URL, optionally after `url=`. Null for a page that refreshes later, reloads itself, or
  * names no URL.
  */
-export function immediateRefresh(html: string, baseURL: string): URL | null {
+export async function immediateRefresh(html: string, baseURL: string): Promise<URL | null> {
+  const { parse } = await import('parse5')
   const parsed = parse(html)
   const refresh = firstElement(
     parsed,

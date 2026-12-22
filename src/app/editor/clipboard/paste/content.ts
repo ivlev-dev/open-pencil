@@ -1,6 +1,5 @@
 import type { Editor } from '@open-pencil/core'
-import { isSVGMarkup } from '@open-pencil/core/io/formats/svg'
-import { detectMermaidDiagram } from '@open-pencil/mermaid'
+import { isSVGMarkup } from '@open-pencil/core/io/formats/svg/markup'
 import type { Vector } from '@open-pencil/scene-graph/primitives'
 import { MAX_SPEC_SOURCE_LENGTH } from '@open-pencil/scene-graph/specs'
 import { messageStores } from '@open-pencil/vue/i18n'
@@ -15,7 +14,7 @@ export async function pasteClipboardHTML(
   cursorPos?: Vector,
   options: Parameters<Editor['pasteFromHTML']>[2] = {}
 ): Promise<void> {
-  const snapshot = matchingClipboardSnapshot(html)
+  const snapshot = await matchingClipboardSnapshot(html)
   if (snapshot) await editor.pasteSnapshot(snapshot, cursorPos, options)
   else await editor.pasteFromHTML(html, cursorPos, options)
 }
@@ -43,8 +42,10 @@ export async function pasteSVGText(
 }
 
 /** Whether pasted text becomes layers of its own, as SVG markup and Mermaid diagrams do. */
-export function isLayerText(text: string): boolean {
-  return isSVGMarkup(text) || detectMermaidDiagram(text) !== null
+export async function isLayerText(text: string): Promise<boolean> {
+  if (isSVGMarkup(text)) return true
+  const { detectMermaidDiagram } = await import('@open-pencil/mermaid')
+  return detectMermaidDiagram(text) !== null
 }
 
 /**
@@ -56,6 +57,7 @@ export async function pasteMermaidText(
   text: string,
   cursorPos?: Vector
 ): Promise<boolean> {
+  const { detectMermaidDiagram } = await import('@open-pencil/mermaid')
   if (!detectMermaidDiagram(text)) return false
   const { x, y } = pastePoint(editor, cursorPos)
   try {

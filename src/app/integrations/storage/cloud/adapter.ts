@@ -7,7 +7,6 @@ import {
   readCloudRevisionRange
 } from '@open-pencil/cloud/client'
 import { CLOUD_DOCUMENT_NAME_MAX_LENGTH } from '@open-pencil/cloud/contract'
-import { extractFigThumbnailFromReader, figArchiveKind } from '@open-pencil/fig'
 import { errorMessage } from '@open-pencil/std/errors'
 
 import { cloudServerHost } from '@/app/cloud/servers/address'
@@ -134,6 +133,7 @@ export function createCloudStorageAdapter(
       const baseRevision = options?.baseRevision ?? null
       const name = cloudDocumentName(metadata.name)
       // The file says whether it is a board, as its header does for Figma.
+      const { figArchiveKind } = await import('@open-pencil/fig')
       const kind = figArchiveKind(bytes) ?? 'design'
       // Without a revision this is the first save; the document may not exist on the server yet.
       if (!baseRevision && !(await listed(id))) {
@@ -172,6 +172,7 @@ export function createCloudStorageAdapter(
       const download = await (await client()).getDocument(id)
       const objectFetch = (input: string, init: RequestInit) =>
         dependencies.objectFetch(input, init)
+      const { extractFigThumbnailFromReader } = await import('@open-pencil/fig')
       return extractFigThumbnailFromReader({
         size: download.byteSize,
         read: (start, endExclusive) =>

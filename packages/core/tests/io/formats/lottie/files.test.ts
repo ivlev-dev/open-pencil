@@ -7,7 +7,7 @@ import { SceneGraph } from '@open-pencil/scene-graph'
 import { parseDataURL } from '@open-pencil/scene-graph/images'
 import { expectDefined } from '@open-pencil/test-support/assert'
 
-import { layerCode } from '#core/io/code'
+import { layerCode } from '#core/io/code/index'
 import { renderNodesToHTML } from '#core/io/formats/html'
 import { lottieFileSource } from '#core/io/formats/lottie/files'
 import { importLottie } from '#core/io/formats/lottie/import'

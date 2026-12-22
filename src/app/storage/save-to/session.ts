@@ -76,7 +76,7 @@ export async function openSaveTo(
       !(options.exceptPublic && destination.public)
   )
   if (!destinations.some(canSaveTo)) {
-    if (!signInToSaveTo()) openSettingsDialog(CLOUD_INCLUDED ? 'cloud' : 'storage')
+    if (!(await signInToSaveTo())) openSettingsDialog(CLOUD_INCLUDED ? 'cloud' : 'storage')
     return
   }
   const { chosen, ask } = initialSaveChoice(destinations, lastDestination.value)

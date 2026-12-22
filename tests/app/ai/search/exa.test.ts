@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { WebSearchRefusedError } from '@open-pencil/core/tools'
+import { WebSearchRefusedError } from '@open-pencil/core/tools/web-search/shared'
 
 import { checkExaKey, exaWebSearch, type ExaFetch } from '@/app/ai/search/exa'
 

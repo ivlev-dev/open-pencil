@@ -1,4 +1,4 @@
-import { showOpenURLDialog } from '@/app/document/io/url/dialog'
+import { showOpenURLDialog } from '@/app/document/io/url/state'
 import { openFileDialog } from '@/app/shell/menu/files'
 import {
   activeTab,

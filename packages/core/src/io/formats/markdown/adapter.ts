@@ -2,8 +2,6 @@ import { basename } from 'pathe'
 
 import { SceneGraph, type SceneNode } from '@open-pencil/scene-graph'
 
-import { writeDesignMarkdown } from '#core/io/formats/design-md'
-import { renderNodePNG } from '#core/io/formats/raster/adapter'
 import { singleExportNode } from '#core/io/targets'
 import type {
   ExportRequest,
@@ -11,9 +9,6 @@ import type {
   IOFormatAdapter,
   ReadDocumentInput
 } from '#core/io/types'
-import { createSpec } from '#core/openpencil-api/specs'
-import { readSpecMarkdown } from '#core/specs'
-import { exportSpecBundle } from '#core/specs/bundle'
 
 /** A Markdown file as a document: a spec on a page of its own, both named after the file. */
 async function readMarkdownSpec(
@@ -27,6 +22,7 @@ async function readMarkdownSpec(
   const title = input.name ? basename(input.name).replace(/\.(md|markdown)$/i, '') : undefined
   if (title) graph.updateNode(page.id, { name: title })
   // Drawn, its fonts prepared, and laid out, as a script's spec is.
+  const { createSpec } = await import('#core/openpencil-api/specs')
   const spec = await createSpec(graph, page.id, new TextDecoder().decode(input.data), {
     designSystem
   })
@@ -63,6 +59,7 @@ export const markdownFormat: IOFormatAdapter<'md'> = {
     return { graph: await readMarkdownSpec(input), sourceFormat: 'md' }
   },
   async exportContent(request): Promise<ExportResult> {
+    const { readSpecMarkdown } = await import('#core/specs')
     const node = exportedSpec(request, 'Markdown')
     return {
       format: 'md',
@@ -101,6 +98,8 @@ export const designMarkdownFormat: IOFormatAdapter<'design-md'> = {
     return { graph, sourceFormat: 'design-md' }
   },
   async exportContent(request): Promise<ExportResult> {
+    const { writeDesignMarkdown } = await import('#core/io/formats/design-md')
+    const { readSpecMarkdown } = await import('#core/specs')
     const node = exportedSpec(request, 'DESIGN.md')
     const { markdown } = await writeDesignMarkdown(request.graph, {
       markdown: await readSpecMarkdown(request.graph, node)
@@ -132,6 +131,8 @@ export const specBundleFormat: IOFormatAdapter<'spec'> = {
   },
   exportsNode: (node) => node.type === 'SPEC',
   async exportContent(request, _options, context): Promise<ExportResult> {
+    const { exportSpecBundle } = await import('#core/specs/bundle')
+    const { renderNodePNG } = await import('#core/io/formats/raster/adapter')
     const node = exportedSpec(request, 'a spec bundle')
     const bundle = await exportSpecBundle(request.graph, node, (layerId) =>
       renderNodePNG(request.graph, layerId, 2, context)

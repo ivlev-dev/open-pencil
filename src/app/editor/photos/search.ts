@@ -1,7 +1,10 @@
 import { useLocalStorage, watchDebounced } from '@vueuse/core'
 import { computed, ref, shallowRef, watch } from 'vue'
 
-import { getStockPhotoProvider, type StockPhotoResult } from '@open-pencil/core/tools'
+import {
+  getStockPhotoProvider,
+  type StockPhotoResult
+} from '@open-pencil/core/tools/stock-photo/registry'
 
 import { pexelsKeyStatus, unsplashKeyStatus } from '@/app/settings/credentials/media'
 

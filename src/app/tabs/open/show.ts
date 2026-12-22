@@ -7,7 +7,7 @@ import { nextShownFrame } from '@open-pencil/vue/shared/frame'
 import { applyImportedDocument } from '@/app/document/io/imported-document'
 import type { EditorPreparationHandle as DocumentLoadSession } from '@/app/editor/preparation/types'
 import type { EditorStore } from '@/app/editor/session'
-import { rememberedDocumentView } from '@/app/recent-files'
+import { rememberedDocumentView } from '@/app/recent-files/view'
 import {
   activeTab,
   createTab,

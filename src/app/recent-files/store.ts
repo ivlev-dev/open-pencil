@@ -18,7 +18,6 @@ import { isTauri } from '@/app/tauri/env'
 
 import { recentFilesLimit } from './preferences'
 import { recentDocumentViewSchema } from './schema'
-import { clearRecentFileThumbnails } from './thumbnails'
 
 const RECENT_DOCUMENTS_STORAGE_KEY = 'open-pencil:recent-documents'
 
@@ -217,6 +216,7 @@ export async function forgetMissingRecentFiles(): Promise<void> {
 
 export async function clearRecentFiles(): Promise<void> {
   recentDocuments.value = []
+  const { clearRecentFileThumbnails } = await import('./thumbnails')
   await clearRecentFileThumbnails()
 }
 

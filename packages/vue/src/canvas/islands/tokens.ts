@@ -1,8 +1,6 @@
 import { computedAsync } from '@vueuse/core'
 import { watch, type Ref } from 'vue'
 
-import { tokenStylesheet } from '@open-pencil/dom-css/export'
-
 import { useEditor } from '#vue/editor/context'
 
 /**
@@ -16,6 +14,7 @@ export function useIslandTokens(live: Readonly<Ref<boolean>>): CSSStyleSheet {
   const css = computedAsync(async () => {
     void editor.state.sceneVersion
     if (!live.value) return ''
+    const { tokenStylesheet } = await import('@open-pencil/dom-css/export')
     const { css: text } = await tokenStylesheet(editor.graph, { format: 'css' })
     return text.replaceAll(':root', ':host')
   }, '')

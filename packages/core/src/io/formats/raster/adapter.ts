@@ -1,9 +1,7 @@
 import { resolveExportNodes } from '#core/io/targets'
 import type { ExportRequest, IOContext, IOFormatAdapter, RasterExportOptions } from '#core/io/types'
 
-import { headlessRenderNodes } from './headless'
 import type { RasterExportFormat } from './render'
-import { renderNodesToImageAsync } from './render/async'
 
 /**
  * The export request's layers as a raster image: drawn by the host's renderer when it passes
@@ -24,6 +22,7 @@ async function renderRaster(
   }
 
   if (context?.canvasKit && context.renderer) {
+    const { renderNodesToImageAsync } = await import('./render/async')
     return renderNodesToImageAsync(
       context.canvasKit,
       context.renderer,
@@ -34,6 +33,7 @@ async function renderRaster(
     )
   }
 
+  const { headlessRenderNodes } = await import('./headless')
   return headlessRenderNodes(request.graph, target.pageId, target.nodeIds, renderOptions)
 }
 

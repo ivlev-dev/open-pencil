@@ -9,7 +9,7 @@ import {
   GenerationRefusedError,
   type ImageGenerator,
   type VectorGenerator
-} from '@open-pencil/core/tools'
+} from '@open-pencil/core/tools/generate/providers'
 
 import type { AIModelConnection } from '@/app/ai/models/types'
 import { cloudAIClient } from '@/app/cloud/integration'

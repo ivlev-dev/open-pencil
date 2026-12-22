@@ -3,7 +3,7 @@ import {
   setVectorGenerator,
   type ImageGenerator,
   type VectorGenerator
-} from '@open-pencil/core/tools'
+} from '@open-pencil/core/tools/generate/providers'
 
 import { modelConnectionCredentialStore } from '@/app/ai/models/runtime'
 import type { AIModelConnection } from '@/app/ai/models/types'

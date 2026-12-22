@@ -1,5 +1,3 @@
-import { figmaClipboardPayload } from '@open-pencil/fig/clipboard'
-
 import type { ClipboardPayload } from '@/app/editor/clipboard/system/types'
 
 let memoryClipboard: ClipboardPayload = { html: '', plainText: '' }
@@ -19,18 +17,20 @@ export function setInMemoryClipboardPayload(payload: ClipboardPayload): void {
  * What identifies a copy: its Base64 metadata and buffer. Browsers rewrite clipboard HTML when
  * reading it back, changing quotes and escaping, but leave the Base64 alone.
  */
-function clipboardPayloadKey(html: string): string | null {
+async function clipboardPayloadKey(html: string): Promise<string | null> {
+  const { figmaClipboardPayload } = await import('@open-pencil/fig/clipboard')
   const payload = figmaClipboardPayload(html)
   return payload ? `${payload.meta}:${payload.buffer}` : null
 }
 
 /** The snapshot of the last copy when `html` is that copy, however the clipboard rewrote it. */
-export function matchingClipboardSnapshot(html: string) {
+export async function matchingClipboardSnapshot(html: string) {
   const { snapshot } = memoryClipboard
   if (!html || !snapshot) return undefined
   if (html === memoryClipboard.html) return snapshot
-  const key = clipboardPayloadKey(html)
-  return key !== null && key === clipboardPayloadKey(memoryClipboard.html) ? snapshot : undefined
+  const key = await clipboardPayloadKey(html)
+  if (key === null) return undefined
+  return key === (await clipboardPayloadKey(memoryClipboard.html)) ? snapshot : undefined
 }
 
 export function setInMemoryClipboardHTML(html: string, plainText = ''): void {

@@ -3,7 +3,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { getTool, setupToolTest } from '#core-tests/helpers/tools'
 import { toUint8Array } from 'js-base64'
 
-import { GenerationRefusedError, setImageGenerator } from '@open-pencil/core/tools'
+import {
+  GenerationRefusedError,
+  setImageGenerator
+} from '@open-pencil/core/tools/generate/providers'
 
 import { graphOf } from '#core/figma-api/graph'
 

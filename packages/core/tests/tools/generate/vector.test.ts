@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 
 import { getTool, setupToolTest } from '#core-tests/helpers/tools'
 
-import { GenerationRefusedError, setVectorGenerator } from '@open-pencil/core/tools'
+import {
+  GenerationRefusedError,
+  setVectorGenerator
+} from '@open-pencil/core/tools/generate/providers'
 
 /** A drawing as Quiver answers: sized, with its own viewBox. */
 function drawing(width: number, height: number) {

@@ -156,7 +156,7 @@ export async function fetchRemoteFile(
 ): Promise<RemoteFile> {
   let file = await fetchOnce(url, options)
   for (let hops = 0; file.kind === 'html' && hops < MAX_REFRESHES; hops++) {
-    const target = immediateRefresh(new TextDecoder().decode(file.bytes), file.url)
+    const target = await immediateRefresh(new TextDecoder().decode(file.bytes), file.url)
     if (!target || target.href === file.url) break
     file = await fetchOnce(target, options)
   }

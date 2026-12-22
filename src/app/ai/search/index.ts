@@ -1,5 +1,6 @@
 import { IS_TAURI } from '@open-pencil/core/constants'
-import { setWebSearchProvider, type WebSearchProvider } from '@open-pencil/core/tools'
+import { setWebSearchProvider } from '@open-pencil/core/tools/web-search'
+import type { WebSearchProvider } from '@open-pencil/core/tools/web-search/shared'
 
 import type { AIModelConnection } from '@/app/ai/models/types'
 import { cloudWebSearch } from '@/app/ai/providers/openpencil/search'

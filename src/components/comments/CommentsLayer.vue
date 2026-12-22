@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useEventListener } from '@vueuse/core'
 import { ContextMenuContent, ContextMenuPortal, PopoverContent, PopoverPortal } from 'reka-ui'
-import { computed, onBeforeUnmount, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, useTemplateRef, watch } from 'vue'
 
 import type { ViewportTransform } from '@open-pencil/core/geometry'
 import type { CommentThread } from '@open-pencil/scene-graph'
@@ -22,12 +22,13 @@ import { COMMENT_PIN_SIZE } from '@/theme/comments'
 
 import { useCommentAuthor } from './author'
 import CommentActionsMenu from './CommentActionsMenu.vue'
-import CommentComposer from './CommentComposer.vue'
 import CommentPin from './CommentPin.vue'
-import CommentThreadCard from './CommentThreadCard.vue'
 import { comments as commentsTheme } from './ui'
 import { clusterView, usePinClusters, type PinCluster } from './usePinClusters'
 import { usePinDrag } from './usePinDrag'
+
+const CommentComposer = defineAsyncComponent(() => import('./CommentComposer.vue'))
+const CommentThreadCard = defineAsyncComponent(() => import('./CommentThreadCard.vue'))
 
 const { canvasEl, drawn = null } = defineProps<{
   canvasEl: HTMLCanvasElement | null

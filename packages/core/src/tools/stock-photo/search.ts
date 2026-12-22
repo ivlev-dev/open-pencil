@@ -1,7 +1,7 @@
 import { errorMessage } from '@open-pencil/std/errors'
 
 import { rememberPhoto } from './found'
-import type { StockPhotoOrientation, StockPhotoProvider } from './providers'
+import type { StockPhotoOrientation, StockPhotoProvider } from './registry'
 import type { PhotoSearchOutput } from './schema'
 
 export interface PhotoSearch {

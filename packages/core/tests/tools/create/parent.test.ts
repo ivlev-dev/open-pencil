@@ -2,12 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 
 import { FigmaAPI } from '@open-pencil/core/figma-api'
 import { BUILTIN_IO_FORMATS, IORegistry } from '@open-pencil/core/io'
-import {
-  ALL_TOOLS,
-  setVectorGenerator,
-  setWebPageImporter,
-  type ToolDef
-} from '@open-pencil/core/tools'
+import { ALL_TOOLS, setWebPageImporter, type ToolDef } from '@open-pencil/core/tools'
+import { setVectorGenerator } from '@open-pencil/core/tools/generate/providers'
 import { SceneGraph } from '@open-pencil/scene-graph'
 
 import { graphOf } from '#core/figma-api/graph'

@@ -1,11 +1,7 @@
 import { expect, test } from 'bun:test'
 
-import {
-  getActiveProvider,
-  setActiveStockPhotoProvider,
-  setPexelsAPIKey,
-  setUnsplashAccessKey
-} from '#core/tools/stock-photo/providers'
+import { setPexelsAPIKey, setUnsplashAccessKey } from '#core/tools/stock-photo/providers'
+import { getActiveProvider, setActiveStockPhotoProvider } from '#core/tools/stock-photo/registry'
 
 test.each(['pexels', 'unsplash'])('%s resolves credentials only when searching', async (name) => {
   const previous = getActiveProvider()?.name ?? null

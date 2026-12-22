@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import { CloudServiceError } from '@open-pencil/cloud/client'
 import type { ServiceCatalog, SearchResponse } from '@open-pencil/cloud/contract'
-import { WebSearchRefusedError } from '@open-pencil/core/tools'
+import { WebSearchRefusedError } from '@open-pencil/core/tools/web-search/shared'
 
 import { cloudWebSearch } from '@/app/ai/providers/openpencil/search'
 

@@ -1,5 +1,3 @@
-import { extractFigThumbnailFromReader } from '@open-pencil/fig'
-
 import { storageLocationOf } from '@/app/integrations/storage/location'
 import type { StorageLocation } from '@/app/integrations/storage/types'
 import { evictLocalFigCache } from '@/app/storage/cache-eviction'
@@ -23,7 +21,8 @@ export type PersistStorageCanvasOptions = StorageLocation & {
 }
 
 /** The preview a `.fig` carries, read in place. */
-function figThumbnail(fig: Uint8Array | Blob): Promise<Uint8Array | null> {
+async function figThumbnail(fig: Uint8Array | Blob): Promise<Uint8Array | null> {
+  const { extractFigThumbnailFromReader } = await import('@open-pencil/fig')
   return extractFigThumbnailFromReader(
     fig instanceof Blob
       ? {

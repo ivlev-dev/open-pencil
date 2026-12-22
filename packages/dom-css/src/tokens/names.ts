@@ -1,6 +1,6 @@
 import { compact } from 'es-toolkit/array'
 import valueParser from 'postcss-value-parser'
-import { themeNamespaces, type ThemeNamespace } from 'twirlwind'
+import type { ThemeNamespace } from 'twirlwind'
 
 import type { SceneGraph, Variable, VariableScope } from '@open-pencil/scene-graph'
 
@@ -14,6 +14,31 @@ export function collectionVariables(
     )
   )
 }
+
+// Twirlwind's `themeNamespaces`, kept here as strings so variable naming does not load the CSS
+// serializer just to know the Tailwind v4 theme namespaces.
+const THEME_NAMESPACES: readonly ThemeNamespace[] = [
+  'color',
+  'font',
+  'text',
+  'font-weight',
+  'tracking',
+  'leading',
+  'tab-size',
+  'breakpoint',
+  'container',
+  'spacing',
+  'radius',
+  'shadow',
+  'inset-shadow',
+  'drop-shadow',
+  'blur',
+  'perspective',
+  'zoom',
+  'aspect',
+  'ease',
+  'animate'
+]
 
 const SCOPE_NAMESPACES: Partial<Record<VariableScope, ThemeNamespace>> = {
   CORNER_RADIUS: 'radius',
@@ -29,7 +54,7 @@ const SCOPE_NAMESPACES: Partial<Record<VariableScope, ThemeNamespace>> = {
 
 /** Leading name segments that already say the namespace, so `Color/primary` is not `--color-color-primary`. */
 const NAMESPACE_WORDS: Record<string, ThemeNamespace> = {
-  ...Object.fromEntries(themeNamespaces.map((namespace) => [namespace, namespace])),
+  ...Object.fromEntries(THEME_NAMESPACES.map((namespace) => [namespace, namespace])),
   colors: 'color',
   colour: 'color',
   colours: 'color',

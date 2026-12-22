@@ -21,11 +21,3 @@ export {
   type RecentStorageDocument
 } from './store'
 export { rememberDocumentView, rememberedDocumentView } from './view'
-export {
-  cacheRecentFileCover,
-  drawHomeCardCover,
-  cacheRecentFileThumbnail,
-  loadCachedRecentFileThumbnail,
-  loadRecentFileThumbnail,
-  homeCardCoverFromTiles
-} from './thumbnails'

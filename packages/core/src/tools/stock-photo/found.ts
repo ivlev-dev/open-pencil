@@ -1,6 +1,6 @@
 import { ResourceCache } from '#core/cache/resource'
 
-import type { StockPhotoProvider, StockPhotoResult } from './providers'
+import type { StockPhotoProvider, StockPhotoResult } from './registry'
 import type { StockPhoto } from './schema'
 
 /** The most found photos kept for placing; the oldest go first. */

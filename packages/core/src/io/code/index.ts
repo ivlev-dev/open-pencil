@@ -1,25 +1,13 @@
-import { layerComponents, layerMarkup, type ComponentStyling } from '@open-pencil/dom-css/export'
+import { layerComponents, layerMarkup } from '@open-pencil/dom-css/export'
 import { html } from '@open-pencil/emit'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
-import { vectorElement } from './formats/html/vectors'
-import { lottieFileSource } from './formats/lottie/files'
+import { vectorElement } from '#core/io/formats/html/vectors'
+import { lottieFileSource } from '#core/io/formats/lottie/files'
 
-/** What layers can be generated as: Vue or React components, or HTML. */
-export const CODE_FRAMEWORKS = ['vue', 'react', 'html'] as const
-export type CodeFramework = (typeof CODE_FRAMEWORKS)[number]
+import type { CodeFile, LayerCodeOptions } from './meta'
 
-/** A generated file, and for markup the layer each of its elements draws, `null` for none. */
-export interface CodeFile {
-  path: string
-  content: string | Uint8Array
-  layerIds?: (string | null)[]
-}
-
-export interface LayerCodeOptions {
-  framework: CodeFramework
-  styling: ComponentStyling
-}
+export { CODE_FRAMEWORKS, type CodeFile, type CodeFramework, type LayerCodeOptions } from './meta'
 
 /**
  * Layers as the Code panel generates them: each a Vue or React component, as the Storybook export

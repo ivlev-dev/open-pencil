@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 
-import Island from './Island.vue'
+const Island = defineAsyncComponent(() => import('./Island.vue'))
 import { useIslandTokens } from './tokens'
 
 /**

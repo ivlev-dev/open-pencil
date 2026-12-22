@@ -1,5 +1,3 @@
-import { ref } from 'vue'
-
 import { parseWebAddress } from '@open-pencil/core/io/remote'
 import { errorMessage, isAbortError } from '@open-pencil/std/errors'
 import { messageStores } from '@open-pencil/vue/i18n'
@@ -10,13 +8,6 @@ import { toast } from '@/app/shell/ui'
 
 import { fetchWebAddress, openRemoteFile, type OpenableRemoteFile } from './open'
 import { WEB_PAGE_VIEWPORTS } from './viewport'
-
-/** Whether File → Open from URL… is showing its dialog. */
-export const openURLDialogOpen = ref(false)
-
-export function showOpenURLDialog(): void {
-  openURLDialogOpen.value = true
-}
 
 /**
  * Reads the address the dialog was given, and once it holds something OpenPencil opens, opens it

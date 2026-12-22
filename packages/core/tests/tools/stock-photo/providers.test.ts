@@ -2,10 +2,10 @@ import { afterEach, expect, test } from 'bun:test'
 
 import {
   checkStockPhotoKey,
-  getStockPhotoProvider,
   setPexelsAPIKey,
   setUnsplashAccessKey
 } from '#core/tools/stock-photo/providers'
+import { getStockPhotoProvider } from '#core/tools/stock-photo/registry'
 
 const realFetch = globalThis.fetch
 /** Each request the providers sent, and an answer per path. */

@@ -6,10 +6,11 @@ import { getLocalCanvasStore, type LocalCanvasMeta } from '@/app/storage/local-s
 import { pendingSyncCount, syncUIState, uploadProgressByCanvas } from '@/app/storage/sync'
 import { onStorageWorkspaceEvent } from '@/app/storage/workspace/events'
 
+import { isCloudBinding } from '../binding'
+import { CLOUD_STORAGE_PROVIDER_ID } from '../constants'
 import { cloudServerHost } from '../servers/address'
 import { findCloudServer } from '../servers/store'
 import { cloudConnection } from '../sessions/connection'
-import { CLOUD_STORAGE_PROVIDER_ID } from '../sessions/token'
 
 /** Where a Cloud document stands between this device and the server. */
 export type CloudSyncState =
@@ -38,9 +39,7 @@ export function cloudSyncState(
   return 'synced'
 }
 
-export function isCloudBinding(binding: StorageDocumentBinding | null): boolean {
-  return binding?.providerId === CLOUD_STORAGE_PROVIDER_ID
-}
+export { isCloudBinding }
 
 /** Documents on this device with changes that have not reached this server yet. */
 export async function unsentCloudDocumentCount(serverId: string): Promise<number> {

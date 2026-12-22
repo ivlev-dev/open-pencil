@@ -2,7 +2,7 @@ import * as v from 'valibot'
 
 import { defineTool, nodeIdInputSchema } from './schema'
 import { placePhotos } from './stock-photo/place'
-import { getActiveProvider } from './stock-photo/providers'
+import { getActiveProvider } from './stock-photo/registry'
 import type { PhotoPlacementOutput } from './stock-photo/schema'
 import { searchPhotos } from './stock-photo/search'
 

@@ -49,8 +49,10 @@ describe('in-memory clipboard', () => {
       .replace("charset='utf-8'", 'charset="utf-8"')
       .replaceAll('<!--', '&lt;!--')
     expect(rewritten).not.toBe(payload.html)
-    expect(matchingClipboardSnapshot(rewritten)).toBe(payload.snapshot)
-    expect(matchingClipboardSnapshot(rewritten.replace('(figma)', '(figma)A'))).toBeUndefined()
+    expect(await matchingClipboardSnapshot(rewritten)).toBe(payload.snapshot)
+    expect(
+      await matchingClipboardSnapshot(rewritten.replace('(figma)', '(figma)A'))
+    ).toBeUndefined()
   })
 
   test('stores, retrieves, and clears clipboard HTML', () => {

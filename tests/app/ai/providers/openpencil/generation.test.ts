@@ -6,7 +6,7 @@ import type {
   ServiceCatalog,
   VectorRequestInput
 } from '@open-pencil/cloud/contract'
-import { GenerationRefusedError } from '@open-pencil/core/tools'
+import { GenerationRefusedError } from '@open-pencil/core/tools/generate/providers'
 
 import { cloudGenerators } from '@/app/ai/providers/openpencil/generation'
 

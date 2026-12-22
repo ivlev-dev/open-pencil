@@ -23,7 +23,7 @@ describe('the build without Cloud', () => {
     expect(offProviders.CLOUD_STORAGE_PROVIDERS).toEqual([])
     expect(offServices.isCloudBinding(null)).toBe(false)
     expect(await offServices.cloudSaveDestinations()).toEqual([])
-    expect(offServices.signInToSaveTo()).toBe(false)
+    expect(await offServices.signInToSaveTo()).toBe(false)
     expect(offServices.useHomeCloud().signedIn.value).toBe(false)
   })
 })

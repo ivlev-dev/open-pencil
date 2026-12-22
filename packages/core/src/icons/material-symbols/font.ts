@@ -3,13 +3,13 @@ import { mapValues } from 'es-toolkit'
 import type { IconOptions } from '@open-pencil/scene-graph/icons'
 import { parseSVGPath } from '@open-pencil/scene-graph/parse-path'
 
-import { tintedIconPath } from '#core/icons/artwork'
 import {
   MATERIAL_SYMBOLS_OPTIONS,
   MATERIAL_SYMBOLS_SETS,
   type MaterialSymbolsPrefix
 } from '#core/icons/material-symbols/sets'
 import { resolveIconOptions } from '#core/icons/options'
+import { tintedIconPath } from '#core/icons/tint'
 import type { IconPath } from '#core/icons/types'
 import {
   fontInstance,

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 
 import { getTool, setupToolTest } from '#core-tests/helpers/tools'
 
-import { setWebSearchProvider, WebSearchRefusedError } from '@open-pencil/core/tools'
+import { setWebSearchProvider } from '@open-pencil/core/tools/web-search'
+import { WebSearchRefusedError } from '@open-pencil/core/tools/web-search/shared'
 
 const RESULT = {
   url: 'https://example.com/grids',

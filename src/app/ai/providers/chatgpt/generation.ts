@@ -9,7 +9,7 @@ import {
   GenerationRefusedError,
   type ImageGenerationRequest,
   type ImageGenerator
-} from '@open-pencil/core/tools'
+} from '@open-pencil/core/tools/generate/providers'
 import { imageDataURL, imageMimeType, imageSize } from '@open-pencil/scene-graph/images'
 import { MINUTE_MS, withDeadline } from '@open-pencil/std/timing'
 

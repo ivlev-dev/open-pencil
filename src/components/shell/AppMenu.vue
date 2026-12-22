@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { templateRef } from '@vueuse/core'
 import { MenubarContent, MenubarMenu, MenubarPortal, MenubarTrigger } from 'reka-ui'
-import { useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, useTemplateRef, watch } from 'vue'
 
 import { useMessages } from '@open-pencil/vue/i18n'
 import { vTestId } from '@open-pencil/vue/testing'
 
+import { isCloudBinding } from '@/app/cloud/integration'
 import { useEditorStore } from '@/app/editor/active-store'
 import { openSettingsDialog } from '@/app/settings/dialog'
+import { useAfterStartup } from '@/app/shell/after-startup'
 import { useAppMenu } from '@/app/shell/menu/app-menu'
 import { useDocumentNameRename } from '@/app/shell/menu/document-name'
 import { appMenuShortcutLabel } from '@/app/shell/menu/shortcut'
 import { animationsEnabled } from '@/app/shell/motion'
 import { resolvedAppTheme } from '@/app/shell/theme'
 import BrandMark from '@/components/brand/BrandMark.vue'
-import { CloudDocumentStatusHost, CloudReportButton } from '@/components/cloud/integration'
 import AppMenuItems from '@/components/shell/AppMenuItems.vue'
 import { useChosenMenuAction } from '@/components/shell/useChosenMenuAction'
 import IconButton from '@/components/ui/button/IconButton.vue'
@@ -24,7 +25,15 @@ import { useMenuUI } from '@/components/ui/menu/menu'
 import MenuScrollArea from '@/components/ui/menu/MenuScrollArea.vue'
 import { IS_TAURI } from '@/constants'
 
+const CloudDocumentStatusHost = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudDocumentStatusHost)
+)
+const CloudReportButton = defineAsyncComponent(() =>
+  import('@/components/cloud/integration').then((module) => module.CloudReportButton)
+)
+const cloudStatusMounted = useAfterStartup()
 const store = useEditorStore()
+const cloudDocument = computed(() => isCloudBinding(store.getStorageBinding()))
 
 const { rename, editingName, startRename, commitRename } = useDocumentNameRename(store)
 const nameInput = templateRef<HTMLInputElement>('nameInput')
@@ -73,8 +82,10 @@ const { choose: chooseMenuAction, run: runChosenAction } = useChosenMenuAction()
         @dblclick="startRename"
         >{{ store.state.documentName }}</span
       >
-      <CloudDocumentStatusHost />
-      <CloudReportButton />
+      <template v-if="cloudStatusMounted && cloudDocument">
+        <CloudDocumentStatusHost />
+        <CloudReportButton />
+      </template>
       <IconButton
         :label="settings.title"
         data-test-id="app-settings-trigger"

@@ -96,14 +96,14 @@ export function bindEditorClipboard(store: EditorStore) {
       text: e.clipboardData?.getData('text/plain') ?? ''
     }
     if (!isTauri()) {
-      pasteEventData(store, pasted)
+      void pasteEventData(store, pasted)
       return
     }
     // Layers copied in Sketch come with images of them, which the event holds, and the layers in
     // a type only the app reads, so the app looks for them first. Like our own layers, they keep
     // the position they were copied at.
     void pasteSketchLayers(store).then((done) => {
-      if (!done) pasteEventData(store, pasted)
+      if (!done) void pasteEventData(store, pasted)
       return undefined
     })
   })
@@ -118,7 +118,7 @@ interface PastedData {
 }
 
 /** Pastes what a paste event held: images, our layers, layer text, or text and web pages. */
-function pasteEventData(store: EditorStore, pasted: PastedData) {
+async function pasteEventData(store: EditorStore, pasted: PastedData): Promise<void> {
   const { cursorPos, imageFiles, html, text } = pasted
   if (imageFiles.length) {
     const { x, y } = pastePoint(store, cursorPos)
@@ -135,22 +135,20 @@ function pasteEventData(store: EditorStore, pasted: PastedData) {
   // Blocks copied from a Figma Spec paste as a spec of their Markdown, else as text.
   if (isFigmaSpecPaste({ html, text })) {
     const pageId = store.state.currentPageId
-    void (async () => {
-      if (await pasteFigmaSpec(store, { html, text }, cursorPos)) return
-      // The text goes where the paste was made, never onto a page shown since.
-      if (store.state.currentPageId !== pageId) return
-      await pasteWebClipboard(store, { html, text }, cursorPos)
-    })()
+    if (await pasteFigmaSpec(store, { html, text }, cursorPos)) return
+    // The text goes where the paste was made, never onto a page shown since.
+    if (store.state.currentPageId !== pageId) return
+    await pasteWebClipboard(store, { html, text }, cursorPos)
     return
   }
 
-  if (isLayerText(text)) {
-    void pasteLayerText(store, text, cursorPos)
+  if (text && (await isLayerText(text))) {
+    await pasteLayerText(store, text, cursorPos)
     return
   }
 
   // A copy of ours whose markers the browser dropped still pastes as the copied layers.
-  if (html && matchingClipboardSnapshot(html)) {
+  if (html && (await matchingClipboardSnapshot(html))) {
     void pasteClipboardHTML(store, html)
     return
   }

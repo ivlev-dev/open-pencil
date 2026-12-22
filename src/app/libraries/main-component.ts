@@ -8,7 +8,6 @@ import { useActiveEditorStoreRef } from '@/app/editor/active-store'
 import type { EditorStore } from '@/app/editor/session'
 import { notificationMessages } from '@/app/i18n/notifications'
 import { storageLocationOf } from '@/app/integrations/storage/location'
-import { createStorageAdapter } from '@/app/integrations/storage/runtime'
 import type {
   StorageAdapter,
   StorageDocument,
@@ -16,13 +15,9 @@ import type {
 } from '@/app/integrations/storage/types'
 import { openLibraryBrowser } from '@/app/libraries/browser/request'
 import type { CloudLocation } from '@/app/libraries/places'
-import { documentBucket, inBucket } from '@/app/libraries/places/bucket'
-import { keptFileFor, libraryFilePath, type FileLocation } from '@/app/libraries/places/files'
+import type { FileLocation } from '@/app/libraries/places/files'
 import { useLibraryService } from '@/app/libraries/service'
-import { openFileFromPath } from '@/app/shell/menu/files'
 import { toast } from '@/app/shell/ui'
-import { openFileInNewTab } from '@/app/tabs/open/file'
-import { openStorageDocumentInNewTab } from '@/app/tabs/open/storage'
 import { isTauri } from '@/app/tauri/env'
 
 /**
@@ -44,6 +39,7 @@ async function openKeptDocument(
   const document: StorageDocument = current
     ? { id: documentId, ...current, metadataAuthoritative: true }
     : { id: documentId, name, updatedAt: '' }
+  const { openStorageDocumentInNewTab } = await import('@/app/tabs/open/storage')
   return openStorageDocumentInNewTab(document, storageLocationOf(binding))
 }
 
@@ -53,8 +49,10 @@ async function openLibraryFile(
   libraryId: string,
   location: FileLocation
 ): Promise<EditorStore | null> {
+  const { keptFileFor, libraryFilePath } = await import('@/app/libraries/places/files')
   if (isTauri()) {
     const path = libraryFilePath(editor, location)
+    const { openFileFromPath } = await import('@/app/shell/menu/files')
     // A file the app was not given yet is asked for in the Open dialog, starting at it.
     return path ? ((await openFileFromPath(path, { askAgain: true })) ?? null) : null
   }
@@ -63,6 +61,7 @@ async function openLibraryFile(
   if ((await kept.handle.queryPermission?.({ mode: 'read' })) === 'prompt') {
     await kept.handle.requestPermission?.({ mode: 'read' })
   }
+  const { openFileInNewTab } = await import('@/app/tabs/open/file')
   return openFileInNewTab(await kept.handle.getFile(), { handle: kept.handle })
 }
 
@@ -80,6 +79,7 @@ async function openWorkspaceLibrary(
   if (!binding || !workspace?.documentOf || !isEqual(workspace.location, location)) return null
   const documentId = await workspace.documentOf(libraryId).catch(() => null)
   if (!documentId) return null
+  const { createStorageAdapter } = await import('@/app/integrations/storage/runtime')
   const adapter = createStorageAdapter(storageLocationOf(binding))
   return openKeptDocument(editor, binding, adapter, documentId, libraryId)
 }
@@ -98,6 +98,7 @@ async function openLibraryDocument(
   if (location?.kind === 'cloud') return openWorkspaceLibrary(editor, libraryId, location)
   if (location?.kind !== 'bucket') return null
   // Only the bucket the document is kept in: one it was moved away from is not reachable.
+  const { documentBucket, inBucket } = await import('@/app/libraries/places/bucket')
   const bucket = documentBucket(editor)
   const binding = editor.getStorageBinding()
   if (!bucket || !binding || !inBucket(bucket, location)) return null

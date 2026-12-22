@@ -413,7 +413,7 @@ async function instanceAttributes(
   written: Record<string, unknown>
 ): Promise<Record<string, unknown> | null> {
   const { instanceElementProps } = await import('@open-pencil/design-jsx/spec')
-  const props = instanceElementProps(graph, instance)
+  const props = await instanceElementProps(graph, instance)
   if (!props) return null
   const { name, of, ...rest } = props
   const component = 'of' in written ? { of } : { component: of }
