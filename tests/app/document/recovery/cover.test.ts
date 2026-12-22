@@ -16,36 +16,36 @@ function documentWithCover() {
 }
 
 describe('a recovery copy cover', () => {
-  test('is drawn once while the cover page stays as it was', () => {
+  test('is drawn once while the cover page stays as it was', async () => {
     const { editor, other, drawCover, draws } = documentWithCover()
 
-    expect(drawCover()).toEqual(new Uint8Array([1]))
+    expect(await drawCover()).toEqual(new Uint8Array([1]))
     editor.graph.createNode('RECTANGLE', other, { name: 'Elsewhere' })
-    expect(drawCover()).toEqual(new Uint8Array([1]))
+    expect(await drawCover()).toEqual(new Uint8Array([1]))
 
     expect(draws()).toBe(1)
     editor.dispose()
   })
 
-  test('is drawn again once the cover page changes', () => {
+  test('is drawn again once the cover page changes', async () => {
     const { editor, card, drawCover, draws } = documentWithCover()
 
-    drawCover()
+    await drawCover()
     editor.graph.updateNode(card.id, { width: 140 })
 
-    expect(drawCover()).toEqual(new Uint8Array([2]))
+    expect(await drawCover()).toEqual(new Uint8Array([2]))
     expect(draws()).toBe(2)
     editor.dispose()
   })
 
-  test('is drawn again until there is one to keep', () => {
+  test('is drawn again until there is one to keep', async () => {
     const editor = createEditor()
     let canvas = false
     const drawCover = createRecoveryCover(editor, () => (canvas ? new Uint8Array([7]) : null))
 
-    expect(drawCover()).toBeNull()
+    expect(await drawCover()).toBeNull()
     canvas = true
-    expect(drawCover()).toEqual(new Uint8Array([7]))
+    expect(await drawCover()).toEqual(new Uint8Array([7]))
     editor.dispose()
   })
 })

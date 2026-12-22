@@ -62,7 +62,8 @@ export function useChatSubmission(options: SubmissionOptions) {
   ): Promise<void> {
     const messageId = crypto.randomUUID()
     const editor = options.getEditor()
-    const nodeAttachments = snapshotNodes(editor, messageId, submission.nodes)
+    const nodeAttachments = await snapshotNodes(editor, messageId, submission.nodes)
+    if (version !== operationVersion || options.chat.value !== currentChat) return
     currentChat.messages = [
       ...currentChat.messages,
       { id: messageId, role: 'user', parts: [{ type: 'text', text: submission.modelText }] }
@@ -215,7 +216,7 @@ export function useChatSubmission(options: SubmissionOptions) {
     const editor = options.getEditor()
     setMessageAttachments(
       messageId,
-      snapshotNodes(editor, messageId, mentionedNodes(editor.graph, trimmed))
+      await snapshotNodes(editor, messageId, mentionedNodes(editor.graph, trimmed))
     )
     try {
       await withTurn(currentChat, () =>

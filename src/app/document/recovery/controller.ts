@@ -23,7 +23,7 @@ interface DocumentRecoveryOptions {
   layoutVersion?: () => number
   buildFigFile: () => Promise<Uint8Array> | Uint8Array
   /** The copy's Home card cover, drawn with the document as `buildFigFile` writes it. */
-  buildCover?: () => Uint8Array | null
+  buildCover?: () => Uint8Array | null | Promise<Uint8Array | null>
   /**
    * Whether autosave writes the document's edits to its own source, which then keeps them; a file
    * saved only by hand still needs a recovery copy of what is unsaved.
@@ -79,9 +79,15 @@ export function createDocumentRecovery({
   let copyTimer: ReturnType<typeof setTimeout> | undefined
 
   /** A copy without a cover still keeps the work, so a failed drawing never stops the write. */
-  function drawCover(): Uint8Array | null {
+  function drawCover(): Uint8Array | null | Promise<Uint8Array | null> {
     try {
-      return buildCover?.() ?? null
+      const cover = buildCover?.() ?? null
+      return cover instanceof Promise
+        ? cover.catch((error: unknown) => {
+            console.warn('[Recovery] Could not draw the cover:', error)
+            return null
+          })
+        : cover
     } catch (error) {
       console.warn('[Recovery] Could not draw the cover:', error)
       return null
@@ -107,7 +113,8 @@ export function createDocumentRecovery({
     const version = requestedVersion
     const layout = currentLayout()
     const started = clock()
-    const cover = drawCover()
+    const drawn = drawCover()
+    const cover = drawn instanceof Promise ? await drawn : drawn
     const bytes = await buildFigFile()
     if (generation !== lifecycleGeneration || autosaves() || !isEnabled()) return
     await store.write({

@@ -25,7 +25,7 @@ type DocumentWriterOptions = {
   setSavedVersion: (version: number) => void
   setLastWriteTime: (time: number) => void
   /** Draws the cover storage shows of the document as it is saved, with the provider's `draw`. */
-  buildCover?: (draw: StorageCoverDrawer) => Uint8Array | null
+  buildCover?: (draw: StorageCoverDrawer) => Uint8Array | null | Promise<Uint8Array | null>
   /** A desktop save replaced the file, which a watcher on the old one may no longer see. */
   onFileReplaced?: () => void
   onWriteSuccess?: (version: number) => void | Promise<void>
@@ -132,7 +132,7 @@ export function createDocumentWriter({
       if (storage) {
         // Drawn before the file is read out, from the same state the file holds.
         const draw = storageCoverDrawer(storage.providerId)
-        const coverBytes = draw ? (buildCover?.(draw) ?? null) : null
+        const coverBytes = draw ? ((await buildCover?.(draw)) ?? null) : null
         await persistStorageCanvasLocally({
           ...storageLocationOf(storage),
           canvasId: storage.documentId,

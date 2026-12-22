@@ -6,7 +6,12 @@ import * as v from 'valibot'
 
 import type { Editor, EditorState } from '@open-pencil/core'
 import { documentThumbnailSubject } from '@open-pencil/core/io/formats/fig'
-import { renderCachedThumbnail, renderThumbnail } from '@open-pencil/core/io/formats/raster'
+import {
+  renderCachedThumbnailAsync,
+  renderThumbnailAsync,
+  thumbnailFrame,
+  tilesCanHoldPage
+} from '@open-pencil/core/io/formats/raster'
 import { extractFigThumbnailFromReader } from '@open-pencil/fig'
 
 import {
@@ -80,21 +85,32 @@ interface ShownDocument extends Pick<Editor, 'graph' | 'canvasRenderers'> {
   state: Pick<EditorState, 'canvasVersion'>
 }
 
-export function homeCardCoverFromTiles({
+/**
+ * Whether the canvas's tiles never hold the cover: a layer chosen as the thumbnail is drawn
+ * without its neighbours, a board's tiles carry its dot grid, and a page can be too large for them.
+ */
+function tilesNeverHoldCover(
+  { graph }: ShownDocument,
+  renderer: NonNullable<Editor['renderer']>,
+  subject: NonNullable<ReturnType<typeof documentThumbnailSubject>>
+): boolean {
+  if (subject.nodeIds !== undefined || renderer.pageDotGrid !== null) return true
+  const frame = thumbnailFrame(graph, subject.pageId, 1, 1)
+  return frame !== null && !tilesCanHoldPage(frame.bounds)
+}
+
+/** A page's cover as a PNG in sRGB, drawn from the canvas's tiles, or null until they hold it. */
+export async function homeCardCoverFromTiles({
   graph,
   canvasRenderers,
   state
-}: ShownDocument): Uint8Array | null {
+}: ShownDocument): Promise<Uint8Array<ArrayBuffer> | null> {
   const subject = documentThumbnailSubject(graph)
-  if (!subject) {
-    return null
-  }
-  const chosenLayerDrawnWithoutNeighbours = subject.nodeIds !== undefined
-  if (chosenLayerDrawnWithoutNeighbours) {
+  if (!subject || subject.nodeIds !== undefined) {
     return null
   }
   for (const renderer of canvasRenderers) {
-    const cover = renderCachedThumbnail(
+    const cover = await renderCachedThumbnailAsync(
       renderer,
       graph,
       subject.pageId,
@@ -111,18 +127,19 @@ export function homeCardCoverFromTiles({
 /**
  * Draws the document's thumbnail as a Home card shows it: the layer chosen with Set as thumbnail,
  * or else its cover page, from a canvas's tiles when they hold it and with `renderer` from the
- * scene otherwise. Null when there is nothing to draw.
+ * scene otherwise. Resolves null when there is nothing to draw.
  */
 export function drawHomeCardCover(
   document: ShownDocument,
   renderer: NonNullable<Editor['renderer']>
-): Uint8Array | null {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const subject = documentThumbnailSubject(document.graph)
-  if (!subject) return null
+  if (!subject) {
+    return Promise.resolve(null)
+  }
   const { width, height } = RECENT_FILE_COVER
-  return (
-    homeCardCoverFromTiles(document) ??
-    renderThumbnail(
+  const drawFromScene = () =>
+    renderThumbnailAsync(
       renderer.ck,
       renderer,
       document.graph,
@@ -132,7 +149,12 @@ export function drawHomeCardCover(
       'letterbox',
       subject.nodeIds
     )
-  )
+  // The scene draw stays in this turn when the tiles cannot hold the cover, so a tab leaving
+  // the front draws it before giving its renderer back.
+  if (tilesNeverHoldCover(document, renderer, subject)) {
+    return drawFromScene()
+  }
+  return homeCardCoverFromTiles(document).then((cover) => cover ?? drawFromScene())
 }
 
 /** Cover writes still running, by file, so each file's covers are cached in the order drawn. */

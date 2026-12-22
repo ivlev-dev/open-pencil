@@ -1,7 +1,7 @@
 import { onScopeDispose, shallowRef, type ShallowRef } from 'vue'
 
 import type { Editor } from '@open-pencil/core'
-import { renderNodesToImage } from '@open-pencil/core/io/formats/raster'
+import { renderNodesToImageAsync } from '@open-pencil/core/io/formats/raster'
 
 /** The pixels a filmstrip picture is across: twice its width in a wide panel. */
 const FILMSTRIP_WIDTH = 480
@@ -22,8 +22,24 @@ export function useSlideThumbnails(
   const urls = shallowRef<ReadonlyMap<string, string>>(new Map())
   const wanted = new Set<string>()
   const stale = new Set<string>()
+  /** Counts each slide's changes, so a picture drawn from an older state is dropped. */
+  const revisions = new Map<string, number>()
+  let resetGeneration = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
+  let drawing = false
+
+  function revisionOf(id: string): number {
+    return revisions.get(id) ?? 0
+  }
+
+  function isDisposed(): boolean {
+    return disposed
+  }
+
+  function touched(id: string): void {
+    revisions.set(id, revisionOf(id) + 1)
+  }
 
   function setURL(id: string, url: string | null): void {
     const next = new Map(urls.value)
@@ -36,11 +52,15 @@ export function useSlideThumbnails(
 
   function schedule(delay: number): void {
     clearTimeout(timer)
-    timer = setTimeout(drawNext, delay)
+    timer = setTimeout(() => {
+      timer = undefined
+      void drawNext()
+    }, delay)
   }
 
   /** One slide a turn, so drawing a long deck never holds the page up. */
-  function drawNext(): void {
+  async function drawNext(): Promise<void> {
+    if (disposed || drawing) return
     const id = [...stale].find((slide) => wanted.has(slide))
     if (id === undefined) return
     const { renderer, graph } = editor
@@ -60,26 +80,50 @@ export function useSlideThumbnails(
     const slide = graph.getNode(id)
     const pageId = graph.pageOf(id)
     if (slide && pageId && slide.width > 0) {
-      const image = renderNodesToImage(renderer.ck, renderer, graph, pageId, [id], {
-        scale: width / slide.width,
-        format: 'PNG',
-        useAbsoluteBounds: true
-      })
-      setURL(id, image ? URL.createObjectURL(new Blob([image], { type: 'image/png' })) : null)
+      const generation = resetGeneration
+      const revision = revisionOf(id)
+      drawing = true
+      let image: Uint8Array<ArrayBuffer> | null = null
+      try {
+        image = await renderNodesToImageAsync(renderer.ck, renderer, graph, pageId, [id], {
+          scale: width / slide.width,
+          format: 'PNG',
+          useAbsoluteBounds: true
+        })
+      } catch (error) {
+        console.warn('[Slides] Could not draw a slide thumbnail', error)
+      } finally {
+        drawing = false
+      }
+      const stillCurrent =
+        !isDisposed() &&
+        generation === resetGeneration &&
+        revision === revisionOf(id) &&
+        graph.getNode(id) !== undefined
+      if (stillCurrent) {
+        setURL(id, image ? URL.createObjectURL(new Blob([image], { type: 'image/png' })) : null)
+      }
     }
-    schedule(0)
+    if (!isDisposed() && timer === undefined) schedule(0)
   }
 
   function markStale(id: string): void {
     const slide = editor.graph.closest(id, (node) => node.type === 'SLIDE')
-    if (slide) stale.add(slide.id)
-    if (slide) schedule(REST_MS)
+    if (slide) {
+      touched(slide.id)
+      stale.add(slide.id)
+      schedule(REST_MS)
+    }
   }
 
   function reset(): void {
+    resetGeneration++
     for (const url of urls.value.values()) URL.revokeObjectURL(url)
     urls.value = new Map()
-    for (const id of wanted) stale.add(id)
+    for (const id of wanted) {
+      touched(id)
+      stale.add(id)
+    }
     schedule(0)
   }
 
@@ -92,6 +136,7 @@ export function useSlideThumbnails(
     }),
     editor.onEditorEvent('node:reordered', markStale),
     editor.onEditorEvent('node:deleted', (id, parentId) => {
+      touched(id)
       if (urls.value.has(id)) setURL(id, null)
       if (parentId) markStale(parentId)
     }),
@@ -112,7 +157,10 @@ export function useSlideThumbnails(
       if (!isWanted) wanted.delete(id)
       else if (!wanted.has(id)) {
         wanted.add(id)
-        if (!urls.value.has(id)) stale.add(id)
+        if (!urls.value.has(id)) {
+          touched(id)
+          stale.add(id)
+        }
         schedule(0)
       }
     }

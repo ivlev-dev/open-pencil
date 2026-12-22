@@ -24,7 +24,7 @@ type SaveActionsOptions = Omit<
   buildFigStream: () => Promise<ReadableStream<Uint8Array>>
   startWatchingFile: () => void
   /** Draws the cover storage shows of the document as it is saved, with the provider's `draw`. */
-  buildCover?: (draw: StorageCoverDrawer) => Uint8Array | null
+  buildCover?: (draw: StorageCoverDrawer) => Uint8Array | null | Promise<Uint8Array | null>
   onWriteSuccess?: (version: number) => void | Promise<void>
   onDownloadSuccess?: (version: number) => void | Promise<void>
   /** After Save As writes the document to a new file, which it now saves to. */

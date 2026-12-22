@@ -1,7 +1,7 @@
 import { CLOUD_COVER_SIZE } from '@open-pencil/cloud/contract'
 import type { SkiaRenderer } from '@open-pencil/core/canvas'
 import { documentThumbnailSubject } from '@open-pencil/core/io/formats/fig'
-import { renderCover } from '@open-pencil/core/io/formats/raster'
+import { renderCoverAsync } from '@open-pencil/core/io/formats/raster'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
 /**
@@ -13,9 +13,17 @@ export function drawCloudCover(
   graph: SceneGraph,
   renderer: SkiaRenderer,
   pageId: string
-): Uint8Array | null {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   const subject = documentThumbnailSubject(graph, pageId)
-  if (!subject) return null
+  if (!subject) return Promise.resolve(null)
   const { width, height } = CLOUD_COVER_SIZE
-  return renderCover(renderer.ck, renderer, graph, subject.pageId, width, height, subject.nodeIds)
+  return renderCoverAsync(
+    renderer.ck,
+    renderer,
+    graph,
+    subject.pageId,
+    width,
+    height,
+    subject.nodeIds
+  )
 }

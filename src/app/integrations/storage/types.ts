@@ -69,7 +69,7 @@ export type StorageCoverDrawer = (
   graph: SceneGraph,
   renderer: SkiaRenderer,
   pageId: string
-) => Uint8Array | null
+) => Uint8Array | null | Promise<Uint8Array | null>
 
 export type StoragePutResult = {
   /** The revision the write created, or null when the provider does not track revisions. */

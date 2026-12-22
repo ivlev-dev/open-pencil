@@ -81,7 +81,7 @@ describe('the cover drawn after a desktop save', () => {
   test('still protects the saved version when the cover cannot be drawn', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const lostContext = new Error('The GPU context was lost')
-    const draw = vi.spyOn(thumbnails, 'drawHomeCardCover').mockImplementation(() => {
+    const draw = vi.spyOn(thumbnails, 'drawHomeCardCover').mockImplementation(async () => {
       throw lostContext
     })
     const protectedVersions = recordProtectedVersions()

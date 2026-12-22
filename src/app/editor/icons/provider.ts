@@ -9,7 +9,10 @@ import {
   SF_SYMBOLS_PREFIX
 } from '@open-pencil/core/icons'
 import { createIconMatcher, fetchIconIndex, type IconMatcher } from '@open-pencil/core/icons/match'
-import { createCanvasKitRasterCodec, renderNodesToImage } from '@open-pencil/core/io/formats/raster'
+import {
+  createCanvasKitRasterCodec,
+  renderNodesToImageAsync
+} from '@open-pencil/core/io/formats/raster'
 import { untilAborted } from '@open-pencil/std/timing'
 
 import { browserWebFontFetch } from '@/app/editor/fonts/browser-fetch'
@@ -64,7 +67,7 @@ export function appIconMatcher(renderer: SkiaRenderer, signal?: AbortSignal): Ic
     index: iconIndex,
     icons: appIcons,
     draw: async (graph, pageId, nodeId, scale) => {
-      const png = renderNodesToImage(renderer.ck, renderer, graph, pageId, [nodeId], {
+      const png = await renderNodesToImageAsync(renderer.ck, renderer, graph, pageId, [nodeId], {
         scale,
         format: 'PNG'
       })

@@ -24,10 +24,10 @@ export function cachedCoverDriver(page: () => Page) {
         page(),
         '/src/app/recent-files/thumbnails.ts'
       )
-      const bytes = await thumbnails.evaluate((thumbnails) => {
+      const bytes = await thumbnails.evaluate(async (thumbnails) => {
         const store = window.openPencil?.getStore?.()
         if (!store) throw new Error('OpenPencil store not initialized')
-        const cover = thumbnails.homeCardCoverFromTiles(store)
+        const cover = await thumbnails.homeCardCoverFromTiles(store)
         if (!cover) throw new Error('The shown tiles gave no cover')
         return [...cover]
       })

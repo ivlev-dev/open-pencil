@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { useObjectUrl } from '@vueuse/core'
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 
 import {
   exportBounds,
   MAX_RASTER_PIXELS,
-  renderNodesToImage
+  renderNodesToImageAsync
 } from '@open-pencil/core/io/formats/raster'
 import type { SceneGraph } from '@open-pencil/scene-graph'
 
@@ -40,6 +40,10 @@ const url = useObjectUrl(blob)
 const width = shallowRef<number | null>(null)
 let requestId = 0
 
+onScopeDispose(() => {
+  requestId++
+})
+
 /**
  * `requested`, lowered until what the layer draws, effects and strokes included, fits the largest
  * image a raster holds once its edges round up to whole pixels.
@@ -72,7 +76,7 @@ watch(
     // shows the layer meanwhile, and hiding it would announce a change that draws it again.
     const data = await ensureGraphFonts(graph, [nodeId], renderer, { hide: false })
       .then(() =>
-        renderNodesToImage(renderer.ck, renderer, graph, pageId, [nodeId], {
+        renderNodesToImageAsync(renderer.ck, renderer, graph, pageId, [nodeId], {
           scale: density,
           format: 'PNG'
         })

@@ -34,7 +34,6 @@ import {
   rebaseLibraryFiles,
   restoreLibraryFiles
 } from '@/app/libraries/places/files'
-import { cacheRecentFileCover, drawHomeCardCover } from '@/app/recent-files'
 import { createCanvasId } from '@/app/storage/id'
 import { isTauri } from '@/app/tauri/env'
 import { trackDocumentFormat } from '@/app/telemetry'
@@ -163,7 +162,9 @@ export function createDocumentSourceActions({
   }
 
   async function cacheSavedFileCover(path: string, renderer: NonNullable<Editor['renderer']>) {
-    const cover = drawHomeCardCover(editor, renderer)
+    const { cacheRecentFileCover, drawHomeCardCover } =
+      await import('@/app/recent-files/thumbnails')
+    const cover = await drawHomeCardCover(editor, renderer)
     if (cover) {
       await cacheRecentFileCover(path, cover)
     }
@@ -182,9 +183,11 @@ export function createDocumentSourceActions({
     layoutVersion: changes.layoutRevision,
     isEnabled: () => recoveryEnabled.value && !librariesMoved,
     buildFigFile: buildRecoveryFigFile,
-    buildCover: createRecoveryCover(editor, () => {
+    buildCover: createRecoveryCover(editor, async () => {
       const renderer = getRenderer()
-      return renderer ? drawHomeCardCover(editor, renderer) : null
+      if (!renderer) return null
+      const { drawHomeCardCover } = await import('@/app/recent-files/thumbnails')
+      return drawHomeCardCover(editor, renderer)
     }),
     autosaves: () => hasWritableSource() && state.autosaveEnabled,
     source: () => (committedSource === undefined ? recoverySource() : committedSource)

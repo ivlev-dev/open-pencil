@@ -9,12 +9,6 @@ import {
 import { documentThumbnailSubject } from '@open-pencil/core/io/formats/fig'
 
 import type { EditorStore } from '@/app/editor/session'
-import {
-  cacheRecentFileCover,
-  drawHomeCardCover,
-  loadCachedRecentFileThumbnail,
-  homeCardCoverFromTiles
-} from '@/app/recent-files'
 
 const WAIT_STEP_MS = 250
 const RENDERER_WAIT_STEPS = 240
@@ -75,7 +69,9 @@ export async function coverFromShownTiles(
       return null
     }
     const covered = document.canvasRenderers.some((canvas) => canvas.tiledSceneCovered)
-    const cover = covered ? homeCardCoverFromTiles(document) : null
+    const cover = covered
+      ? await (await import('@/app/recent-files/thumbnails')).homeCardCoverFromTiles(document)
+      : null
     if (cover) {
       return cover
     }
@@ -89,6 +85,8 @@ async function cacheOpenedFigCover(
   document: CoverDocument,
   wait: CoverWait
 ): Promise<void> {
+  const { cacheRecentFileCover, drawHomeCardCover, loadCachedRecentFileThumbnail } =
+    await import('@/app/recent-files/thumbnails')
   if (await loadCachedRecentFileThumbnail(path)) {
     return
   }
@@ -111,7 +109,7 @@ async function cacheOpenedFigCover(
   const tilesShowMoreThanCover =
     subject.nodeIds !== undefined || resolveEditorProfile(document.state).dotGrid !== null
   const cover = tilesShowMoreThanCover
-    ? drawHomeCardCover(document, renderer)
+    ? await drawHomeCardCover(document, renderer)
     : await coverFromShownTiles(document, renderer, subject.pageId, wait)
   if (cover) {
     await cacheRecentFileCover(path, cover)

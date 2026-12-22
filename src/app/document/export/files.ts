@@ -13,7 +13,7 @@ import { fileName } from '@open-pencil/core/io/file-names'
 import {
   headlessRenderNodes,
   type RasterExportFormat,
-  renderNodesToImage
+  renderNodesToImageAsync
 } from '@open-pencil/core/io/formats/raster'
 import type { ColorProfile, SceneGraph } from '@open-pencil/scene-graph'
 import { isAbortError } from '@open-pencil/std/errors'
@@ -98,7 +98,7 @@ export function createExportTargetActions(editor: Editor, state: EditorState, io
     await editor.renderer?.whenFontsLoaded()
     const renderer = editor.renderer
     if (!renderer?.fontsLoaded) return headlessRenderNodes(editor.graph, ownerPageId, ids, options)
-    return renderNodesToImage(renderer.ck, renderer, editor.graph, ownerPageId, ids, options)
+    return renderNodesToImageAsync(renderer.ck, renderer, editor.graph, ownerPageId, ids, options)
   }
 
   function getSelectionExportTarget(): ExportRequest['target'] {

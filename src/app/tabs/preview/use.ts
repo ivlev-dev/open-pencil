@@ -15,11 +15,18 @@ const PREVIEW_REST_MS = 1000
  */
 export function useTabPreviews(): void {
   const shownDocument = () => (activeTab.value?.kind === 'document' ? activeTab.value.store : null)
+  const warn = (error: unknown) => {
+    console.warn('[Tabs] Could not draw the tab preview', error)
+  }
 
   const { start: refreshOnceRested } = useTimeoutFn(
     () => {
       const store = shownDocument()
-      if (store && refreshTabPreview(store)) refreshOnceRested()
+      if (!store) return
+      void refreshTabPreview(store).then((again) => {
+        if (again) refreshOnceRested()
+        return undefined
+      }, warn)
     },
     PREVIEW_REST_MS,
     { immediate: false }
@@ -37,7 +44,7 @@ export function useTabPreviews(): void {
   watch(
     shownDocument,
     (_, left) => {
-      if (left) refreshTabPreview(left)
+      if (left) void refreshTabPreview(left).catch(warn)
     },
     { flush: 'sync' }
   )

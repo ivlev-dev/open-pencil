@@ -1,19 +1,19 @@
-import { renderNodesToImage } from '@open-pencil/core/io/formats/raster'
+import { renderNodesToImageAsync } from '@open-pencil/core/io/formats/raster'
 
 import type { NodePresentation } from '@/app/ai/attachment/presentation/types'
 import type { ReferencedNode } from '@/app/ai/chat/context'
 import type { EditorStore } from '@/app/editor/active-store'
 
-export function snapshotNode(
+export async function snapshotNode(
   store: EditorStore,
   messageId: string,
   node: ReferencedNode
-): NodePresentation | null {
+): Promise<NodePresentation | null> {
   const renderer = store.renderer
   const liveNode = store.graph.getNode(node.id)
   if (!renderer || !liveNode) return null
   const maxDimension = Math.max(liveNode.width, liveNode.height, 1)
-  const data = renderNodesToImage(
+  const data = await renderNodesToImageAsync(
     renderer.ck,
     renderer,
     store.graph,
@@ -37,12 +37,11 @@ export function snapshotNode(
 }
 
 /** Previews of the layers a message mentions, leaving out any that cannot be drawn. */
-export function snapshotNodes(
+export async function snapshotNodes(
   store: EditorStore,
   messageId: string,
   nodes: readonly ReferencedNode[]
-): NodePresentation[] {
-  return nodes
-    .map((node) => snapshotNode(store, messageId, node))
-    .filter((attachment) => attachment !== null)
+): Promise<NodePresentation[]> {
+  const attachments = await Promise.all(nodes.map((node) => snapshotNode(store, messageId, node)))
+  return attachments.filter((attachment): attachment is NodePresentation => attachment !== null)
 }

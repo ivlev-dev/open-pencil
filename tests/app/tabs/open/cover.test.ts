@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { createEditor, EDIT_VIEW, NO_HOST_RESTRICTIONS } from '@open-pencil/core'
 import { getCanvasKit } from '@open-pencil/core/canvaskit'
 import { BOARD_GRID } from '@open-pencil/core/constants'
-import { renderThumbnail } from '@open-pencil/core/io/formats/raster'
+import { renderThumbnailAsync } from '@open-pencil/core/io/formats/raster'
 import { SceneGraph } from '@open-pencil/scene-graph'
 import { setDocumentThumbnail } from '@open-pencil/scene-graph/thumbnail'
 import { expectDefined } from '@open-pencil/test-support/assert'
@@ -109,20 +109,20 @@ function heldWait() {
 }
 
 describe('cover from the shown canvas', () => {
-  test('reads the tiles of whichever canvas renderer drew the page', () => {
+  test('reads the tiles of whichever canvas renderer drew the page', async () => {
     const { graph, pageId } = squaresGraph()
     const overlays = canvasRenderer(pageId)
     const scene = canvasRenderer(pageId)
     drawTiles(scene, graph)
     const state = { canvasVersion: 1 }
 
-    expect(homeCardCoverFromTiles({ graph, canvasRenderers: [overlays], state })).toBeNull()
+    expect(await homeCardCoverFromTiles({ graph, canvasRenderers: [overlays], state })).toBeNull()
     expect(
-      homeCardCoverFromTiles({ graph, canvasRenderers: [overlays, scene], state })
+      await homeCardCoverFromTiles({ graph, canvasRenderers: [overlays, scene], state })
     ).not.toBeNull()
   })
 
-  test('reads the tiles the editor drew after a change that redraws nothing', () => {
+  test('reads the tiles the editor drew after a change that redraws nothing', async () => {
     const editor = createEditor()
     cleanups.push(() => editor.dispose())
     const pageId = editor.state.currentPageId
@@ -145,41 +145,58 @@ describe('cover from the shown canvas', () => {
       homeCardCoverFromTiles({ graph: editor.graph, canvasRenderers: [scene], state: editor.state })
 
     drawFrames()
-    expect(cover()).not.toBeNull()
+    expect(await cover()).not.toBeNull()
 
     editor.requestRefresh()
     drawFrames()
-    expect(cover()).not.toBeNull()
+    expect(await cover()).not.toBeNull()
   })
 
-  test('gives none for a layer chosen as thumbnail, which is drawn alone', () => {
+  test('gives none for a layer chosen as thumbnail, which is drawn alone', async () => {
     const { document } = openedDocument({ drawn: false })
     chooseFrameAsThumbnail(document.graph, document.state.currentPageId)
     for (const canvas of document.canvasRenderers) {
       drawTiles(canvas, document.graph)
     }
 
-    expect(homeCardCoverFromTiles(document)).toBeNull()
+    expect(await homeCardCoverFromTiles(document)).toBeNull()
   })
 
-  test('draws a board from the scene, without the dot grid its tiles carry', () => {
+  test('draws a board from the scene, without the dot grid its tiles carry', async () => {
     const { document, renderer, pageId } = openedDocument({ drawn: true, board: true })
 
-    const withoutGrid = renderThumbnail(ck, renderer, document.graph, pageId, 800, 450, 'letterbox')
+    const withoutGrid = await renderThumbnailAsync(
+      ck,
+      renderer,
+      document.graph,
+      pageId,
+      800,
+      450,
+      'letterbox'
+    )
 
-    expect(homeCardCoverFromTiles(document)).toBeNull()
-    expect(drawHomeCardCover(document, renderer)).toEqual(expectDefined(withoutGrid, 'board cover'))
+    expect(await homeCardCoverFromTiles(document)).toBeNull()
+    expect(await drawHomeCardCover(document, renderer)).toEqual(
+      expectDefined(withoutGrid, 'board cover')
+    )
   })
 
-  test('draws a layer chosen as thumbnail alone from the scene', () => {
+  test('draws a layer chosen as thumbnail alone from the scene', async () => {
     const { document, renderer, pageId } = openedDocument({ drawn: true })
     const frameId = chooseFrameAsThumbnail(document.graph, pageId)
 
-    const alone = renderThumbnail(ck, renderer, document.graph, pageId, 800, 450, 'letterbox', [
-      frameId
-    ])
+    const alone = await renderThumbnailAsync(
+      ck,
+      renderer,
+      document.graph,
+      pageId,
+      800,
+      450,
+      'letterbox',
+      [frameId]
+    )
 
-    expect(drawHomeCardCover(document, renderer)).toEqual(expectDefined(alone, 'frame cover'))
+    expect(await drawHomeCardCover(document, renderer)).toEqual(expectDefined(alone, 'frame cover'))
   })
 
   test('composes the cover from tiles that hold the page', async () => {

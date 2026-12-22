@@ -51,29 +51,47 @@ function shownTab({ width = 100 }: { width?: number } = {}) {
 }
 
 describe('tab preview of a page', () => {
-  test('waits for the tiles rather than draw the scene, then draws from them', () => {
+  test('waits for the tiles rather than draw the scene, then draws from them', async () => {
     const { store, renderer } = shownTab()
     const fromScene = spyOn(thumbnails, 'drawHomeCardCover')
     cleanups.push(() => fromScene.mockRestore())
 
-    expect(refreshTabPreview(store)).toBe(true)
+    expect(await refreshTabPreview(store)).toBe(true)
     expect(tabPreviewURL(store)).toBeNull()
 
     drawTiles(renderer, store.graph)
-    expect(refreshTabPreview(store)).toBe(false)
+    expect(await refreshTabPreview(store)).toBe(false)
     expect(tabPreviewURL(store)).toStartWith('blob:')
     expect(fromScene).not.toHaveBeenCalled()
   })
 
-  test('draws a page too large for the tiles from the scene', () => {
+  test('draws a page too large for the tiles from the scene', async () => {
     const { store } = shownTab({ width: TOO_WIDE_FOR_TILES })
-    expect(refreshTabPreview(store)).toBe(false)
+    expect(await refreshTabPreview(store)).toBe(false)
     expect(tabPreviewURL(store)).toStartWith('blob:')
   })
 
-  test('does not ask again while another page shows', () => {
+  test('does not ask again while another page shows', async () => {
     const { store, otherPageId } = shownTab()
     store.state.currentPageId = otherPageId
-    expect(refreshTabPreview(store)).toBe(false)
+    expect(await refreshTabPreview(store)).toBe(false)
+  })
+
+  test('drops a cover encoded for a draw another one replaced', async () => {
+    const { store, renderer } = shownTab()
+    drawTiles(renderer, store.graph)
+    const created = spyOn(URL, 'createObjectURL')
+    const revoked = spyOn(URL, 'revokeObjectURL')
+    cleanups.push(() => {
+      created.mockRestore()
+      revoked.mockRestore()
+    })
+
+    const first = refreshTabPreview(store)
+    const second = refreshTabPreview(store)
+    await Promise.all([first, second])
+
+    expect(created).toHaveBeenCalledTimes(1)
+    expect(tabPreviewURL(store)).toStartWith('blob:')
   })
 })

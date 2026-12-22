@@ -6,11 +6,6 @@ import { thumbnailFrame, tilesCanHoldPage } from '@open-pencil/core/io/formats/r
 import { documentThumbnailId } from '@open-pencil/scene-graph/thumbnail'
 
 import type { EditorStore } from '@/app/editor/session'
-import {
-  drawHomeCardCover,
-  homeCardCoverFromTiles,
-  loadRecentFileThumbnail
-} from '@/app/recent-files'
 
 /**
  * A tab's preview: its document's cover as a Home card shows it, drawn while the tab is in front,
@@ -37,6 +32,8 @@ type PreviewDocument = Pick<
 >
 
 const previews = new WeakMap<PreviewDocument, ShallowRef<TabPreview>>()
+/** The latest preview draw asked of each document, so an older one finishing drops its cover. */
+const previewRequests = new WeakMap<PreviewDocument, number>()
 
 function pngURL(bytes: Uint8Array): string {
   return URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }))
@@ -125,12 +122,15 @@ function tilesNeverHoldCover(store: PreviewDocument): boolean {
  * page full of blurs and images: until the tiles hold all of it, or while another page shows, the
  * preview keeps what it has. Only a cover the tiles never hold is drawn from the scene.
  */
-export function refreshTabPreview(store: PreviewDocument): boolean {
+export async function refreshTabPreview(store: PreviewDocument): Promise<boolean> {
   const renderer = store.renderer
   if (!renderer || renderer.isDestroyed()) return true
   const preview = previewOf(store)
   const version = store.state.canvasVersion
   if (!preview || preview.value.version === version) return false
+  const request = (previewRequests.get(store) ?? 0) + 1
+  previewRequests.set(store, request)
+  const document = preview.value.document
   const state = coverState(store)
   // A cover page not loaded yet keeps whatever the preview has, such as the file's own cover.
   if (state === 'pending') return false
@@ -139,9 +139,19 @@ export function refreshTabPreview(store: PreviewDocument): boolean {
     setPreview(preview, { ...preview.value, url: null, version })
     return false
   }
+  const { drawHomeCardCover, homeCardCoverFromTiles } =
+    await import('@/app/recent-files/thumbnails')
   const cover = tilesNeverHoldCover(store)
-    ? drawHomeCardCover(store, renderer)
-    : homeCardCoverFromTiles(store)
+    ? await drawHomeCardCover(store, renderer)
+    : await homeCardCoverFromTiles(store)
+  // Another draw started, another document replaced it or the tab closed while it drew.
+  if (
+    previews.get(store) !== preview ||
+    previewRequests.get(store) !== request ||
+    preview.value.document !== document
+  ) {
+    return false
+  }
   if (!cover) return documentThumbnailSubject(store.graph)?.pageId === store.state.currentPageId
   setPreview(preview, { ...preview.value, url: pngURL(cover), version })
   return false
@@ -156,7 +166,11 @@ export async function loadTabPreview(store: PreviewDocument): Promise<void> {
   const preview = previewOf(store)
   if (!path || !preview || !isBlank(preview)) return
   const { document } = preview.value
-  const bytes = await loadRecentFileThumbnail(path).catch(() => null)
+  const bytes = await (
+    await import('@/app/recent-files/thumbnails')
+  )
+    .loadRecentFileThumbnail(path)
+    .catch(() => null)
   // Drawn meanwhile, the document's own cover wins over the file's; replaced by another document
   // or closed, it keeps nothing.
   const stillWanted =

@@ -1,6 +1,6 @@
 import { markRaw, shallowRef } from 'vue'
 
-import { fittedLayerRenderer, renderNodesToImage } from '@open-pencil/core/io/formats/raster'
+import { fittedLayerRenderer, renderNodesToImageAsync } from '@open-pencil/core/io/formats/raster'
 import {
   bindLibraryRevision,
   materializeLibraryAsset,
@@ -71,7 +71,10 @@ function libraryThumbnailRenderer(editor: EditorStore): LibraryThumbnailRenderer
   if (!renderer) return undefined
   return fittedLayerRenderer(
     (graph, pageId, nodeIds, { scale }) =>
-      renderNodesToImage(renderer.ck, renderer, graph, pageId, nodeIds, { scale, format: 'PNG' }),
+      renderNodesToImageAsync(renderer.ck, renderer, graph, pageId, nodeIds, {
+        scale,
+        format: 'PNG'
+      }),
     LIBRARY_THUMBNAIL_SIZE
   )
 }
