@@ -13,6 +13,20 @@ export component QuestionDialog inherits Rectangle {
     visible: AppState.question-open;
     background: transparent;
 
+    dialog-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        init => { dialog-focus.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                AppActions.question-answer-cancel();
+                return accept;
+            }
+            return reject;
+        }
+
     // Block interaction with the editor underneath.
     TouchArea {
         clicked => {}
@@ -259,5 +273,6 @@ export component QuestionDialog inherits Rectangle {
                 }
             }
         }
+    }
     }
 }

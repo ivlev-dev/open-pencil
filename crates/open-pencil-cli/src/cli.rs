@@ -26,11 +26,11 @@ pub enum Command {
     Info(InfoArgs),
     /// Print the layer tree of a document.
     Tree(TreeArgs),
-    /// Export a document as PNG, FIG, JAM, or DECK.
+    /// Export a document as PNG, SVG, FIG, JAM, or DECK.
     Export(ExportArgs),
     /// Render a document page or node to PNG.
     Render(RenderArgs),
-    /// Convert between FIG, JAM, and DECK documents.
+    /// Convert between FIG, JAM, DECK, and SVG documents.
     Convert(ConvertArgs),
     /// List available headless tools.
     Tools(ToolsArgs),
@@ -73,6 +73,8 @@ pub enum DocumentFormatArg {
     Jam,
     /// Slides deck archive.
     Deck,
+    /// SVG document.
+    Svg,
 }
 
 /// Output formats for `export`.
@@ -86,6 +88,8 @@ pub enum ExportFormatArg {
     Jam,
     /// Slides deck archive.
     Deck,
+    /// SVG document.
+    Svg,
 }
 
 /// Arguments for `export`.
@@ -99,7 +103,7 @@ pub struct ExportArgs {
     /// Output path, or `-` for stdout.
     #[arg(long, short)]
     pub output: String,
-    /// Page id, zero-based index, or exact name for PNG export.
+    /// Page id, zero-based index, or exact name for PNG and SVG export.
     #[arg(long)]
     pub page: Option<String>,
     /// Device pixel scale for PNG export.
@@ -108,9 +112,12 @@ pub struct ExportArgs {
     /// Node id whose bounds define the PNG viewport.
     #[arg(long)]
     pub node: Option<String>,
-    /// PNG background color (`#rrggbb`, `#rrggbbaa`, or `transparent`).
+    /// PNG background color or SVG background fill (`#rrggbb`, `#rrggbbaa`, or `transparent`).
     #[arg(long)]
     pub background: Option<String>,
+    /// Padding in logical pixels around the SVG output bounds.
+    #[arg(long, default_value_t = 0.0)]
+    pub padding: f32,
 }
 
 /// Arguments for `render`.

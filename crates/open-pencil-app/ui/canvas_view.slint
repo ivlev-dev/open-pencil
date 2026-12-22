@@ -24,6 +24,7 @@ export component CanvasView inherits Rectangle {
     in property <float> selection-y: 0;
     in property <float> selection-w: 0;
     in property <float> selection-h: 0;
+    in property <angle> selection-rotation: 0deg;
     in property <bool> marquee-active: false;
     in property <float> marquee-x: 0;
     in property <float> marquee-y: 0;
@@ -98,7 +99,7 @@ export component CanvasView inherits Rectangle {
         }
     }
 
-    // Selection highlight for the primary selected node.
+    // Selection highlight for the primary selected node (rotated around its center).
     if root.selection-active : Rectangle {
         x: root.selection-x * 1px;
         y: root.selection-y * 1px;
@@ -107,6 +108,7 @@ export component CanvasView inherits Rectangle {
         background: transparent;
         border-width: 2px;
         border-color: #4f8df7;
+        transform-rotation: root.selection-rotation;
     }
 
     // Marquee selection or shape-creation drag preview.

@@ -11,6 +11,7 @@ import {
     DocKind,
     ElicitationFieldItem,
     ElicitationOptionItem,
+    FillKind,
     LayerItem,
     PageItem,
     ProjectItem,
@@ -78,11 +79,36 @@ export global AppState {
     in-out property <string> selection-opacity-edit: "100";
     in-out property <string> selection-fill-edit: "";
     in property <color> selection-fill-swatch: #00000000;
+    in property <FillKind> selection-fill-kind: FillKind.solid;
+    in property <bool> selection-stroke-enabled: false;
+    in property <color> selection-stroke-swatch: #00000000;
+    in-out property <string> selection-stroke-color-edit: "";
+    in-out property <string> selection-stroke-width-edit: "";
+    in-out property <string> selection-gradient-stop1-color-edit: "";
+    in-out property <string> selection-gradient-stop1-position-edit: "0";
+    in property <color> selection-gradient-stop1-swatch: #00000000;
+    in-out property <string> selection-gradient-stop2-color-edit: "";
+    in-out property <string> selection-gradient-stop2-position-edit: "100";
+    in property <color> selection-gradient-stop2-swatch: #00000000;
+    in property <bool> selection-gradient-stop3-enabled: false;
+    in-out property <string> selection-gradient-stop3-color-edit: "";
+    in-out property <string> selection-gradient-stop3-position-edit: "100";
+    in property <color> selection-gradient-stop3-swatch: #00000000;
+    in-out property <string> selection-gradient-angle-edit: "0";
+    in-out property <string> selection-gradient-center-x-edit: "50";
+    in-out property <string> selection-gradient-center-y-edit: "50";
+    in-out property <string> selection-gradient-radius-edit: "";
     in property <bool> selection-supports-radius: true;
     in-out property <string> selection-corner-radius-edit: "";
     in-out property <string> selection-rotation-edit: "";
     in property <bool> selection-has-text: false;
     in-out property <string> selection-text-edit: "";
+    in-out property <string> selection-text-size-edit: "16";
+    in-out property <string> selection-text-weight-edit: "400";
+    in property <int> selection-text-weight: 400;
+    in property <string> selection-text-family: "Inter";
+    in property <string> selection-text-align: "Left";
+    in property <string> selection-text-line-height: "Auto";
 
     // --- Canvas overlays and active tool feedback ---
     in property <string> tool-hint: "";
@@ -92,6 +118,7 @@ export global AppState {
     in property <float> selection-overlay-y: 0;
     in property <float> selection-overlay-w: 0;
     in property <float> selection-overlay-h: 0;
+    in property <angle> selection-overlay-rotation: 0deg;
     in property <bool> marquee-active: false;
     in property <float> marquee-x: 0;
     in property <float> marquee-y: 0;
@@ -148,6 +175,7 @@ export global AppActions {
     callback duplicate-selection();
     callback delete-selection();
     callback select-all-nodes();
+    callback select-none();
     callback zoom-in();
     callback zoom-out();
     callback fit-view();
@@ -159,9 +187,19 @@ export global AppActions {
     callback set-selected-size(w: string, h: string);
     callback set-selected-opacity(value: string);
     callback set-selected-fill(hex: string);
+    callback set-selected-fill-kind(kind: FillKind);
+    callback set-selected-gradient-stop(index: int, color-hex: string, position: string);
+    callback set-selected-gradient-stop-enabled(index: int, enabled: bool);
+    callback set-selected-gradient-angle(value: string);
+    callback set-selected-gradient-center(x: string, y: string);
+    callback set-selected-gradient-radius(value: string);
+    callback set-selected-stroke-enabled(enabled: bool);
+    callback set-selected-stroke-color(hex: string);
+    callback set-selected-stroke-width(value: string);
     callback set-selected-corner-radius(value: string);
     callback set-selected-rotation(value: string);
     callback set-selected-text(text: string);
+    callback set-selected-text-style(size: string, weight: string);
     callback toggle-selected-visible();
     callback toggle-selected-locked();
     callback group-selection();

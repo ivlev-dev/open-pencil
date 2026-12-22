@@ -77,6 +77,12 @@ pub enum IoError {
     /// A node field cannot be represented in the target format.
     #[error("invalid document value: {0}")]
     InvalidValue(&'static str),
+    /// SVG markup is malformed or cannot be converted safely.
+    #[error("invalid SVG: {0}")]
+    InvalidSvg(&'static str),
+    /// SVG markup uses active content or external references that are forbidden.
+    #[error("unsafe SVG content: {0}")]
+    UnsafeSvg(&'static str),
     /// A stream could not be read.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),

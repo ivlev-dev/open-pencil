@@ -1,8 +1,8 @@
 # open-pencil-io
 
-Document formats and IO for the OpenPencil rewrite. This stage converts the canonical
-`.fig`/`.jam`/`.deck` archive family between bytes and `open-pencil-graph::Document`, and rejects
-other formats explicitly until their readers/writers are added.
+Document formats and IO for the OpenPencil rewrite. Converts the canonical `.fig`/`.jam`/`.deck`
+archive family and standalone `.svg` documents between bytes and `open-pencil-graph::Document`.
+Other formats are rejected explicitly until their readers/writers are added.
 
 ## Public API
 
@@ -21,23 +21,29 @@ let deck = registry.write_document_as(&document, DocumentFormat::Deck)?;
 Free functions:
 
 - `read_document(bytes)`, `read_document_with_limits(bytes, limits)`,
-  `from_fig_bytes`, `from_fig_bytes_with_limits`
+  `from_fig_bytes`, `from_fig_bytes_with_limits` (detect `.fig`/`.jam`/`.deck`/`.svg`)
 - `read_document_with_format(bytes, format)`,
   `read_document_with_format_and_limits(bytes, format, limits)`
 - `write_document(&document)`, `write_document_with_limits(&document, limits)`,
   `to_fig_bytes`, `to_fig_bytes_as(&document, format)`
+- `export_svg(&document, &SvgExportOptions)`,
+  `export_svg_with_limits(&document, &options, limits)`; `write_document_as` /
+  `IoRegistry::write_document_as` accept `DocumentFormat::Svg`
+- `SvgExportOptions` (`page`: `SvgPageSelector::{Id, Index, Name}`, `bounds`, `padding`,
+  `background`) and `SvgPageSelector`
 - `fig_archive_to_document(&archive)`, `fig_archive_to_document_with_limits`,
   `document_to_fig_archive(&document)`, `document_to_fig_archive_with_limits`
 - `DocumentFormat` (`FigFormat` alias): `from_path`, `from_extension`, `detect`, `extension`,
-  `fig_kind`, `document_kind`, `is_supported`
+  `fig_kind`, `document_kind`, `is_supported` (`Fig`, `Jam`, `Deck`, `Svg`)
 - `IORegistry`: `read_document`, `read_document_with_format`, `read_reader`,
   `read_path_bytes`, `write_document`, `write_document_as`, `write_archive`, `write_archive_as`
 - `IoLimits`: configurable input/output/decompressed-size, asset, node, page, depth, string,
-  style-entry, plugin-entry, and record budgets
-- `IoError` (`IOError` alias): typed `thiserror` errors; no document contents are embedded
+  style-entry, plugin-entry, record, and SVG element/depth/attribute budgets
+- `IoError` (`IOError` alias): typed `thiserror` errors (`InvalidSvg`, `UnsafeSvg`, limits, …); no
+  document contents are embedded
 
-Unsupported formats (`.pen`, `.sketch`, `.drawio`, `.svg`, `.pdf`, `.pptx`, `.lottie`, `.html`,
-`.md`, …) are detected by extension or magic and return `IoError::UnsupportedFormat(format)`.
+Unsupported formats (`.pen`, `.sketch`, `.drawio`, `.pdf`, `.pptx`, `.lottie`, `.html`, `.md`, …)
+are detected by extension or magic and return `IoError::UnsupportedFormat(format)`.
 
 ## What is converted into `Document`
 
@@ -95,10 +101,74 @@ and oversized payloads fail with typed errors; non-finite geometry and out-of-ra
 are sanitized to valid defaults so an untrusted file never produces an invalid document. No
 production code panics, unwraps, or uses `unsafe`.
 
+## SVG
+
+### Export
+
+`export_svg` exports one page (first page by default, or selected by id, index, or name) as a
+standalone UTF-8 XML/SVG document with `width`, `height`, and `viewBox`. Bounds default to visible
+top-level content, or an explicit `bounds`; `padding` expands them, and `background` adds an opaque
+or translucent backdrop rectangle. Output is deterministic with sequential `grad-N`, `clip-N`,
+`filter-N` ids and escaped names, text, attributes, and path data.
+
+Supported node output:
+- containers (`frame`, `group`, `section`, `component`, `component set`, `instance`, `slide`,
+  `sticky`, `shape with text`) render background fills/strokes and children inside `<g>` with
+  `translate`/`rotate`, opacity, blend-mode style, `clipPath` for `clip_content`, and filters;
+- `rectangle`/rounded rectangles (`<rect rx>` or a per-corner path), `ellipse`, `line`, regular
+  `polygon`, `star` (generated `<polygon>`), `vector` (stored imported SVG path from plugin data, or
+  bounds `<rect>` fallback), and `text` (`<text>` with font family/size/weight/style, anchor,
+  letter spacing, fill, multiple lines as `<tspan>`);
+- solid, linear, and radial paints in `<defs>` with stops, stop opacity, and fill/stroke opacity;
+  image paints export the renderer's neutral placeholder;
+- strokes: width, paint, opacity, dash array, line cap, and line join;
+- effects: drop shadow and layer blur as SVG filters; inner shadow and background blur are omitted.
+
+### Import
+
+`read_document`, `read_document_with_limits`, `read_document_with_format(..., Svg)`,
+`IoRegistry`, and path/extension detection accept SVG. The result is a `Design` document with one
+`Canvas` page and one top-level `Frame` sized from `width`/`height`/`viewBox` (with basic
+`preserveAspectRatio` meet/slice/none handling). Supported elements and attributes:
+- `g`/`a`/`switch`/nested `svg` (group nodes preserve opacity; transforms — `translate`, `scale`,
+  `rotate`, `matrix`, `skewX`, `skewY` — are baked into leaves), `use` with local `#id` targets;
+- `rect` (`rx`/`ry`), `circle`, `ellipse`, `line`, `polyline`, `polygon`, and `path`
+  (`M/L/H/V/C/S/Q/T/A/Z`, relative and absolute, arcs converted to cubic curves);
+- `text` with `x`/`y`/`font-family`/`font-size`/`font-weight`/`font-style`/`text-anchor`, basic
+  `<tspan>` lines, and fill;
+- presentation attributes and inline `style` declarations: hex/`rgb()`/`rgba()`/common named
+  colors/`currentColor`, `fill-opacity`/`stroke-opacity`/`opacity`, stroke width/cap/join/dash,
+  `fill-rule`, `visibility`/`display`;
+- `linearGradient`/`radialGradient` (`objectBoundingBox` and `userSpaceOnUse`, local `href`
+  inheritance, `gradientTransform`, stop color/opacity) referenced through `url(#id)`.
+
+Imported `polyline`/`polygon`/`path` elements become `Vector` nodes with tight bounds, a normalized
+node-local SVG path in `PluginData["svg.path"]` (plus `"svg.fill_rule"` when even-odd), and
+`SourceMetadata` with `format = "svg"` and the source tag; the SVG exporter writes that path back.
+The built-in CPU renderer currently draws vector nodes as their bounds rectangle, so raster
+rendering of paths remains approximate until a vector-network path pass exists.
+
+Safety: SVG XML is parsed with `roxmltree` with DTDs disabled (no entity expansion or external
+entities); `<script>`, `<foreignObject>`, `<iframe>`, `<object>`, `<embed>`, event attributes,
+non-local `href`/`url(...)` references, and `javascript:`/`vbscript:` URLs are rejected with
+`IoError::UnsafeSvg`. Limits bound input bytes, element count, nesting depth, attributes per
+element, string/attribute bytes, path segments, and created nodes. Malformed XML fails with
+`IoError::InvalidSvg`; malformed path data is ignored without panicking. No network or filesystem
+access happens during parsing.
+
+SVG import limitations: CSS `<style>` stylesheets are not evaluated, `clipPath`/mask/clip-path,
+markers, patterns, raster `<image>`, filters, and animations are ignored; `vector` nodes are not
+full vector networks; `stroke-align` is centered; text shaping/metrics are estimated; radial
+gradients on non-square boxes are approximated as circles; skew/non-uniform transforms on
+rectangles/ellipses fall back to axis-aligned bounds (paths and lines keep exact affine geometry).
+
 ## Known limitations
 
-- Not yet implemented formats (`.pen`, `.sketch`, `.drawio`, SVG/PDF/PPTX/Lottie/HTML/Markdown)
+- Not yet implemented formats (`.pen`, `.sketch`, `.drawio`, PDF/PPTX/Lottie/HTML/Markdown)
   return `UnsupportedFormat`.
+- SVG export uses centered strokes for all `StrokeAlign` values and approximates gradients without
+  preserving the original gradient transform matrix; SVG import wraps exported node groups so a
+  repeated export/import can add group nodes while keeping visual structure.
 - Graph model has no skew, horizontal/vertical flip, vector network, layout grids, variables,
   constraints, prototype/motion or slide transitions; those fields are not exposed as typed graph
   fields, but are preserved verbatim in `SourceMetadata.raw` and written back when the node is not
@@ -107,7 +177,8 @@ production code panics, unwraps, or uses `unsafe`.
   noise, custom shader, emoji) are omitted from the typed `fills`/`strokes` list; they still survive
   in the preserved raw record as long as fills/strokes are not edited.
 - Effects other than shadows and blurs (glass, noise, texture, repeat, custom) are omitted from
-  typed `effects` and preserved raw the same way.
+  typed `effects` and preserved raw the same way. SVG export renders drop shadows and layer blurs
+  as filters and omits inner shadows and background blurs.
 - Text ranges/style runs, list/paragraph spacing, text cases/decorations and derived glyph layout
   are preserved in the raw record when the text is unchanged; editing a text payload rewrites the
   basic payload and drops saved derived glyph data. Letter-spacing/line-height percentages are

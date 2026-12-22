@@ -73,6 +73,8 @@ mod tests {
         let info = run(&["info"]);
         assert!(info.status.success());
         assert!(stdout_text(&info).contains("protocol_version"));
+        let formats = value["document_formats"].as_array().unwrap();
+        assert!(formats.iter().any(|format| format == "svg"));
     }
 
     #[test]
@@ -142,6 +144,119 @@ mod tests {
         );
         assert!(stdout_png.stdout.starts_with(&PNG_SIGNATURE));
         assert!(stderr_text(&stdout_png).is_empty());
+    }
+
+    #[test]
+    fn export_convert_render_and_tree_support_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = fixture_str("slots.fig");
+        let svg_out = dir.path().join("slots.svg");
+        let exported = run(&[
+            "export",
+            &input,
+            "--format",
+            "svg",
+            "--output",
+            svg_out.to_str().unwrap(),
+            "--page",
+            "0",
+            "--padding",
+            "4",
+        ]);
+        assert!(
+            exported.status.success(),
+            "stderr: {}",
+            stderr_text(&exported)
+        );
+        assert!(stdout_text(&exported).is_empty());
+        let svg_bytes = std::fs::read(&svg_out).unwrap();
+        let svg_text = String::from_utf8(svg_bytes.clone()).unwrap();
+        assert!(svg_text.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>"));
+        assert!(svg_text.contains("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(svg_text.contains("viewBox="));
+        let roundtrip = read_document(&svg_bytes).expect("exported SVG imports");
+        assert!(roundtrip.node_count() > 1);
+
+        let stdout_svg = run(&["export", &input, "--format", "svg", "--output", "-"]);
+        assert!(
+            stdout_svg.status.success(),
+            "stderr: {}",
+            stderr_text(&stdout_svg)
+        );
+        assert!(stdout_svg.stdout.starts_with(b"<?xml"));
+
+        let svg_input = dir.path().join("inline.svg");
+        std::fs::write(
+            &svg_input,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+  <rect id="Box" x="10" y="10" width="100" height="60" rx="8" fill="#ff0000" stroke="#0000ff" stroke-width="2"/>
+  <text x="20" y="40" font-size="14" fill="#ffffff">Hi</text>
+</svg>"##,
+        )
+        .unwrap();
+        let svg_input_str = svg_input.to_string_lossy().into_owned();
+
+        let tree = run(&["tree", &svg_input_str, "--json"]);
+        assert!(tree.status.success(), "stderr: {}", stderr_text(&tree));
+        let tree_value: Value = serde_json::from_str(&stdout_text(&tree)).unwrap();
+        assert!(tree_value["node_count"].as_u64().unwrap() > 1);
+        assert_eq!(tree_value["tree"]["kind"], "canvas");
+
+        let fig_out = dir.path().join("from-svg.fig");
+        let converted = run(&[
+            "convert",
+            &svg_input_str,
+            "--output",
+            fig_out.to_str().unwrap(),
+        ]);
+        assert!(
+            converted.status.success(),
+            "stderr: {}",
+            stderr_text(&converted)
+        );
+        let fig_doc = read_document(&std::fs::read(&fig_out).unwrap()).unwrap();
+        assert_eq!(fig_doc.kind(), DocumentKind::Design);
+        assert!(fig_doc.node_count() > 1);
+        assert!(fig_doc.nodes().any(|node| node.name.as_str() == "Box"));
+
+        let png_out = dir.path().join("svg.png");
+        let png = run(&[
+            "export",
+            &svg_input_str,
+            "--format",
+            "png",
+            "--output",
+            png_out.to_str().unwrap(),
+        ]);
+        assert!(png.status.success(), "stderr: {}", stderr_text(&png));
+        let (width, height) = png_dimensions(&std::fs::read(&png_out).unwrap());
+        assert_eq!((width, height), (120, 80));
+
+        let render_out = dir.path().join("svg-render.png");
+        let render = run(&[
+            "render",
+            &svg_input_str,
+            "--output",
+            render_out.to_str().unwrap(),
+        ]);
+        assert!(render.status.success(), "stderr: {}", stderr_text(&render));
+        let (width, height) = png_dimensions(&std::fs::read(&render_out).unwrap());
+        assert!(width > 0 && height > 0);
+
+        let converted_svg = dir.path().join("converted.svg");
+        let convert_to_svg = run(&[
+            "convert",
+            &input,
+            "--output",
+            converted_svg.to_str().unwrap(),
+        ]);
+        assert!(
+            convert_to_svg.status.success(),
+            "stderr: {}",
+            stderr_text(&convert_to_svg)
+        );
+        let converted_text = std::fs::read_to_string(&converted_svg).unwrap();
+        assert!(converted_text.contains("<svg"));
     }
 
     #[test]

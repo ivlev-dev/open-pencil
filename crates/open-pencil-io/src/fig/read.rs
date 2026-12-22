@@ -311,6 +311,7 @@ pub(crate) fn fig_archive_to_document(
         pages: page_ids,
         slots,
         revision: 0,
+        ..Default::default()
     };
     Ok(Document::from_snapshot(snapshot)?)
 }

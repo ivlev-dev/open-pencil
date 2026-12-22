@@ -460,6 +460,72 @@ fn import_and_export_document_roundtrip() {
 }
 
 #[test]
+fn import_and_export_svg_document() {
+    let registry = registry();
+    let output_dir = tempfile::tempdir().unwrap();
+    let svg_path = output_dir.path().join("input.svg");
+    std::fs::write(
+        &svg_path,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60">
+  <rect id="Card" x="5" y="6" width="40" height="20" fill="#ff0000"/>
+  <circle id="Dot" cx="70" cy="30" r="8" fill="#00ff00"/>
+</svg>"##,
+    )
+    .unwrap();
+    let mut context = ToolContext::new(DocumentKind::Design);
+    let imported = run(
+        &registry,
+        &mut context,
+        "import_document",
+        json!({"path": svg_path.to_string_lossy()}),
+    );
+    assert_eq!(imported["kind"], "design");
+    assert!(imported["node_count"].as_u64().unwrap() > 2);
+    assert_eq!(imported["page_count"], 1);
+
+    let svg_out = output_dir.path().join("out.svg");
+    let exported = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": svg_out.to_string_lossy()}),
+    );
+    assert_eq!(exported["format"], "svg");
+    assert_eq!(exported["kind"], "svg");
+    assert!(exported["bytes"].as_u64().unwrap() > 0);
+    let svg_text = std::fs::read_to_string(&svg_out).unwrap();
+    assert!(svg_text.contains("<svg"));
+    assert!(svg_text.contains("Card"));
+    let svg_bytes = std::fs::read(&svg_out).unwrap();
+    let reimported = read_document(&svg_bytes).unwrap();
+    assert!(reimported.node_count() > 2);
+
+    let explicit_out = output_dir.path().join("explicit.out");
+    let explicit = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": explicit_out.to_string_lossy(), "format": "svg"}),
+    );
+    assert_eq!(explicit["format"], "svg");
+    assert!(explicit_out.exists());
+
+    let fig_out = output_dir.path().join("out.fig");
+    let fig = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": fig_out.to_string_lossy(), "format": "fig"}),
+    );
+    assert_eq!(fig["format"], "fig");
+    let fig_doc = read_document(&std::fs::read(&fig_out).unwrap()).unwrap();
+    assert_eq!(
+        fig_doc.node_count(),
+        usize::try_from(imported["node_count"].as_u64().unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn apply_layout_computes_geometry_and_is_undoable() {
     let registry = registry();
     let mut context = ToolContext::new(DocumentKind::Design);

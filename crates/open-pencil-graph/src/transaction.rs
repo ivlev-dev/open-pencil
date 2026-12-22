@@ -79,10 +79,96 @@ impl<'a> Transaction<'a> {
         if before == after {
             return Ok(());
         }
+        let captured = after.clone();
         self.changes.push(Change::Field(FieldChange {
             node: id,
             before,
             after,
+        }));
+        self.record_instance_override(id, &captured)
+    }
+
+    pub(crate) fn record_raw_field(
+        &mut self,
+        id: NodeId,
+        before: NodeField,
+        after: NodeField,
+    ) -> Result<(), DocumentError> {
+        if before == after {
+            return Ok(());
+        }
+        self.changes.push(Change::Field(FieldChange {
+            node: id,
+            before,
+            after,
+        }));
+        Ok(())
+    }
+
+    fn record_instance_override(
+        &mut self,
+        id: NodeId,
+        field: &NodeField,
+    ) -> Result<(), DocumentError> {
+        let Some(start_node) = self.doc.get(id) else {
+            return Ok(());
+        };
+        let source = match start_node.source_id {
+            Some(source) => source,
+            None if start_node.kind == NodeKind::Instance => match start_node.component_id {
+                Some(component) => component,
+                None => return Ok(()),
+            },
+            None => return Ok(()),
+        };
+        let mut current = id;
+        let mut instance_id = if start_node.kind == NodeKind::Instance {
+            Some(id)
+        } else {
+            None
+        };
+        let mut steps = 0usize;
+        let limit = self.doc.node_count();
+        while instance_id.is_none() {
+            let Some(node) = self.doc.get(current) else {
+                break;
+            };
+            let Some(parent) = node.parent else {
+                break;
+            };
+            if steps >= limit {
+                break;
+            }
+            steps += 1;
+            current = parent;
+            if self
+                .doc
+                .get(current)
+                .is_some_and(|node| node.kind == NodeKind::Instance)
+            {
+                instance_id = Some(current);
+            }
+        }
+        let Some(instance_id) = instance_id else {
+            return Ok(());
+        };
+        let Some(instance) = self.doc.get(instance_id).cloned() else {
+            return Ok(());
+        };
+        let before = instance.instance_overrides.clone();
+        let mut after = before.clone();
+        let entry = after.entry(source).or_default();
+        if !entry.capture_field(field) {
+            return Ok(());
+        }
+        if after == before {
+            return Ok(());
+        }
+        self.doc.node_mut(instance_id)?.instance_overrides = after.clone();
+        self.changes.push(Change::Field(FieldChange {
+            node: instance_id,
+            before: NodeField::InstanceOverrides(before),
+            after: NodeField::InstanceOverrides(after),
         }));
         Ok(())
     }

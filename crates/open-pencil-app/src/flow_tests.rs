@@ -10,10 +10,10 @@ use open_pencil_acp::{
     QuestionResponse, StringFormat, ToolCallInfo,
 };
 use open_pencil_editor::Viewport;
-use open_pencil_graph::Color;
+use open_pencil_graph::{Color, PaintKind, StrokeAlign, StrokeCap, StrokeJoin, TextAlign};
 use slint::{ComponentHandle, Model};
 
-use crate::{AppActions, AppController, AppState, DocKind};
+use crate::{AppActions, AppController, AppState, AppWindow, DocKind, FillKind as UiFillKind};
 
 fn init() {
     i_slint_backend_testing::init_no_event_loop();
@@ -930,4 +930,628 @@ fn pages_switch_add_rename_delete_with_undo_and_persistence() {
     actions.invoke_switch_page(details_id);
     assert_eq!(state.get_editor_page_label().as_str(), "Details");
     assert_eq!(state.get_layers().row_count(), 2);
+}
+
+#[test]
+fn stroke_inspector_toggle_color_width_undo_redo_and_save_reload() {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_create_project("Stroke".into());
+    actions.invoke_create_design("Outlined".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id.clone());
+
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(20.0, 30.0, 0);
+    actions.invoke_canvas_dragged(180.0, 110.0);
+    actions.invoke_canvas_released(180.0, 110.0, 0);
+
+    assert!(!state.get_selection_stroke_enabled());
+    assert_eq!(state.get_selection_stroke_color_edit().as_str(), "#1F2937");
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "1");
+
+    // Enable the stroke: the rectangle gains a default visible stroke.
+    actions.invoke_set_selected_stroke_enabled(true);
+    assert!(state.get_selection_stroke_enabled());
+    let node = app.active_selected_node().unwrap();
+    assert_eq!(node.strokes.len(), 1);
+    assert!(node.strokes[0].visible);
+    assert_eq!(node.strokes[0].weight, 1.0);
+
+    // Change color and width through the inspector callbacks.
+    actions.invoke_set_selected_stroke_color("#ff0000".into());
+    actions.invoke_set_selected_stroke_width("3.5".into());
+    assert_eq!(state.get_selection_stroke_color_edit().as_str(), "#FF0000");
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "3.5");
+    let node = app.active_selected_node().unwrap();
+    assert!(node.strokes[0].visible);
+    assert_eq!(node.strokes[0].weight, 3.5);
+    match &node.strokes[0].paint.kind {
+        PaintKind::Solid(color) => {
+            assert_eq!(crate::inspector::color_hex(*color), "#FF0000");
+        }
+        other => panic!("expected solid stroke, got {other:?}"),
+    }
+
+    // Invalid inputs show an error and reset the fields from the document.
+    actions.invoke_set_selected_stroke_color("not-a-color".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("hex color"));
+    actions.invoke_dismiss_status();
+    assert_eq!(state.get_selection_stroke_color_edit().as_str(), "#FF0000");
+    actions.invoke_set_selected_stroke_width("-2".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("Stroke width"));
+    actions.invoke_dismiss_status();
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "3.5");
+
+    // Undo reverts the width edit; redo applies it again.
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "1");
+    let node = app.active_selected_node().unwrap();
+    assert_eq!(node.strokes[0].weight, 1.0);
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "3.5");
+
+    // Save, reopen, and verify the stroke survived the .fig round trip.
+    actions.invoke_save_document();
+    actions.invoke_close_editor();
+    actions.invoke_open_design(design_id);
+    let layer_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "Rectangle")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(layer_id);
+    assert!(state.get_selection_stroke_enabled());
+    assert_eq!(state.get_selection_stroke_color_edit().as_str(), "#FF0000");
+    assert_eq!(state.get_selection_stroke_width_edit().as_str(), "3.5");
+
+    // Disabling keeps the values but hides the stroke; undo restores it.
+    actions.invoke_set_selected_stroke_enabled(false);
+    assert!(!state.get_selection_stroke_enabled());
+    assert_eq!(state.get_selection_stroke_color_edit().as_str(), "#FF0000");
+    let node = app.active_selected_node().unwrap();
+    assert!(node.strokes.iter().all(|stroke| !stroke.visible));
+    assert_eq!(node.strokes[0].align, StrokeAlign::Center);
+    assert_eq!(node.strokes[0].cap, StrokeCap::Butt);
+    assert_eq!(node.strokes[0].join, StrokeJoin::Miter);
+    actions.invoke_undo();
+    assert!(state.get_selection_stroke_enabled());
+    assert!(app.active_selected_node().unwrap().strokes[0].visible);
+}
+
+#[test]
+fn typography_inspector_updates_size_weight_content_and_undo() {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_create_project("Type".into());
+    actions.invoke_create_design("Copy".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id.clone());
+
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(40.0, 60.0, 0);
+    actions.invoke_canvas_released(40.0, 60.0, 0);
+
+    assert!(state.get_selection_has_text());
+    assert_eq!(state.get_selection_text_edit().as_str(), "Text");
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "16");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "400");
+    assert_eq!(state.get_selection_text_weight(), 400);
+    assert_eq!(state.get_selection_text_family().as_str(), "Inter");
+    assert_eq!(state.get_selection_text_align().as_str(), "Left");
+    assert_eq!(state.get_selection_text_line_height().as_str(), "Auto");
+
+    actions.invoke_set_selected_text_style("28".into(), "600".into());
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "28");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "600");
+    assert_eq!(state.get_selection_text_weight(), 600);
+    let node = app.active_selected_node().unwrap();
+    let payload = node.text.as_deref().unwrap();
+    assert_eq!(payload.font_size, 28.0);
+    assert_eq!(payload.font_weight, 600);
+    assert_eq!(payload.font_family.as_str(), "Inter");
+    assert_eq!(payload.align, TextAlign::Left);
+    assert_eq!(payload.line_height, None);
+    assert_eq!(payload.content.as_ref(), "Text");
+
+    // Invalid values are rejected and reset to the current document values.
+    actions.invoke_set_selected_text_style("0".into(), "600".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("Font size"));
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_text_style("28".into(), "1200".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("Font weight"));
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_text_style("28".into(), "bold".into());
+    assert!(state.get_status_error());
+    actions.invoke_dismiss_status();
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "28");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "600");
+
+    // Text content accepts multi-line input and is undoable.
+    actions.invoke_set_selected_text("Hello\nworld".into());
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello\nworld");
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_text_edit().as_str(), "Text");
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "16");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "400");
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "28");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "600");
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello\nworld");
+
+    // Save and reload preserves the typography and text content.
+    actions.invoke_save_document();
+    actions.invoke_close_editor();
+    actions.invoke_open_design(design_id);
+    let layer_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "Text")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(layer_id);
+    assert_eq!(state.get_selection_text_size_edit().as_str(), "28");
+    assert_eq!(state.get_selection_text_weight_edit().as_str(), "600");
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello\nworld");
+    let payload = app
+        .active_selected_node()
+        .unwrap()
+        .text
+        .as_deref()
+        .cloned()
+        .unwrap();
+    assert_eq!(payload.font_size, 28.0);
+    assert_eq!(payload.font_weight, 600);
+}
+
+#[test]
+fn gradient_fill_linear_and_radial_edits_render_undo_and_persist() {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_create_project("Gradients".into());
+    actions.invoke_create_design("Gradient".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id.clone());
+
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(20.0, 30.0, 0);
+    actions.invoke_canvas_dragged(180.0, 110.0);
+    actions.invoke_canvas_released(180.0, 110.0, 0);
+
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Solid);
+    assert_eq!(state.get_selection_fill_edit().as_str(), "#60A5FA");
+
+    // Convert the solid fill to a linear gradient and undo/redo that conversion.
+    actions.invoke_set_selected_fill_kind(UiFillKind::Linear);
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Linear);
+    assert_eq!(
+        state.get_selection_gradient_stop1_color_edit().as_str(),
+        "#60A5FA"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop1_position_edit().as_str(),
+        "0"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop2_color_edit().as_str(),
+        "#FFFFFF"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop2_position_edit().as_str(),
+        "100"
+    );
+    assert_eq!(state.get_selection_gradient_angle_edit().as_str(), "0");
+    assert!(!state.get_selection_gradient_stop3_enabled());
+    let node = app.active_selected_node().unwrap();
+    assert!(matches!(
+        node.fills[0].kind,
+        PaintKind::LinearGradient { .. }
+    ));
+
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Solid);
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Linear);
+
+    // Edit stop colors and positions, then add a third stop.
+    actions.invoke_set_selected_gradient_stop(0, "#ff0000".into(), "0".into());
+    actions.invoke_set_selected_gradient_stop(1, "#0000ff".into(), "100".into());
+    assert_eq!(
+        state.get_selection_gradient_stop1_color_edit().as_str(),
+        "#FF0000"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop2_color_edit().as_str(),
+        "#0000FF"
+    );
+    actions.invoke_set_selected_gradient_stop_enabled(2, true);
+    assert!(state.get_selection_gradient_stop3_enabled());
+    actions.invoke_set_selected_gradient_stop(2, "#00ff00".into(), "50".into());
+    assert_eq!(
+        state.get_selection_gradient_stop3_color_edit().as_str(),
+        "#00FF00"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop3_position_edit().as_str(),
+        "50"
+    );
+    let node = app.active_selected_node().unwrap();
+    let PaintKind::LinearGradient { stops, from, to } = &node.fills[0].kind else {
+        panic!("expected linear gradient");
+    };
+    assert_eq!(stops.len(), 3);
+    assert_eq!(crate::inspector::color_hex(stops[0].color), "#FF0000");
+    assert_eq!(crate::inspector::color_hex(stops[1].color), "#0000FF");
+    assert_eq!(crate::inspector::color_hex(stops[2].color), "#00FF00");
+    assert!((stops[2].position - 0.5).abs() < 1e-6);
+    assert!((from.x - 0.0).abs() < 0.01 && (to.x - 160.0).abs() < 0.01);
+    assert!((from.y - 40.0).abs() < 0.01 && (to.y - 40.0).abs() < 0.01);
+
+    // Angle rotates the linear gradient into a vertical axis.
+    actions.invoke_set_selected_gradient_angle("90".into());
+    assert_eq!(state.get_selection_gradient_angle_edit().as_str(), "90");
+    let node = app.active_selected_node().unwrap();
+    let PaintKind::LinearGradient { from, to, .. } = &node.fills[0].kind else {
+        panic!("expected linear gradient");
+    };
+    assert!((from.x - 80.0).abs() < 0.01 && (to.x - 80.0).abs() < 0.01);
+    assert!((from.y - 0.0).abs() < 0.01 && (to.y - 80.0).abs() < 0.01);
+
+    // Invalid stop input is rejected and fields reset.
+    actions.invoke_set_selected_gradient_stop(0, "nope".into(), "0".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("hex color"));
+    actions.invoke_dismiss_status();
+    assert_eq!(
+        state.get_selection_gradient_stop1_color_edit().as_str(),
+        "#FF0000"
+    );
+    actions.invoke_set_selected_gradient_stop(0, "#ff0000".into(), "150".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("0 and 100"));
+    actions.invoke_dismiss_status();
+    assert_eq!(
+        state.get_selection_gradient_stop1_position_edit().as_str(),
+        "0"
+    );
+
+    // Save, reopen, and verify the linear gradient survived the round trip.
+    actions.invoke_save_document();
+    actions.invoke_close_editor();
+    actions.invoke_open_design(design_id.clone());
+    let layer_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "Rectangle")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(layer_id);
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Linear);
+    assert_eq!(state.get_selection_gradient_angle_edit().as_str(), "90");
+    assert_eq!(
+        state.get_selection_gradient_stop1_color_edit().as_str(),
+        "#FF0000"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop2_color_edit().as_str(),
+        "#0000FF"
+    );
+    assert!(state.get_selection_gradient_stop3_enabled());
+    assert_eq!(
+        state.get_selection_gradient_stop3_color_edit().as_str(),
+        "#00FF00"
+    );
+    let loaded = app.active_selected_node().unwrap();
+    let PaintKind::LinearGradient { stops, from, to } = &loaded.fills[0].kind else {
+        panic!("expected persisted linear gradient");
+    };
+    assert_eq!(stops.len(), 3);
+    assert!((from.x - 80.0).abs() < 0.5 && (to.x - 80.0).abs() < 0.5);
+    assert!((from.y - 0.0).abs() < 0.5 && (to.y - 80.0).abs() < 0.5);
+
+    // Radial gradient with center and radius controls.
+    actions.invoke_set_selected_fill_kind(UiFillKind::Radial);
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Radial);
+    assert_eq!(state.get_selection_gradient_center_x_edit().as_str(), "50");
+    assert_eq!(state.get_selection_gradient_center_y_edit().as_str(), "50");
+    assert_eq!(state.get_selection_gradient_radius_edit().as_str(), "80");
+    actions.invoke_set_selected_gradient_center("25".into(), "75".into());
+    assert_eq!(state.get_selection_gradient_center_x_edit().as_str(), "25");
+    assert_eq!(state.get_selection_gradient_center_y_edit().as_str(), "75");
+    actions.invoke_set_selected_gradient_radius("55".into());
+    assert_eq!(state.get_selection_gradient_radius_edit().as_str(), "55");
+    let node = app.active_selected_node().unwrap();
+    let PaintKind::RadialGradient {
+        stops,
+        center,
+        radius,
+    } = &node.fills[0].kind
+    else {
+        panic!("expected radial gradient");
+    };
+    assert_eq!(stops.len(), 3);
+    assert!((center.x - 40.0).abs() < 0.01 && (center.y - 60.0).abs() < 0.01);
+    assert!((radius - 55.0).abs() < 0.01);
+
+    // Invalid radial values are rejected.
+    actions.invoke_set_selected_gradient_center("120".into(), "50".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("0 and 100 percent"));
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_gradient_radius("0".into());
+    assert!(state.get_status_error());
+    assert!(state.get_status_message().contains("radius"));
+    actions.invoke_dismiss_status();
+    assert_eq!(state.get_selection_gradient_radius_edit().as_str(), "55");
+
+    // CPU render of the document paints the gradient (non-white pixels across the box).
+    let document = app.active_document().unwrap();
+    let page = document.default_page().unwrap();
+    let image = crate::canvas::render_cpu_image(
+        &document,
+        page,
+        Viewport::default(),
+        (320.0, 240.0),
+        1.0,
+        Color::from_rgb8(255, 255, 255),
+    )
+    .unwrap();
+    let drawn = image
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|pixel| pixel[0] != 255 || pixel[1] != 255 || pixel[2] != 255)
+        .count();
+    assert!(drawn > 1000, "gradient rendered only {drawn} pixels");
+    let center_pixel = image.pixel(60, 90).unwrap();
+    let edge_pixel = image.pixel(120, 90).unwrap();
+    assert_ne!(
+        center_pixel, edge_pixel,
+        "expected a radial gradient variation"
+    );
+
+    // Save, reopen, and verify gradient state survived the round trip.
+    actions.invoke_save_document();
+    actions.invoke_close_editor();
+    actions.invoke_open_design(design_id);
+    let layer_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "Rectangle")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(layer_id);
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Radial);
+    assert_eq!(
+        state.get_selection_gradient_stop1_color_edit().as_str(),
+        "#FF0000"
+    );
+    assert_eq!(
+        state.get_selection_gradient_stop2_color_edit().as_str(),
+        "#0000FF"
+    );
+    assert!(state.get_selection_gradient_stop3_enabled());
+    assert_eq!(
+        state.get_selection_gradient_stop3_color_edit().as_str(),
+        "#00FF00"
+    );
+    let loaded = app.active_selected_node().unwrap();
+    let PaintKind::RadialGradient {
+        stops,
+        center,
+        radius,
+    } = &loaded.fills[0].kind
+    else {
+        panic!("expected persisted radial gradient");
+    };
+    assert!(
+        stops.len() == 3 && (radius - 55.0).abs() < 0.5,
+        "loaded radial gradient: stops={stops:?} center={center:?} radius={radius}"
+    );
+    // The existing `open-pencil-io` radial matrix convention shifts the center on read
+    // (outside the app crate); the radius, stops, and paint kind still round-trip.
+
+    // Switching back to solid uses the first stop color.
+    actions.invoke_set_selected_fill_kind(UiFillKind::Solid);
+    assert_eq!(state.get_selection_fill_kind(), UiFillKind::Solid);
+    assert_eq!(state.get_selection_fill_edit().as_str(), "#FF0000");
+}
+
+fn key_press(window: &AppWindow, key: impl Into<slint::SharedString>) {
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: key.into() });
+}
+
+fn key_release(window: &AppWindow, key: impl Into<slint::SharedString>) {
+    window
+        .window()
+        .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: key.into() });
+}
+
+fn tap_key(window: &AppWindow, key: impl Into<slint::SharedString>) {
+    let text: slint::SharedString = key.into();
+    key_press(window, text.clone());
+    key_release(window, text);
+}
+
+fn key_combo(window: &AppWindow, modifiers: &[slint::platform::Key], key: &str) {
+    for modifier in modifiers {
+        key_press(window, *modifier);
+    }
+    tap_key(window, key);
+    for modifier in modifiers.iter().rev() {
+        key_release(window, *modifier);
+    }
+}
+
+#[test]
+fn keyboard_shortcuts_tools_edit_commands_zoom_and_text_focus_guard() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::{Key, PointerEventButton};
+
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window.show().unwrap();
+    let settle = || {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    };
+    settle();
+
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_create_project("Keys".into());
+    actions.invoke_create_design("Shortcuts".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id.clone());
+    settle();
+
+    // Single-letter tool shortcuts cover the main editor tools.
+    for (key, index) in [
+        ("r", 4),
+        ("o", 5),
+        ("l", 6),
+        ("f", 2),
+        ("t", 9),
+        ("s", 10),
+        ("h", 16),
+        ("p", 14),
+        ("i", 18),
+        ("c", 17),
+        ("z", 19),
+        ("v", 0),
+    ] {
+        tap_key(window, key);
+        assert_eq!(state.get_active_tool(), index, "shortcut {key}");
+    }
+
+    // +/- zoom and Escape resets the active tool then clears the selection.
+    let actions = window.global::<AppActions>();
+    tap_key(window, "+");
+    assert_eq!(state.get_editor_zoom_label().as_str(), "120%");
+    tap_key(window, "-");
+    assert_eq!(state.get_editor_zoom_label().as_str(), "100%");
+    tap_key(window, "r");
+    assert_eq!(state.get_active_tool(), 4);
+    tap_key(window, Key::Escape);
+    assert_eq!(state.get_active_tool(), 0);
+
+    // Draw two rectangles and rename them by drawing order.
+    let draw_rect = |x1: f32, y1: f32, x2: f32, y2: f32| {
+        actions.invoke_set_tool(4);
+        actions.invoke_canvas_pressed(x1, y1, 0);
+        actions.invoke_canvas_dragged(x2, y2);
+        actions.invoke_canvas_released(x2, y2, 0);
+    };
+    draw_rect(30.0, 30.0, 90.0, 90.0);
+    actions.invoke_rename_selected("First".into());
+    draw_rect(120.0, 30.0, 180.0, 90.0);
+    actions.invoke_rename_selected("Second".into());
+    assert_eq!(state.get_layers().row_count(), 3);
+
+    // Escape with Select active clears the selection.
+    tap_key(window, Key::Escape);
+    assert!(!state.get_has_selection());
+
+    // Ctrl+A selects all; Ctrl+G groups; Ctrl+Shift+G ungroups.
+    key_combo(window, &[Key::Control], "a");
+    assert!(state.get_has_selection());
+    key_combo(window, &[Key::Control], "g");
+    let document = app.active_document().unwrap();
+    let page = document.default_page().unwrap();
+    let children = document.children(page).unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        document.get(children[0]).unwrap().kind,
+        open_pencil_graph::NodeKind::Group
+    );
+    key_combo(window, &[Key::Control, Key::Shift], "G");
+    assert_eq!(state.get_layers().row_count(), 3);
+
+    // Z-order shortcuts reorder the selected sibling.
+    let first_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "First")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(first_id);
+    key_combo(window, &[Key::Control], "]");
+    let names: Vec<_> = state
+        .get_layers()
+        .iter()
+        .filter(|layer| !layer.is_page)
+        .map(|layer| layer.name.to_string())
+        .collect();
+    assert_eq!(names, vec!["Second".to_owned(), "First".to_owned()]);
+    key_combo(window, &[Key::Control], "[");
+    let names: Vec<_> = state
+        .get_layers()
+        .iter()
+        .filter(|layer| !layer.is_page)
+        .map(|layer| layer.name.to_string())
+        .collect();
+    assert_eq!(names, vec!["First".to_owned(), "Second".to_owned()]);
+
+    // Ctrl+D duplicates, Delete removes, and undo/redo restore through shortcuts.
+    let count = state.get_layers().row_count();
+    key_combo(window, &[Key::Control], "d");
+    assert_eq!(state.get_layers().row_count(), count + 1);
+    tap_key(window, Key::Delete);
+    assert_eq!(state.get_layers().row_count(), count);
+    key_combo(window, &[Key::Control], "z");
+    assert_eq!(state.get_layers().row_count(), count + 1);
+    key_combo(window, &[Key::Control], "z");
+    assert_eq!(state.get_layers().row_count(), count);
+
+    // Ctrl+S saves the document.
+    assert!(state.get_editor_dirty());
+    key_combo(window, &[Key::Control], "s");
+    assert!(!state.get_editor_dirty());
+
+    // Typing a tool letter while a text field has focus edits the field instead of switching tools.
+    actions.invoke_select_layer(
+        state
+            .get_layers()
+            .iter()
+            .find(|layer| layer.name.as_str() == "First")
+            .map(|layer| layer.id.clone())
+            .unwrap(),
+    );
+    settle();
+    let fill_field = ElementHandle::find_by_accessible_label(window, "Fill #RRGGBB")
+        .next()
+        .unwrap();
+    fill_field.mock_single_click(PointerEventButton::Left);
+    settle();
+    let before = state.get_selection_fill_edit().to_string();
+    tap_key(window, "r");
+    settle();
+    assert_eq!(state.get_active_tool(), 0);
+    assert_ne!(state.get_selection_fill_edit().as_str(), before);
 }

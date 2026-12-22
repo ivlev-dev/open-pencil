@@ -16,7 +16,7 @@ use crate::{ToolContext, ToolError};
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportDocumentArgs {
-    /// Input document path (`.fig`, `.jam`, or `.deck`).
+    /// Input document path (`.fig`, `.jam`, `.deck`, or `.svg`).
     pub path: String,
 }
 
@@ -26,7 +26,8 @@ pub struct ImportDocumentArgs {
 pub struct ExportDocumentArgs {
     /// Output document path.
     pub path: String,
-    /// Optional explicit format (`fig`, `jam`, or `deck`); inferred from the path otherwise.
+    /// Optional explicit format (`fig`, `jam`, `deck`, or `svg`); inferred from the path
+    /// otherwise.
     pub format: Option<String>,
 }
 
@@ -36,7 +37,7 @@ pub fn import_document_tool() -> ToolDef {
     ToolDef {
         info: make_info::<ImportDocumentArgs>(
             "import_document",
-            "Read a .fig/.jam/.deck document from an allowed path and replace the current document.",
+            "Read a .fig/.jam/.deck/.svg document from an allowed path and replace the current document.",
             ToolCategory::File,
             ToolPolicy::mutating().with_file_access(FileAccess::Read),
             output_object(
@@ -73,7 +74,7 @@ pub fn export_document_tool() -> ToolDef {
     ToolDef {
         info: make_info::<ExportDocumentArgs>(
             "export_document",
-            "Serialize the current document as .fig/.jam/.deck and write it to an allowed path.",
+            "Serialize the current document as .fig/.jam/.deck/.svg and write it to an allowed path.",
             ToolCategory::File,
             ToolPolicy::mutating().with_file_access(FileAccess::Write),
             output_object(
@@ -105,10 +106,14 @@ fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value
         )));
     }
     write_atomic(&resolved, &bytes)?;
+    let kind = match format.document_kind() {
+        Some(kind) => json!(kind),
+        None => json!(format.to_string()),
+    };
     Ok(json!({
         "path": resolved.display().to_string(),
         "format": format.to_string(),
-        "kind": format.document_kind(),
+        "kind": kind,
         "bytes": bytes.len(),
     }))
 }

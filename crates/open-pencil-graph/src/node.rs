@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BlendMode, Color, Effect, NodeId, Paint, Point, Size, Stroke, TextPayload,
-    Transform,
+    AutoLayout, BlendMode, BoundVariables, Color, Effect, InstanceOverride, InstanceOverrides,
+    ModeId, NodeId, Paint, Point, Size, Stroke, TextPayload, Transform, VariableCollectionId,
 };
 
 /// The kind of a node in the document graph.
@@ -256,6 +256,18 @@ pub struct Node {
     pub component_id: Option<NodeId>,
     /// Component set that owns a component.
     pub component_set_id: Option<NodeId>,
+    /// Variable bindings keyed by property path such as `opacity` or `fills.0.color`.
+    #[serde(default)]
+    pub bound_variables: BoundVariables,
+    /// Per-collection mode selections applied when resolving this node's bindings.
+    #[serde(default)]
+    pub variable_modes: BTreeMap<VariableCollectionId, ModeId>,
+    /// Source node in the main component for a node cloned into an instance.
+    #[serde(default)]
+    pub source_id: Option<NodeId>,
+    /// Property overrides stored on an instance root, keyed by source node id.
+    #[serde(default)]
+    pub instance_overrides: InstanceOverrides,
     /// Plugin-owned opaque data.
     pub plugin_data: PluginData,
     /// Opaque source metadata for round-tripping.
@@ -292,6 +304,10 @@ impl Node {
             clip_content: false,
             component_id: None,
             component_set_id: None,
+            bound_variables: BoundVariables::new(),
+            variable_modes: BTreeMap::new(),
+            source_id: None,
+            instance_overrides: InstanceOverrides::new(),
             plugin_data: PluginData::new(),
             source: None,
         }
@@ -321,6 +337,10 @@ impl Node {
             && self.effects.iter().all(|effect| effect.is_valid())
             && self.text.as_ref().is_none_or(|text| text.is_valid())
             && self.layout.is_valid()
+            && self
+                .instance_overrides
+                .values()
+                .all(InstanceOverride::is_valid)
     }
 
     /// Convenience helper to set a solid fill.

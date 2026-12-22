@@ -1,0 +1,6 @@
+// Tracks open text inputs so editor hotkeys do not steal keystrokes while the user is typing.
+
+export global UiFocus {
+    in-out property <int> text-input-focus-count: 0;
+    out property <bool> text-input-focused: text-input-focus-count > 0;
+}

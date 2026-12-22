@@ -14,6 +14,7 @@ pub mod controller;
 pub mod core;
 pub mod error;
 pub mod gpu_surface;
+pub mod inspector;
 pub mod model;
 pub mod questions;
 pub mod session;

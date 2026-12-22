@@ -11,7 +11,8 @@ use slint::platform::PointerEventButton;
 use slint::{ComponentHandle, Model};
 
 use crate::{
-    AppActions, AppController, AppState, DocKind, MaterialGalleryWindow, Theme, ThemePreference,
+    AppActions, AppController, AppState, DocKind, FillKind as UiFillKind, MaterialGalleryWindow,
+    Theme, ThemePreference,
 };
 
 fn init_no_event_loop() {
@@ -760,5 +761,93 @@ fn headless_screenshots_render_for_library_and_editor() {
     let dialog_shot = gallery.window().take_snapshot().unwrap();
     if let Some(out_dir) = &snapshot_dir {
         write_ppm(out_dir, "ui-dialog-light", &dialog_shot).unwrap();
+    }
+}
+
+#[test]
+fn headless_screenshots_render_gradient_stroke_and_text_inspector() {
+    init_snapshot_backend();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1440.0, 1100.0));
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    window.show().unwrap();
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    settle();
+
+    let snapshot_dir = std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from);
+    actions.invoke_create_project("Visual".into());
+    actions.invoke_create_design("Inspector".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_theme_mode_changed(ThemePreference::Dark);
+    settle();
+
+    // A rounded rectangle with a linear gradient, three stops, and a thick stroke.
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(140.0, 160.0, 0);
+    actions.invoke_canvas_dragged(280.0, 250.0);
+    actions.invoke_canvas_dragged(460.0, 360.0);
+    actions.invoke_canvas_released(460.0, 360.0, 0);
+    actions.invoke_rename_selected("Hero card".into());
+    actions.invoke_set_selected_corner_radius("20".into());
+    actions.invoke_set_selected_fill_kind(UiFillKind::Linear);
+    actions.invoke_set_selected_gradient_stop(0, "#ff6b6b".into(), "0".into());
+    actions.invoke_set_selected_gradient_stop(1, "#4f6bff".into(), "100".into());
+    actions.invoke_set_selected_gradient_stop_enabled(2, true);
+    actions.invoke_set_selected_gradient_stop(2, "#ffd166".into(), "55".into());
+    actions.invoke_set_selected_gradient_angle("35".into());
+    actions.invoke_set_selected_stroke_enabled(true);
+    actions.invoke_set_selected_stroke_color("#1f2937".into());
+    actions.invoke_set_selected_stroke_width("5".into());
+    actions.invoke_set_selected_rotation("12".into());
+    settle();
+    assert!(
+        (state.get_selection_overlay_rotation() - 12.0).abs() < 0.01,
+        "overlay rotation was {}",
+        state.get_selection_overlay_rotation()
+    );
+
+    let dark_shot = window.window().take_snapshot().unwrap();
+    assert!(dark_shot.width() > 1000 && dark_shot.height() > 900);
+    assert!(
+        dark_shot
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 0)
+    );
+    if let Some(out_dir) = &snapshot_dir {
+        write_ppm(out_dir, "ui-inspector-gradient-dark", &dark_shot).unwrap();
+    }
+
+    // Multi-line typography node selected in the light theme.
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(140.0, 470.0, 0);
+    actions.invoke_canvas_dragged(300.0, 520.0);
+    actions.invoke_canvas_released(460.0, 560.0, 0);
+    actions.invoke_rename_selected("Headline".into());
+    actions.invoke_set_selected_text("OpenPencil\nGradient & Stroke".into());
+    actions.invoke_set_selected_text_style("34".into(), "700".into());
+    actions.invoke_theme_mode_changed(ThemePreference::Light);
+    settle();
+
+    let light_shot = window.window().take_snapshot().unwrap();
+    assert!(light_shot.width() > 1000 && light_shot.height() > 900);
+    assert!(
+        light_shot
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] > 0)
+    );
+    if let Some(out_dir) = &snapshot_dir {
+        write_ppm(out_dir, "ui-inspector-text-light", &light_shot).unwrap();
     }
 }

@@ -294,6 +294,7 @@ impl Transaction<'_> {
                     operation: "component reference",
                 });
             }
+            self.doc.check_instance_cycle(component_id, Some(id))?;
         }
         let before = self.node(id)?.component_id;
         if before == component {

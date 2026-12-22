@@ -1,11 +1,14 @@
 //! Serializable document deltas and change sets.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BlendMode, CornerRadii, Effect, Node, NodeId, Paint, PluginData, SourceMetadata,
-    Stroke, TextPayload, Transform,
+    AutoLayout, BlendMode, BoundVariables, CornerRadii, Effect, InstanceOverrides, ModeId, Node,
+    NodeId, NodeKind, Paint, PluginData, SourceMetadata, Stroke, TextPayload, Transform, Variable,
+    VariableCollection, VariableCollectionId,
 };
 
 /// A single mutable field of a node with its value.
@@ -46,6 +49,16 @@ pub enum NodeField {
     PluginData(PluginData),
     /// Source metadata.
     Source(Option<Box<SourceMetadata>>),
+    /// Node kind.
+    Kind(NodeKind),
+    /// Variable bindings of the node.
+    BoundVariables(BoundVariables),
+    /// Per-collection variable mode selections of the node.
+    VariableModes(BTreeMap<VariableCollectionId, ModeId>),
+    /// Source node reference for an instance child.
+    SourceId(Option<NodeId>),
+    /// Overrides stored on an instance root.
+    InstanceOverrides(InstanceOverrides),
 }
 
 impl NodeField {
@@ -70,6 +83,11 @@ impl NodeField {
             Self::ComponentSetId(value) => node.component_set_id == *value,
             Self::PluginData(value) => node.plugin_data == *value,
             Self::Source(value) => node.source == *value,
+            Self::Kind(value) => node.kind == *value,
+            Self::BoundVariables(value) => node.bound_variables == *value,
+            Self::VariableModes(value) => node.variable_modes == *value,
+            Self::SourceId(value) => node.source_id == *value,
+            Self::InstanceOverrides(value) => node.instance_overrides == *value,
         }
     }
 
@@ -93,6 +111,11 @@ impl NodeField {
             Self::ComponentSetId(value) => node.component_set_id = *value,
             Self::PluginData(value) => node.plugin_data = value.clone(),
             Self::Source(value) => node.source = value.clone(),
+            Self::Kind(value) => node.kind = *value,
+            Self::BoundVariables(value) => node.bound_variables = value.clone(),
+            Self::VariableModes(value) => node.variable_modes = value.clone(),
+            Self::SourceId(value) => node.source_id = *value,
+            Self::InstanceOverrides(value) => node.instance_overrides = value.clone(),
         }
     }
 
@@ -117,6 +140,11 @@ impl NodeField {
             Self::ComponentSetId(_) => "component_set_id",
             Self::PluginData(_) => "plugin_data",
             Self::Source(_) => "source",
+            Self::Kind(_) => "kind",
+            Self::BoundVariables(_) => "bound_variables",
+            Self::VariableModes(_) => "variable_modes",
+            Self::SourceId(_) => "source_id",
+            Self::InstanceOverrides(_) => "instance_overrides",
         }
     }
 }
@@ -172,6 +200,49 @@ pub enum Change {
         after_parent: NodeId,
         /// Child index after the move.
         after_index: u32,
+    },
+    /// A variable collection was created.
+    VariableCollectionCreated {
+        /// Snapshot of the created collection.
+        collection: Box<VariableCollection>,
+    },
+    /// A variable collection and its variables were deleted.
+    VariableCollectionDeleted {
+        /// Snapshot of the deleted collection.
+        collection: Box<VariableCollection>,
+        /// Snapshots of the variables that belonged to the collection.
+        variables: Vec<Variable>,
+    },
+    /// A variable collection was modified.
+    VariableCollectionUpdated {
+        /// Collection before the change.
+        before: Box<VariableCollection>,
+        /// Collection after the change.
+        after: Box<VariableCollection>,
+    },
+    /// A variable was created.
+    VariableCreated {
+        /// Snapshot of the created variable.
+        variable: Box<Variable>,
+    },
+    /// A variable was deleted.
+    VariableDeleted {
+        /// Snapshot of the deleted variable.
+        variable: Box<Variable>,
+    },
+    /// A variable was modified.
+    VariableUpdated {
+        /// Variable before the change.
+        before: Box<Variable>,
+        /// Variable after the change.
+        after: Box<Variable>,
+    },
+    /// Document-level active variable modes changed.
+    ActiveModesChanged {
+        /// Active modes before the change.
+        before: BTreeMap<VariableCollectionId, ModeId>,
+        /// Active modes after the change.
+        after: BTreeMap<VariableCollectionId, ModeId>,
     },
 }
 
@@ -259,6 +330,13 @@ impl ChangeSet {
                     nodes.push(*before_parent);
                     nodes.push(*after_parent);
                 }
+                Change::VariableCollectionCreated { .. }
+                | Change::VariableCollectionDeleted { .. }
+                | Change::VariableCollectionUpdated { .. }
+                | Change::VariableCreated { .. }
+                | Change::VariableDeleted { .. }
+                | Change::VariableUpdated { .. }
+                | Change::ActiveModesChanged { .. } => {}
             }
         }
         nodes.sort_unstable();

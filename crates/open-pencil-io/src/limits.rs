@@ -39,6 +39,12 @@ pub struct IoLimits {
     pub max_plugin_entries: usize,
     /// Maximum number of Kiwi records written into one message.
     pub max_records: usize,
+    /// Maximum number of SVG elements parsed on import or visited on export.
+    pub max_svg_elements: usize,
+    /// Maximum SVG element nesting depth.
+    pub max_svg_depth: usize,
+    /// Maximum attributes accepted on one SVG element.
+    pub max_svg_attributes: usize,
 }
 
 impl Default for IoLimits {
@@ -60,6 +66,9 @@ impl Default for IoLimits {
             max_style_entries: 4096,
             max_plugin_entries: 4096,
             max_records: 2_000_000,
+            max_svg_elements: 50_000,
+            max_svg_depth: 128,
+            max_svg_attributes: 128,
         }
     }
 }

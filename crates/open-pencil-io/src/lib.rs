@@ -1,7 +1,7 @@
 //! Document formats, import, and export for OpenPencil.
 //!
-//! Stage S5 implements the `.fig`, `.jam`, and `.deck` archive family over
-//! `open-pencil-graph::Document` and the `open-pencil-fig` Kiwi/archive codec. Every other format
+//! Supports the `.fig`, `.jam`, and `.deck` archive family over `open-pencil-graph::Document`
+//! and the `open-pencil-fig` Kiwi/archive codec, plus SVG import and export. Every other format
 //! is recognized by extension or magic and rejected with [`IoError::UnsupportedFormat`].
 //!
 //! The public surface is built around [`IORegistry`] plus free functions for the common cases:
@@ -20,6 +20,7 @@ mod error;
 mod fig;
 mod format;
 mod limits;
+mod svg;
 
 use std::io::Read;
 use std::path::Path;
@@ -31,6 +32,10 @@ use open_pencil_graph::Document;
 pub use error::{IOError, IoError};
 pub use format::{DocumentFormat, FigFormat};
 pub use limits::IoLimits;
+pub use svg::{
+    SVG_FILL_RULE_PLUGIN_KEY, SVG_PATH_PLUGIN_KEY, SvgExportOptions, SvgPageSelector, export_svg,
+    export_svg_with_limits,
+};
 
 /// Reads a document from bytes of any supported `.fig` family archive with default limits.
 pub fn read_document(bytes: &[u8]) -> Result<Document, IoError> {
@@ -124,6 +129,10 @@ pub fn write_document_as_with_limits(
     format: DocumentFormat,
     limits: &IoLimits,
 ) -> Result<Vec<u8>, IoError> {
+    if format == DocumentFormat::Svg {
+        let markup = svg::export_svg_with_limits(document, &SvgExportOptions::default(), limits)?;
+        return Ok(markup.into_bytes());
+    }
     let archive = document_to_fig_archive_with_limits(document, Some(format), limits)?;
     fig::write_archive_bytes(&archive, limits)
 }
@@ -280,9 +289,12 @@ fn check_input(bytes: &[u8], limits: &IoLimits) -> Result<(), IoError> {
 
 fn read_archive_bytes(
     bytes: &[u8],
-    _format: DocumentFormat,
+    format: DocumentFormat,
     limits: &IoLimits,
 ) -> Result<Document, IoError> {
+    if format == DocumentFormat::Svg {
+        return svg::read_svg(bytes, limits);
+    }
     let archive = FigArchive::read(bytes)?;
     fig::fig_archive_to_document(&archive, limits)
 }

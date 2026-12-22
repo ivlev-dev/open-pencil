@@ -21,7 +21,7 @@ pub enum DocumentFormat {
     Sketch,
     /// draw.io diagram (`.drawio`), reserved for a later stage.
     Drawio,
-    /// SVG image (`.svg`), reserved for a later stage.
+    /// SVG image (`.svg`).
     Svg,
     /// PDF document (`.pdf`), reserved for a later stage.
     Pdf,
@@ -137,7 +137,7 @@ impl DocumentFormat {
     /// Whether this stage can read and write the format.
     #[must_use]
     pub const fn is_supported(self) -> bool {
-        matches!(self, Self::Fig | Self::Jam | Self::Deck)
+        matches!(self, Self::Fig | Self::Jam | Self::Deck | Self::Svg)
     }
 
     /// Detects the format from magic bytes: a bare `fig-kiwi`/`fig-jam.`/`fig-deck` canvas header,
@@ -172,7 +172,13 @@ impl DocumentFormat {
         if bytes.starts_with(b"%PDF-") {
             return Self::Pdf;
         }
-        if bytes.starts_with(b"<svg") || (bytes.starts_with(b"<?xml") && contains(head, b"<svg")) {
+        let trimmed = trim_xml_prefix(head);
+        if trimmed.starts_with(b"<svg")
+            || ((trimmed.starts_with(b"<?xml")
+                || trimmed.starts_with(b"<!--")
+                || trimmed.starts_with(b"<!DOCTYPE svg"))
+                && contains(head, b"<svg"))
+        {
             return Self::Svg;
         }
         if bytes.starts_with(b"<mxfile") || contains(head, b"<mxfile") {
@@ -220,6 +226,16 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         && haystack
             .windows(needle.len())
             .any(|window| window == needle)
+}
+
+fn trim_xml_prefix(bytes: &[u8]) -> &[u8] {
+    let mut bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    while let Some((first, rest)) = bytes.split_first()
+        && first.is_ascii_whitespace()
+    {
+        bytes = rest;
+    }
+    bytes
 }
 
 fn contains_near_ends(bytes: &[u8], needle: &[u8]) -> bool {

@@ -5,7 +5,9 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use open_pencil_graph::{Color, Document};
-use open_pencil_io::{DocumentFormat, IoRegistry};
+use open_pencil_io::{
+    DocumentFormat, IoLimits, IoRegistry, SvgExportOptions, SvgPageSelector, export_svg_with_limits,
+};
 use open_pencil_mcp::{McpConfig, McpServer};
 use open_pencil_tools::{
     DEFAULT_MAX_RENDER_PIXELS, RenderOptions, ToolContext, ToolRegistry, parse_color,
@@ -31,7 +33,8 @@ pub fn info(args: &InfoArgs) -> Result<(), CliError> {
         "version": env!("CARGO_PKG_VERSION"),
         "protocol_version": open_pencil_protocol::PROTOCOL_VERSION,
         "mcp_protocol_version": open_pencil_protocol::MCP_PROTOCOL_VERSION,
-        "document_formats": ["fig", "jam", "deck"],
+        "document_formats": ["fig", "jam", "deck", "svg"],
+        "vector_format": "svg",
         "raster_format": "png",
     });
     if args.json {
@@ -126,6 +129,13 @@ pub fn export(args: &ExportArgs) -> Result<(), CliError> {
         ExportFormatArg::Fig => export_document(&args.input, &args.output, DocumentFormat::Fig),
         ExportFormatArg::Jam => export_document(&args.input, &args.output, DocumentFormat::Jam),
         ExportFormatArg::Deck => export_document(&args.input, &args.output, DocumentFormat::Deck),
+        ExportFormatArg::Svg => export_svg_document(
+            &args.input,
+            &args.output,
+            args.page.as_deref(),
+            args.padding,
+            args.background.as_deref(),
+        ),
     }
 }
 
@@ -175,6 +185,36 @@ fn export_document(input: &str, output: &str, format: DocumentFormat) -> Result<
     let registry = IoRegistry::new();
     let bytes = registry.write_document_as(&document, format)?;
     write_output_bytes(output, &bytes)
+}
+
+fn export_svg_document(
+    input: &str,
+    output: &str,
+    page_spec: Option<&str>,
+    padding: f32,
+    background: Option<&str>,
+) -> Result<(), CliError> {
+    let document = read_document_input(input)?;
+    let page = match page_spec {
+        Some(raw) => Some(SvgPageSelector::Id(resolve_page_arg(
+            &document,
+            document.default_page(),
+            Some(raw),
+        )?)),
+        None => None,
+    };
+    let background = match background {
+        Some(text) => Some(parse_color(text)?),
+        None => None,
+    };
+    let options = SvgExportOptions {
+        page,
+        bounds: None,
+        padding,
+        background,
+    };
+    let markup = export_svg_with_limits(&document, &options, &IoLimits::default())?;
+    write_output_bytes(output, markup.as_bytes())
 }
 
 /// Runs `convert`.
@@ -276,6 +316,7 @@ impl DocumentFormatArg {
             Self::Fig => DocumentFormat::Fig,
             Self::Jam => DocumentFormat::Jam,
             Self::Deck => DocumentFormat::Deck,
+            Self::Svg => DocumentFormat::Svg,
         }
     }
 }
@@ -295,6 +336,7 @@ fn infer_export_format(output: &str) -> Result<ExportFormatArg, CliError> {
         Some("fig") => Ok(ExportFormatArg::Fig),
         Some("jam") => Ok(ExportFormatArg::Jam),
         Some("deck") => Ok(ExportFormatArg::Deck),
+        Some("svg") => Ok(ExportFormatArg::Svg),
         _ => Err(CliError::Usage(format!(
             "cannot infer export format from output path: {output}; pass --format"
         ))),

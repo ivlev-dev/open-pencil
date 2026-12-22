@@ -11,7 +11,7 @@ use open_pencil_acp::{AcpConfig, AcpEvent};
 #[cfg(test)]
 use open_pencil_acp::{QuestionId, QuestionRequest, QuestionResponse};
 use open_pencil_editor::{EditorError, Tool, Viewport};
-use open_pencil_graph::{Color, Document, NodeId, NodeKind, PaintKind, Point, Rect, Size};
+use open_pencil_graph::{Color, Document, Node, NodeId, NodeKind, Point, Rect, Size, TextPayload};
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, Store};
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
 
@@ -22,6 +22,9 @@ use crate::canvas::{
 };
 use crate::core::{Command, LibraryCore, graph_document_kind};
 use crate::error::AppError;
+use crate::inspector::{
+    self, FillMode, color_hex, color_to_slint, format_number, parse_hex_color, parse_weight,
+};
 use crate::model::{self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode};
 use crate::questions::{PendingAnswer, QuestionQueue};
 use crate::session::{
@@ -31,8 +34,8 @@ use crate::session::{
 use crate::worker::{BackendEvent, StoreWorker};
 use crate::{
     AppActions, AppState, AppWindow, ChatMessageItem, DesignFilter as UiDesignFilter, DesignItem,
-    DocKind, ElicitationFieldItem, ElicitationOptionItem, IconName, LayerItem, PageItem,
-    ProjectItem, QuestionOptionItem, SortOption, Theme, ThemePreference,
+    DocKind, ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, IconName,
+    LayerItem, PageItem, ProjectItem, QuestionOptionItem, SortOption, Theme, ThemePreference,
 };
 
 /// How often the UI thread polls background workers for completed work.
@@ -123,6 +126,43 @@ struct AiState {
     answers: Vec<(QuestionId, QuestionResponse)>,
 }
 
+struct StrokeUi {
+    enabled: bool,
+    color_hex: String,
+    color: slint::Color,
+    width: String,
+}
+
+struct FillUi {
+    kind: UiFillKind,
+    solid_hex: String,
+    solid_color: slint::Color,
+    stop1_color: String,
+    stop1_position: String,
+    stop1_swatch: slint::Color,
+    stop2_color: String,
+    stop2_position: String,
+    stop2_swatch: slint::Color,
+    stop3_enabled: bool,
+    stop3_color: String,
+    stop3_position: String,
+    stop3_swatch: slint::Color,
+    angle: String,
+    center_x: String,
+    center_y: String,
+    radius: String,
+}
+
+struct TextUi {
+    content: String,
+    size: String,
+    weight: String,
+    weight_int: i32,
+    family: String,
+    align: String,
+    line_height: String,
+}
+
 struct SelectionUi {
     name: String,
     kind_label: String,
@@ -132,13 +172,12 @@ struct SelectionUi {
     h: String,
     opacity_label: String,
     opacity_edit: String,
-    fill_edit: String,
-    fill_color: slint::Color,
+    fill: FillUi,
+    stroke: StrokeUi,
     supports_radius: bool,
     corner_radius_edit: String,
     rotation_edit: String,
-    has_text: bool,
-    text_edit: String,
+    text: Option<TextUi>,
     visible: bool,
     locked: bool,
 }
@@ -154,7 +193,7 @@ struct EditorUi {
     tool_hint: String,
     cursor_mode: i32,
     viewport: Viewport,
-    selection_overlay: Option<(f32, f32, f32, f32)>,
+    selection_overlay: Option<(f32, f32, f32, f32, f32)>,
     can_undo: bool,
     can_redo: bool,
     dirty: bool,
@@ -185,18 +224,40 @@ impl EditorUi {
         let selection = editor.primary_selection().and_then(|selected| {
             let node = document.get(selected)?;
             let transform = node.transform;
-            let fill = node
-                .fills
-                .iter()
-                .find(|paint| paint.visible)
-                .and_then(|paint| match &paint.kind {
-                    PaintKind::Solid(color) => Some(*color),
-                    _ => None,
-                });
-            let (fill_edit, fill_color) = fill.map_or_else(
-                || (String::new(), slint::Color::from_argb_u8(0, 0, 0, 0)),
-                |color| (color_hex(color), color_to_slint(color)),
-            );
+            let fill_summary = inspector::summarize_fill(node);
+            let stops = &fill_summary.stops;
+            let stop1_color = inspector::stop_color(stops, 0, Color::WHITE);
+            let stop2_color = inspector::stop_color(stops, 1, Color::WHITE);
+            let stop3_color = inspector::stop_color(stops, 2, Color::WHITE);
+            let stop1_position = inspector::stop_position(stops, 0, 0.0);
+            let stop2_position = inspector::stop_position(stops, 1, 1.0);
+            let stop3_position = inspector::stop_position(stops, 2, 1.0);
+            let fill = FillUi {
+                kind: fill_kind_to_ui(fill_summary.mode),
+                solid_hex: fill_summary.solid_hex,
+                solid_color: color_to_slint(fill_summary.swatch),
+                stop1_color: color_hex(stop1_color),
+                stop1_position: format_number(stop1_position * 100.0),
+                stop1_swatch: color_to_slint(stop1_color),
+                stop2_color: color_hex(stop2_color),
+                stop2_position: format_number(stop2_position * 100.0),
+                stop2_swatch: color_to_slint(stop2_color),
+                stop3_enabled: stops.len() >= 3,
+                stop3_color: color_hex(stop3_color),
+                stop3_position: format_number(stop3_position * 100.0),
+                stop3_swatch: color_to_slint(stop3_color),
+                angle: format_number(fill_summary.angle),
+                center_x: format_number(fill_summary.center_x_percent),
+                center_y: format_number(fill_summary.center_y_percent),
+                radius: format_number(fill_summary.radius),
+            };
+            let stroke_summary = inspector::summarize_stroke(node);
+            let stroke = StrokeUi {
+                enabled: stroke_summary.enabled,
+                color_hex: stroke_summary.color_hex,
+                color: color_to_slint(stroke_summary.color),
+                width: format_number(stroke_summary.width),
+            };
             let supports_radius = matches!(
                 node.kind,
                 NodeKind::Rectangle
@@ -209,6 +270,20 @@ impl EditorUi {
                     | NodeKind::ShapeWithText
                     | NodeKind::Slide
             );
+            let text = node.kind.supports_text().then(|| {
+                let default_payload = TextPayload::default();
+                let payload = node.text.as_deref().unwrap_or(&default_payload);
+                let summary = inspector::summarize_text(payload);
+                TextUi {
+                    content: payload.content.to_string(),
+                    size: format_number(summary.size),
+                    weight: summary.weight.to_string(),
+                    weight_int: i32::from(summary.weight),
+                    family: summary.family,
+                    align: summary.align.to_owned(),
+                    line_height: summary.line_height,
+                }
+            });
             Some(SelectionUi {
                 name: node.name.to_string(),
                 kind_label: node_kind_label(node.kind).to_owned(),
@@ -218,17 +293,12 @@ impl EditorUi {
                 h: format_number(transform.height),
                 opacity_label: format!("{:.0}%", (node.opacity * 100.0).clamp(0.0, 100.0)),
                 opacity_edit: format_number(node.opacity * 100.0),
-                fill_edit,
-                fill_color,
+                fill,
+                stroke,
                 supports_radius,
                 corner_radius_edit: format_number(node.corner_radius.top_left),
                 rotation_edit: format_number(transform.rotation),
-                has_text: node.kind.supports_text(),
-                text_edit: node
-                    .text
-                    .as_deref()
-                    .map(|text| text.content.to_string())
-                    .unwrap_or_default(),
+                text,
                 visible: node.visible,
                 locked: node.locked,
             })
@@ -246,6 +316,7 @@ impl EditorUi {
                 top_left.y,
                 transform.width * state.viewport.zoom,
                 transform.height * state.viewport.zoom,
+                transform.rotation,
             ))
         });
         Self {
@@ -552,6 +623,7 @@ impl ControllerInner {
                 state.set_pages(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_has_selection(false);
                 state.set_selection_overlay_active(false);
+                state.set_selection_overlay_rotation(0.0);
                 state.set_marquee_active(false);
                 state.set_tool_hint("".into());
                 if had_editor {
@@ -594,14 +666,18 @@ impl ControllerInner {
         state.set_tool_hint(ui.tool_hint.into());
         state.set_canvas_cursor_mode(ui.cursor_mode);
         match ui.selection_overlay {
-            Some((x, y, w, h)) => {
+            Some((x, y, w, h, rotation)) => {
                 state.set_selection_overlay_active(true);
                 state.set_selection_overlay_x(x);
                 state.set_selection_overlay_y(y);
                 state.set_selection_overlay_w(w);
                 state.set_selection_overlay_h(h);
+                state.set_selection_overlay_rotation(rotation);
             }
-            None => state.set_selection_overlay_active(false),
+            None => {
+                state.set_selection_overlay_active(false);
+                state.set_selection_overlay_rotation(0.0);
+            }
         }
         match self.pointer.borrow().preview_rect(ui.viewport) {
             Some((x, y, w, h)) => {
@@ -627,13 +703,58 @@ impl ControllerInner {
                 state.set_selection_w_edit(selection.w.into());
                 state.set_selection_h_edit(selection.h.into());
                 state.set_selection_opacity_edit(selection.opacity_edit.into());
-                state.set_selection_fill_edit(selection.fill_edit.into());
-                state.set_selection_fill_swatch(selection.fill_color);
+                state.set_selection_fill_edit(selection.fill.solid_hex.into());
+                state.set_selection_fill_swatch(selection.fill.solid_color);
+                state.set_selection_fill_kind(selection.fill.kind);
+                state.set_selection_gradient_stop1_color_edit(selection.fill.stop1_color.into());
+                state.set_selection_gradient_stop1_position_edit(
+                    selection.fill.stop1_position.into(),
+                );
+                state.set_selection_gradient_stop1_swatch(selection.fill.stop1_swatch);
+                state.set_selection_gradient_stop2_color_edit(selection.fill.stop2_color.into());
+                state.set_selection_gradient_stop2_position_edit(
+                    selection.fill.stop2_position.into(),
+                );
+                state.set_selection_gradient_stop2_swatch(selection.fill.stop2_swatch);
+                state.set_selection_gradient_stop3_enabled(selection.fill.stop3_enabled);
+                state.set_selection_gradient_stop3_color_edit(selection.fill.stop3_color.into());
+                state.set_selection_gradient_stop3_position_edit(
+                    selection.fill.stop3_position.into(),
+                );
+                state.set_selection_gradient_stop3_swatch(selection.fill.stop3_swatch);
+                state.set_selection_gradient_angle_edit(selection.fill.angle.into());
+                state.set_selection_gradient_center_x_edit(selection.fill.center_x.into());
+                state.set_selection_gradient_center_y_edit(selection.fill.center_y.into());
+                state.set_selection_gradient_radius_edit(selection.fill.radius.into());
+                state.set_selection_stroke_enabled(selection.stroke.enabled);
+                state.set_selection_stroke_color_edit(selection.stroke.color_hex.into());
+                state.set_selection_stroke_width_edit(selection.stroke.width.into());
+                state.set_selection_stroke_swatch(selection.stroke.color);
                 state.set_selection_supports_radius(selection.supports_radius);
                 state.set_selection_corner_radius_edit(selection.corner_radius_edit.into());
                 state.set_selection_rotation_edit(selection.rotation_edit.into());
-                state.set_selection_has_text(selection.has_text);
-                state.set_selection_text_edit(selection.text_edit.into());
+                match selection.text {
+                    Some(text) => {
+                        state.set_selection_has_text(true);
+                        state.set_selection_text_edit(text.content.into());
+                        state.set_selection_text_size_edit(text.size.into());
+                        state.set_selection_text_weight_edit(text.weight.into());
+                        state.set_selection_text_weight(text.weight_int);
+                        state.set_selection_text_family(text.family.into());
+                        state.set_selection_text_align(text.align.into());
+                        state.set_selection_text_line_height(text.line_height.into());
+                    }
+                    None => {
+                        state.set_selection_has_text(false);
+                        state.set_selection_text_edit("".into());
+                        state.set_selection_text_size_edit("".into());
+                        state.set_selection_text_weight_edit("".into());
+                        state.set_selection_text_weight(400);
+                        state.set_selection_text_family("".into());
+                        state.set_selection_text_align("".into());
+                        state.set_selection_text_line_height("".into());
+                    }
+                }
             }
             None => {
                 state.set_has_selection(false);
@@ -641,14 +762,44 @@ impl ControllerInner {
                 state.set_selection_opacity_label("100%".into());
                 state.set_selection_visible(true);
                 state.set_selection_locked(false);
+                state.set_selection_name_edit("".into());
+                state.set_selection_x_edit("".into());
+                state.set_selection_y_edit("".into());
+                state.set_selection_w_edit("".into());
+                state.set_selection_h_edit("".into());
                 state.set_selection_opacity_edit("100".into());
                 state.set_selection_fill_edit("".into());
                 state.set_selection_fill_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
+                state.set_selection_fill_kind(UiFillKind::Solid);
+                state.set_selection_gradient_stop1_color_edit("".into());
+                state.set_selection_gradient_stop1_position_edit("0".into());
+                state.set_selection_gradient_stop1_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
+                state.set_selection_gradient_stop2_color_edit("".into());
+                state.set_selection_gradient_stop2_position_edit("100".into());
+                state.set_selection_gradient_stop2_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
+                state.set_selection_gradient_stop3_enabled(false);
+                state.set_selection_gradient_stop3_color_edit("".into());
+                state.set_selection_gradient_stop3_position_edit("100".into());
+                state.set_selection_gradient_stop3_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
+                state.set_selection_gradient_angle_edit("0".into());
+                state.set_selection_gradient_center_x_edit("50".into());
+                state.set_selection_gradient_center_y_edit("50".into());
+                state.set_selection_gradient_radius_edit("".into());
+                state.set_selection_stroke_enabled(false);
+                state.set_selection_stroke_color_edit("".into());
+                state.set_selection_stroke_width_edit("".into());
+                state.set_selection_stroke_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
                 state.set_selection_supports_radius(true);
                 state.set_selection_corner_radius_edit("".into());
                 state.set_selection_rotation_edit("".into());
                 state.set_selection_has_text(false);
                 state.set_selection_text_edit("".into());
+                state.set_selection_text_size_edit("".into());
+                state.set_selection_text_weight_edit("".into());
+                state.set_selection_text_weight(400);
+                state.set_selection_text_family("".into());
+                state.set_selection_text_align("".into());
+                state.set_selection_text_line_height("".into());
             }
         }
     }
@@ -717,6 +868,13 @@ impl ControllerInner {
         if render {
             self.render_canvas();
         }
+    }
+
+    fn selected_primary_node(&self) -> Option<Node> {
+        let editor = self.editor.borrow();
+        let active = editor.as_ref()?;
+        let primary = active.editor.primary_selection()?;
+        active.editor.document().get(primary).cloned()
     }
 
     fn save_open_document(&self) {
@@ -1508,18 +1666,6 @@ const fn kind_icon(kind: NodeKind) -> IconName {
     }
 }
 
-fn format_number(value: f32) -> String {
-    if !value.is_finite() {
-        return "0".to_owned();
-    }
-    let rounded = (value * 100.0).round() / 100.0;
-    if (rounded - rounded.round()).abs() < 1e-4 {
-        format!("{rounded:.0}")
-    } else {
-        format!("{rounded}")
-    }
-}
-
 fn parse_f32(value: &str, field: &str) -> Result<f32, AppError> {
     let parsed = value
         .trim()
@@ -1533,6 +1679,27 @@ fn parse_f32(value: &str, field: &str) -> Result<f32, AppError> {
     Ok(parsed)
 }
 
+fn parse_stop_position(value: &str) -> Result<f32, AppError> {
+    let percent = parse_f32(value, "Stop position")?;
+    if !(0.0..=100.0).contains(&percent) {
+        return Err(AppError::Message(
+            "Gradient stop position must be between 0 and 100.".to_owned(),
+        ));
+    }
+    Ok(percent / 100.0)
+}
+
+fn parse_text_style(size: &str, weight: &str) -> Result<(f32, u16), AppError> {
+    let font_size = parse_f32(size, "Font size")?;
+    if font_size <= 0.0 {
+        return Err(AppError::Message(
+            "Font size must be greater than 0.".to_owned(),
+        ));
+    }
+    let font_weight = parse_weight(weight)?;
+    Ok((font_size, font_weight))
+}
+
 fn parse_node_id(value: &str) -> Option<NodeId> {
     let rest = value.strip_prefix('n')?;
     let (index, generation) = rest.split_once("(g")?;
@@ -1543,65 +1710,20 @@ fn parse_node_id(value: &str) -> Option<NodeId> {
     ))
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the channel is clamped to 0.0..=1.0 before scaling to 0..=255"
-)]
-fn channel_u8(value: f32) -> u8 {
-    if !value.is_finite() {
-        return 0;
-    }
-    (value.clamp(0.0, 1.0) * 255.0).round() as u8
-}
-
-fn color_hex(color: Color) -> String {
-    format!(
-        "#{:02X}{:02X}{:02X}",
-        channel_u8(color.r),
-        channel_u8(color.g),
-        channel_u8(color.b)
-    )
-}
-
-fn color_to_slint(color: Color) -> slint::Color {
-    slint::Color::from_argb_u8(
-        channel_u8(color.a),
-        channel_u8(color.r),
-        channel_u8(color.g),
-        channel_u8(color.b),
-    )
-}
-
-fn invalid_fill_color() -> AppError {
-    AppError::Message("Fill must be a hex color like #4F6BFF.".to_owned())
-}
-
-fn hex_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
+const fn fill_mode_from_ui(kind: UiFillKind) -> FillMode {
+    match kind {
+        UiFillKind::Solid => FillMode::Solid,
+        UiFillKind::Linear => FillMode::Linear,
+        UiFillKind::Radial => FillMode::Radial,
     }
 }
 
-fn parse_hex_color(value: &str) -> Result<Color, AppError> {
-    let trimmed = value.trim();
-    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
-    let bytes = hex.as_bytes();
-    let (pairs, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() || pairs.len() != 3 {
-        return Err(invalid_fill_color());
+const fn fill_kind_to_ui(mode: FillMode) -> UiFillKind {
+    match mode {
+        FillMode::Solid => UiFillKind::Solid,
+        FillMode::Linear => UiFillKind::Linear,
+        FillMode::Radial => UiFillKind::Radial,
     }
-    let mut channels = [0_u8; 3];
-    for (channel, pair) in channels.iter_mut().zip(pairs) {
-        let (Some(high), Some(low)) = (hex_nibble(pair[0]), hex_nibble(pair[1])) else {
-            return Err(invalid_fill_color());
-        };
-        *channel = (high << 4) | low;
-    }
-    Ok(Color::from_rgb8(channels[0], channels[1], channels[2]))
 }
 
 fn next_page_name(document: &Document) -> String {
@@ -1891,6 +2013,20 @@ impl AppController {
             .borrow()
             .as_ref()
             .is_some_and(ActiveEditor::is_dirty)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_selected_node(&self) -> Option<Node> {
+        self.inner.selected_primary_node()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_document(&self) -> Option<Document> {
+        self.inner
+            .editor
+            .borrow()
+            .as_ref()
+            .map(|active| active.editor.document().clone())
     }
 }
 
@@ -2255,6 +2391,20 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
+        actions.on_select_none(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.with_editor(
+                    |active| {
+                        active.editor.select_none();
+                        Ok(())
+                    },
+                    false,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
         actions.on_zoom_in(move || {
             if let Some(inner) = weak.upgrade() {
                 inner.with_editor(
@@ -2539,9 +2689,223 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_set_selected_fill(move |hex| {
             if let Some(inner) = weak.upgrade() {
-                match parse_hex_color(hex.as_str()) {
+                match parse_hex_color(hex.as_str(), "Fill") {
                     Ok(color) => {
                         inner.with_editor(|active| active.editor.set_selection_fill(color), true);
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_fill_kind(move |kind| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(node) = inner.selected_primary_node() else {
+                    return;
+                };
+                let mode = fill_mode_from_ui(kind);
+                if inspector::fill_mode(&node) == mode {
+                    return;
+                }
+                let paint = inspector::convert_fill_mode(&node, mode);
+                inner.with_editor(|active| active.editor.set_selection_fills(&[paint]), true);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_gradient_stop(move |index, color_hex_value, position| {
+            if let Some(inner) = weak.upgrade() {
+                let parsed_color = parse_hex_color(color_hex_value.as_str(), "Gradient stop");
+                let parsed_position = parse_stop_position(position.as_str());
+                let (color, position) = match (parsed_color, parsed_position) {
+                    (Ok(color), Ok(position)) => (color, position),
+                    (Err(error), _) | (_, Err(error)) => {
+                        inner.reject_editor_value(error.user_message());
+                        return;
+                    }
+                };
+                let Ok(index) = usize::try_from(index) else {
+                    inner.reject_editor_value("Gradient stop index is invalid.".to_owned());
+                    return;
+                };
+                let Some(node) = inner.selected_primary_node() else {
+                    return;
+                };
+                match inspector::update_gradient_stop(&node, index, color, position) {
+                    Ok(paint) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_fills(&[paint]),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_gradient_stop_enabled(move |index, enabled| {
+            if let Some(inner) = weak.upgrade() {
+                let Ok(index) = usize::try_from(index) else {
+                    inner.reject_editor_value("Gradient stop index is invalid.".to_owned());
+                    return;
+                };
+                let Some(node) = inner.selected_primary_node() else {
+                    return;
+                };
+                match inspector::set_gradient_stop_enabled(&node, index, enabled) {
+                    Ok(paint) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_fills(&[paint]),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_gradient_angle(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Gradient angle") {
+                    Ok(degrees) => {
+                        let Some(node) = inner.selected_primary_node() else {
+                            return;
+                        };
+                        match inspector::update_linear_angle(&node, degrees) {
+                            Ok(paint) => {
+                                inner.with_editor(
+                                    |active| active.editor.set_selection_fills(&[paint]),
+                                    true,
+                                );
+                            }
+                            Err(error) => inner.reject_editor_value(error.user_message()),
+                        }
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_gradient_center(move |x, y| {
+            if let Some(inner) = weak.upgrade() {
+                let parsed = (
+                    parse_f32(x.as_str(), "Gradient center X"),
+                    parse_f32(y.as_str(), "Gradient center Y"),
+                );
+                let (x, y) = match parsed {
+                    (Ok(x), Ok(y)) => (x, y),
+                    (Err(error), _) | (_, Err(error)) => {
+                        inner.reject_editor_value(error.user_message());
+                        return;
+                    }
+                };
+                let Some(node) = inner.selected_primary_node() else {
+                    return;
+                };
+                match inspector::update_radial_center(&node, x, y) {
+                    Ok(paint) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_fills(&[paint]),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_gradient_radius(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Gradient radius") {
+                    Ok(radius) => {
+                        let Some(node) = inner.selected_primary_node() else {
+                            return;
+                        };
+                        match inspector::update_radial_radius(&node, radius) {
+                            Ok(paint) => {
+                                inner.with_editor(
+                                    |active| active.editor.set_selection_fills(&[paint]),
+                                    true,
+                                );
+                            }
+                            Err(error) => inner.reject_editor_value(error.user_message()),
+                        }
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_stroke_enabled(move |enabled| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(node) = inner.selected_primary_node() else {
+                    return;
+                };
+                let strokes = inspector::set_stroke_enabled(&node, enabled);
+                inner.with_editor(|active| active.editor.set_selection_strokes(&strokes), true);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_stroke_color(move |hex| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_hex_color(hex.as_str(), "Stroke") {
+                    Ok(color) => {
+                        let Some(node) = inner.selected_primary_node() else {
+                            return;
+                        };
+                        let summary = inspector::summarize_stroke(&node);
+                        let stroke = inspector::updated_stroke(
+                            inspector::primary_stroke(&node),
+                            color,
+                            summary.width,
+                        );
+                        inner.with_editor(
+                            |active| active.editor.set_selection_strokes(&[stroke]),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_stroke_width(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_f32(value.as_str(), "Stroke width") {
+                    Ok(weight) if weight >= 0.0 => {
+                        let Some(node) = inner.selected_primary_node() else {
+                            return;
+                        };
+                        let summary = inspector::summarize_stroke(&node);
+                        let stroke = inspector::updated_stroke(
+                            inspector::primary_stroke(&node),
+                            summary.color,
+                            weight,
+                        );
+                        inner.with_editor(
+                            |active| active.editor.set_selection_strokes(&[stroke]),
+                            true,
+                        );
+                    }
+                    Ok(_) => {
+                        inner.reject_editor_value("Stroke width must be 0 or more.".to_owned());
                     }
                     Err(error) => inner.reject_editor_value(error.user_message()),
                 }
@@ -2591,6 +2955,26 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     |active| active.editor.set_selection_text_content(text.to_string()),
                     true,
                 );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_style(move |size, weight| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_text_style(size.as_str(), weight.as_str()) {
+                    Ok((font_size, font_weight)) => {
+                        inner.with_editor(
+                            |active| {
+                                active
+                                    .editor
+                                    .set_selection_text_style(font_size, font_weight)
+                            },
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
             }
         });
     }

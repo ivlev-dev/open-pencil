@@ -1,10 +1,13 @@
 //! The document graph: arena storage, pages, queries, validation, and snapshots.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
 use crate::{
-    DocumentError, DocumentKind, Node, NodeId, NodeKind, Transform, arena::NodeArena, arena::Slot,
+    DocumentError, DocumentKind, ModeId, Node, NodeId, NodeKind, Transform, Variable,
+    VariableCollection, VariableCollectionId, VariableId, arena::NodeArena, arena::Slot,
 };
 
 /// Current schema version of [`DocumentSnapshot`].
@@ -20,7 +23,7 @@ pub struct SlotSnapshot {
 }
 
 /// A complete serializable snapshot of a document.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct DocumentSnapshot {
     /// Schema version of this snapshot.
     pub schema_version: u32,
@@ -34,6 +37,24 @@ pub struct DocumentSnapshot {
     pub slots: Vec<SlotSnapshot>,
     /// Revision counter at the time of the snapshot.
     pub revision: u64,
+    /// Variable collections keyed by identifier.
+    #[serde(default)]
+    pub variable_collections: BTreeMap<VariableCollectionId, VariableCollection>,
+    /// Variables keyed by identifier.
+    #[serde(default)]
+    pub variables: BTreeMap<VariableId, Variable>,
+    /// Document-level active variable modes.
+    #[serde(default)]
+    pub active_modes: BTreeMap<VariableCollectionId, ModeId>,
+    /// Next generated variable identifier counter.
+    #[serde(default)]
+    pub next_variable_id: u64,
+    /// Next generated collection identifier counter.
+    #[serde(default)]
+    pub next_collection_id: u64,
+    /// Next generated mode identifier counter.
+    #[serde(default)]
+    pub next_mode_id: u64,
 }
 
 /// The document graph: pages, live nodes, and change application.
@@ -44,6 +65,12 @@ pub struct Document {
     pub(crate) pages: Vec<NodeId>,
     pub(crate) arena: NodeArena,
     pub(crate) revision: u64,
+    pub(crate) variable_collections: BTreeMap<VariableCollectionId, VariableCollection>,
+    pub(crate) variables: BTreeMap<VariableId, Variable>,
+    pub(crate) active_modes: BTreeMap<VariableCollectionId, ModeId>,
+    pub(crate) next_variable_id: u64,
+    pub(crate) next_collection_id: u64,
+    pub(crate) next_mode_id: u64,
 }
 
 /// Iterator over a subtree in pre-order (includes the root).
@@ -85,6 +112,12 @@ impl Document {
             pages: vec![page_id],
             arena,
             revision: 0,
+            variable_collections: BTreeMap::new(),
+            variables: BTreeMap::new(),
+            active_modes: BTreeMap::new(),
+            next_variable_id: 1,
+            next_collection_id: 1,
+            next_mode_id: 1,
         }
     }
 
@@ -369,6 +402,8 @@ impl Document {
                 }
             }
         }
+        self.validate_variables()?;
+        self.validate_instances()?;
         Ok(())
     }
 
@@ -391,6 +426,12 @@ impl Document {
             pages: self.pages.clone(),
             slots,
             revision: self.revision,
+            variable_collections: self.variable_collections.clone(),
+            variables: self.variables.clone(),
+            active_modes: self.active_modes.clone(),
+            next_variable_id: self.next_variable_id,
+            next_collection_id: self.next_collection_id,
+            next_mode_id: self.next_mode_id,
         }
     }
 
@@ -431,13 +472,20 @@ impl Document {
             });
         }
         let arena = NodeArena::from_slots(slots)?;
-        let document = Self {
+        let mut document = Self {
             kind: snapshot.kind,
             name: snapshot.name,
             pages: snapshot.pages,
             arena,
             revision: snapshot.revision,
+            variable_collections: snapshot.variable_collections,
+            variables: snapshot.variables,
+            active_modes: snapshot.active_modes,
+            next_variable_id: snapshot.next_variable_id,
+            next_collection_id: snapshot.next_collection_id,
+            next_mode_id: snapshot.next_mode_id,
         };
+        document.normalize_variable_counters();
         document.validate()?;
         Ok(document)
     }

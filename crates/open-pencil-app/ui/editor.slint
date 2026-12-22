@@ -2,14 +2,16 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
 import { AppActions, AppState } from "state.slint";
-import { DocKind, LayerItem, TabItem } from "types.slint";
+import { DocKind, FillKind, LayerItem, TabItem } from "types.slint";
 import { M3Button, ButtonVariant } from "components/m3_button.slint";
 import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
 import { M3TextField } from "components/m3_text_field.slint";
 import { M3Tabs } from "components/m3_tabs.slint";
 import { M3ListItem } from "components/m3_list_item.slint";
 import { M3Dialog } from "components/m3_dialog.slint";
+import { M3Chip } from "components/m3_chip.slint";
 import { CanvasView } from "canvas_view.slint";
+import { UiFocus } from "ui_focus.slint";
 
 component InspectorSection inherits Rectangle {
     in property <string> title;
@@ -377,6 +379,23 @@ export component EditorView inherits Rectangle {
         init => { editor-focus.focus(); }
 
         key-pressed(event) => {
+            if root.page-rename-open {
+                if event.text == Key.Escape {
+                    root.page-rename-open = false;
+                    return accept;
+                }
+                return reject;
+            }
+            if AppState.question-open {
+                if event.text == Key.Escape {
+                    AppActions.question-answer-cancel();
+                    return accept;
+                }
+                return reject;
+            }
+            if UiFocus.text-input-focused {
+                return reject;
+            }
             if event.modifiers.control || event.modifiers.meta {
                 if event.text == "s" || event.text == "S" {
                     AppActions.save-document();
@@ -402,9 +421,111 @@ export component EditorView inherits Rectangle {
                     AppActions.select-all-nodes();
                     return accept;
                 }
+                if event.text == "g" || event.text == "G" {
+                    if event.modifiers.shift {
+                        AppActions.ungroup-selection();
+                    } else {
+                        AppActions.group-selection();
+                    }
+                    return accept;
+                }
+                if event.text == "]" || event.text == "}" {
+                    AppActions.bring-selection-front();
+                    return accept;
+                }
+                if event.text == "[" || event.text == "{" {
+                    AppActions.send-selection-back();
+                    return accept;
+                }
+                if event.text == "+" || event.text == "=" {
+                    AppActions.zoom-in();
+                    return accept;
+                }
+                if event.text == "-" || event.text == "_" {
+                    AppActions.zoom-out();
+                    return accept;
+                }
+                if event.text == "0" {
+                    AppActions.fit-view();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.modifiers.alt {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                if AppState.active-tool != 0 {
+                    AppActions.set-tool(0);
+                } else if AppState.has-selection {
+                    AppActions.select-none();
+                }
+                return accept;
             }
             if event.text == Key.Backspace || event.text == Key.Delete {
-                AppActions.delete-selection();
+                if AppState.has-selection {
+                    AppActions.delete-selection();
+                }
+                return accept;
+            }
+            if event.text == "v" || event.text == "V" {
+                AppActions.set-tool(0);
+                return accept;
+            }
+            if event.text == "h" || event.text == "H" {
+                AppActions.set-tool(16);
+                return accept;
+            }
+            if event.text == "f" || event.text == "F" {
+                AppActions.set-tool(2);
+                return accept;
+            }
+            if event.text == "r" || event.text == "R" {
+                AppActions.set-tool(4);
+                return accept;
+            }
+            if event.text == "o" || event.text == "O" {
+                AppActions.set-tool(5);
+                return accept;
+            }
+            if event.text == "l" || event.text == "L" {
+                AppActions.set-tool(6);
+                return accept;
+            }
+            if event.text == "t" || event.text == "T" {
+                AppActions.set-tool(9);
+                return accept;
+            }
+            if event.text == "s" || event.text == "S" {
+                AppActions.set-tool(10);
+                return accept;
+            }
+            if event.text == "p" || event.text == "P" {
+                AppActions.set-tool(14);
+                return accept;
+            }
+            if event.text == "i" || event.text == "I" {
+                AppActions.set-tool(18);
+                return accept;
+            }
+            if event.text == "c" || event.text == "C" {
+                AppActions.set-tool(17);
+                return accept;
+            }
+            if event.text == "z" || event.text == "Z" {
+                AppActions.set-tool(19);
+                return accept;
+            }
+            if event.text == "+" || event.text == "=" {
+                AppActions.zoom-in();
+                return accept;
+            }
+            if event.text == "-" || event.text == "_" {
+                AppActions.zoom-out();
+                return accept;
+            }
+            if event.text == "0" {
+                AppActions.fit-view();
                 return accept;
             }
             return reject;
@@ -464,7 +585,7 @@ export component EditorView inherits Rectangle {
                                 overflow: elide;
                             }
                             Text {
-                                text: "\{root.kind-label} · \{AppState.editor-project-name}\{AppState.editor-dirty ? " · Unsaved" : ""}";
+                                text: "\{root.kind-label} · \{AppState.editor-project-name} · \{AppState.editor-dirty ? "Unsaved" : "Saved"}";
                                 color: AppState.editor-dirty ? Theme.tertiary : Theme.on-surface-variant;
                                 font-size: 11px;
                                 overflow: elide;
@@ -486,15 +607,15 @@ export component EditorView inherits Rectangle {
                                 spacing: 1px;
                                 alignment: center;
 
-                                M3IconButton { icon: IconName.MousePointer2; label: "Select tool"; selected: AppState.active-tool == 0; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(0); } }
-                                M3IconButton { icon: IconName.Frame; label: "Frame tool"; selected: AppState.active-tool == 2; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(2); } }
-                                M3IconButton { icon: IconName.Square; label: "Rectangle tool"; selected: AppState.active-tool == 4; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(4); } }
-                                M3IconButton { icon: IconName.Square; label: "Ellipse tool"; selected: AppState.active-tool == 5; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(5); } }
-                                M3IconButton { icon: IconName.Type; label: "Text tool"; selected: AppState.active-tool == 9; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(9); } }
-                                M3IconButton { icon: IconName.StickyNote; label: "Sticky note tool"; selected: AppState.active-tool == 10; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(10); } }
-                                M3IconButton { icon: IconName.PenTool; label: "Line tool"; selected: AppState.active-tool == 6; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(6); } }
-                                M3IconButton { icon: IconName.MousePointer2; label: "Hand tool"; selected: AppState.active-tool == 16; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(16); } }
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom tool"; selected: AppState.active-tool == 19; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(19); } }
+                                M3IconButton { icon: IconName.MousePointer2; label: "Select tool (V)"; selected: AppState.active-tool == 0; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(0); } }
+                                M3IconButton { icon: IconName.Frame; label: "Frame tool (F)"; selected: AppState.active-tool == 2; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(2); } }
+                                M3IconButton { icon: IconName.Square; label: "Rectangle tool (R)"; selected: AppState.active-tool == 4; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(4); } }
+                                M3IconButton { icon: IconName.Square; label: "Ellipse tool (O)"; selected: AppState.active-tool == 5; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(5); } }
+                                M3IconButton { icon: IconName.Type; label: "Text tool (T)"; selected: AppState.active-tool == 9; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(9); } }
+                                M3IconButton { icon: IconName.StickyNote; label: "Sticky note tool (S)"; selected: AppState.active-tool == 10; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(10); } }
+                                M3IconButton { icon: IconName.PenTool; label: "Line tool (L)"; selected: AppState.active-tool == 6; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(6); } }
+                                M3IconButton { icon: IconName.MousePointer2; label: "Hand tool (H)"; selected: AppState.active-tool == 16; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(16); } }
+                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom tool (Z)"; selected: AppState.active-tool == 19; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(19); } }
                             }
                         }
 
@@ -502,7 +623,7 @@ export component EditorView inherits Rectangle {
 
                         M3IconButton {
                             icon: IconName.Undo2;
-                            label: "Undo";
+                            label: "Undo (Ctrl+Z)";
                             enabled: AppState.can-undo;
                             button-size: 32px;
                             icon-size: 17px;
@@ -510,7 +631,7 @@ export component EditorView inherits Rectangle {
                         }
                         M3IconButton {
                             icon: IconName.Redo2;
-                            label: "Redo";
+                            label: "Redo (Ctrl+Shift+Z)";
                             enabled: AppState.can-redo;
                             button-size: 32px;
                             icon-size: 17px;
@@ -518,7 +639,7 @@ export component EditorView inherits Rectangle {
                         }
                         M3IconButton {
                             icon: IconName.Check;
-                            label: "Save design";
+                            label: "Save design (Ctrl+S)";
                             selected: AppState.editor-dirty;
                             variant: AppState.editor-dirty ? IconButtonVariant.tonal : IconButtonVariant.standard;
                             button-size: 32px;
@@ -536,7 +657,7 @@ export component EditorView inherits Rectangle {
                                 padding-right: 4px;
                                 spacing: 0px;
                                 alignment: center;
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom out"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-out(); } }
+                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom out (-)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-out(); } }
                                 Text {
                                     text: AppState.editor-zoom-label;
                                     color: Theme.on-surface;
@@ -546,8 +667,8 @@ export component EditorView inherits Rectangle {
                                     min-width: 42px;
                                     horizontal-alignment: center;
                                 }
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom in"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-in(); } }
-                                M3IconButton { icon: IconName.Frame; label: "Fit to page"; button-size: 26px; icon-size: 14px; clicked => { AppActions.fit-view(); } }
+                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom in (+)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-in(); } }
+                                M3IconButton { icon: IconName.Frame; label: "Fit to page (0)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.fit-view(); } }
                             }
                         }
 
@@ -724,6 +845,7 @@ export component EditorView inherits Rectangle {
                         selection-y: AppState.selection-overlay-y;
                         selection-w: AppState.selection-overlay-w;
                         selection-h: AppState.selection-overlay-h;
+                        selection-rotation: AppState.selection-overlay-rotation;
                         marquee-active: AppState.marquee-active;
                         marquee-x: AppState.marquee-x;
                         marquee-y: AppState.marquee-y;
@@ -845,26 +967,6 @@ export component EditorView inherits Rectangle {
                                         }
                                         HorizontalLayout {
                                             spacing: 8px;
-                                            cross-axis-alignment: center;
-                                            Rectangle {
-                                                width: 28px;
-                                                height: 34px;
-                                                border-radius: Theme.radius-sm;
-                                                background: AppState.selection-fill-swatch;
-                                                border-width: 1px;
-                                                border-color: Theme.outline-variant;
-                                            }
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Fill #RRGGBB";
-                                                text <=> AppState.selection-fill-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-fill(text); }
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
                                             M3TextField {
                                                 horizontal-stretch: 1;
                                                 placeholder: "Rotation °";
@@ -906,6 +1008,245 @@ export component EditorView inherits Rectangle {
                                     }
                                 }
 
+                                InspectorSection {
+                                    title: "Fill";
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "Solid";
+                                                selected: AppState.selection-fill-kind == FillKind.solid;
+                                                clicked => { AppActions.set-selected-fill-kind(FillKind.solid); }
+                                            }
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "Linear";
+                                                selected: AppState.selection-fill-kind == FillKind.linear;
+                                                clicked => { AppActions.set-selected-fill-kind(FillKind.linear); }
+                                            }
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "Radial";
+                                                selected: AppState.selection-fill-kind == FillKind.radial;
+                                                clicked => { AppActions.set-selected-fill-kind(FillKind.radial); }
+                                            }
+                                        }
+                                        if AppState.selection-fill-kind == FillKind.solid : HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 28px;
+                                                height: 34px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-fill-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.outline-variant;
+                                            }
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Fill #RRGGBB";
+                                                text <=> AppState.selection-fill-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-fill(text); }
+                                            }
+                                        }
+                                        if AppState.selection-fill-kind != FillKind.solid : VerticalLayout {
+                                            spacing: 8px;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                cross-axis-alignment: center;
+                                                Rectangle {
+                                                    width: 24px;
+                                                    height: 34px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: AppState.selection-gradient-stop1-swatch;
+                                                    border-width: 1px;
+                                                    border-color: Theme.outline-variant;
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Stop 1 #RRGGBB";
+                                                    text <=> AppState.selection-gradient-stop1-color-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(0, text, AppState.selection-gradient-stop1-position-edit);
+                                                    }
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Pos %";
+                                                    text <=> AppState.selection-gradient-stop1-position-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(0, AppState.selection-gradient-stop1-color-edit, text);
+                                                    }
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                cross-axis-alignment: center;
+                                                Rectangle {
+                                                    width: 24px;
+                                                    height: 34px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: AppState.selection-gradient-stop2-swatch;
+                                                    border-width: 1px;
+                                                    border-color: Theme.outline-variant;
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Stop 2 #RRGGBB";
+                                                    text <=> AppState.selection-gradient-stop2-color-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(1, text, AppState.selection-gradient-stop2-position-edit);
+                                                    }
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Pos %";
+                                                    text <=> AppState.selection-gradient-stop2-position-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(1, AppState.selection-gradient-stop2-color-edit, text);
+                                                    }
+                                                }
+                                            }
+                                            if AppState.selection-gradient-stop3-enabled : HorizontalLayout {
+                                                spacing: 6px;
+                                                cross-axis-alignment: center;
+                                                Rectangle {
+                                                    width: 24px;
+                                                    height: 34px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: AppState.selection-gradient-stop3-swatch;
+                                                    border-width: 1px;
+                                                    border-color: Theme.outline-variant;
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Stop 3 #RRGGBB";
+                                                    text <=> AppState.selection-gradient-stop3-color-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(2, text, AppState.selection-gradient-stop3-position-edit);
+                                                    }
+                                                }
+                                                M3TextField {
+                                                    horizontal-stretch: 1;
+                                                    placeholder: "Pos %";
+                                                    text <=> AppState.selection-gradient-stop3-position-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-stop(2, AppState.selection-gradient-stop3-color-edit, text);
+                                                    }
+                                                }
+                                            }
+                                            M3Button {
+                                                label: AppState.selection-gradient-stop3-enabled ? "Remove stop 3" : "Add stop 3";
+                                                variant: ButtonVariant.outlined;
+                                                height: 30px;
+                                                clicked => {
+                                                    AppActions.set-selected-gradient-stop-enabled(2, !AppState.selection-gradient-stop3-enabled);
+                                                }
+                                            }
+                                            if AppState.selection-fill-kind == FillKind.linear : M3TextField {
+                                                placeholder: "Angle °";
+                                                text <=> AppState.selection-gradient-angle-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-gradient-angle(text); }
+                                            }
+                                            if AppState.selection-fill-kind == FillKind.radial : VerticalLayout {
+                                                spacing: 8px;
+                                                HorizontalLayout {
+                                                    spacing: 8px;
+                                                    M3TextField {
+                                                        horizontal-stretch: 1;
+                                                        placeholder: "Center X %";
+                                                        text <=> AppState.selection-gradient-center-x-edit;
+                                                        clearable: false;
+                                                        field-height: 34px;
+                                                        accepted(text) => {
+                                                            AppActions.set-selected-gradient-center(text, AppState.selection-gradient-center-y-edit);
+                                                        }
+                                                    }
+                                                    M3TextField {
+                                                        horizontal-stretch: 1;
+                                                        placeholder: "Center Y %";
+                                                        text <=> AppState.selection-gradient-center-y-edit;
+                                                        clearable: false;
+                                                        field-height: 34px;
+                                                        accepted(text) => {
+                                                            AppActions.set-selected-gradient-center(AppState.selection-gradient-center-x-edit, text);
+                                                        }
+                                                    }
+                                                }
+                                                M3TextField {
+                                                    placeholder: "Radius px";
+                                                    text <=> AppState.selection-gradient-radius-edit;
+                                                    clearable: false;
+                                                    field-height: 34px;
+                                                    accepted(text) => { AppActions.set-selected-gradient-radius(text); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                InspectorSection {
+                                    title: "Stroke";
+                                    VerticalLayout {
+                                        spacing: 8px;
+                                        M3Chip {
+                                            horizontal-stretch: 1;
+                                            label: AppState.selection-stroke-enabled ? "Stroke enabled" : "Stroke off";
+                                            selected: AppState.selection-stroke-enabled;
+                                            show-check: true;
+                                            clicked => { AppActions.set-selected-stroke-enabled(!AppState.selection-stroke-enabled); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 28px;
+                                                height: 34px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-stroke-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.outline-variant;
+                                                opacity: AppState.selection-stroke-enabled ? 1.0 : 0.4;
+                                            }
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Stroke #RRGGBB";
+                                                text <=> AppState.selection-stroke-color-edit;
+                                                clearable: false;
+                                                enabled: AppState.selection-stroke-enabled;
+                                                field-height: 34px;
+                                                accepted(text) => { AppActions.set-selected-stroke-color(text); }
+                                            }
+                                        }
+                                        M3TextField {
+                                            placeholder: "Stroke width px";
+                                            text <=> AppState.selection-stroke-width-edit;
+                                            clearable: false;
+                                            enabled: AppState.selection-stroke-enabled;
+                                            field-height: 34px;
+                                            accepted(text) => { AppActions.set-selected-stroke-width(text); }
+                                        }
+                                    }
+                                }
+
                                 if AppState.selection-has-text : InspectorSection {
                                     title: "Text";
                                     VerticalLayout {
@@ -914,8 +1255,71 @@ export component EditorView inherits Rectangle {
                                             placeholder: "Text content";
                                             text <=> AppState.selection-text-edit;
                                             clearable: false;
-                                            field-height: 34px;
+                                            multiline: true;
+                                            field-height: 76px;
                                             accepted(text) => { AppActions.set-selected-text(text); }
+                                        }
+                                        M3Button {
+                                            label: "Apply text";
+                                            variant: ButtonVariant.outlined;
+                                            height: 30px;
+                                            clicked => { AppActions.set-selected-text(AppState.selection-text-edit); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Font size";
+                                                text <=> AppState.selection-text-size-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-text-style(text, AppState.selection-text-weight-edit);
+                                                }
+                                            }
+                                            M3TextField {
+                                                horizontal-stretch: 1;
+                                                placeholder: "Weight";
+                                                text <=> AppState.selection-text-weight-edit;
+                                                clearable: false;
+                                                field-height: 34px;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-text-style(AppState.selection-text-size-edit, text);
+                                                }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "400";
+                                                selected: AppState.selection-text-weight == 400;
+                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "400"); }
+                                            }
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "500";
+                                                selected: AppState.selection-text-weight == 500;
+                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "500"); }
+                                            }
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "600";
+                                                selected: AppState.selection-text-weight == 600;
+                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "600"); }
+                                            }
+                                            M3Chip {
+                                                horizontal-stretch: 1;
+                                                label: "700";
+                                                selected: AppState.selection-text-weight == 700;
+                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "700"); }
+                                            }
+                                        }
+                                        Text {
+                                            text: "Family: \{AppState.selection-text-family} · Align: \{AppState.selection-text-align} · Line height: \{AppState.selection-text-line-height}";
+                                            color: Theme.on-surface-variant;
+                                            font-size: Theme.text-caption;
+                                            wrap: word-wrap;
                                         }
                                     }
                                 }

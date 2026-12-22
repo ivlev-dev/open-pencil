@@ -119,6 +119,104 @@ impl Document {
                 *after_parent,
                 *after_index,
             ),
+            Change::VariableCollectionCreated { collection } => {
+                if self.variable_collections.contains_key(&collection.id) {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable collection {} already exists", collection.id),
+                    });
+                }
+                self.variable_collections
+                    .insert(collection.id.clone(), (**collection).clone());
+                Ok(())
+            }
+            Change::VariableCollectionDeleted {
+                collection,
+                variables,
+            } => {
+                let Some(current) = self.variable_collections.get(&collection.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable collection {} does not exist", collection.id),
+                    });
+                };
+                if current != collection.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!(
+                            "variable collection {} does not match deleted snapshot",
+                            collection.id
+                        ),
+                    });
+                }
+                self.variable_collections.remove(&collection.id);
+                for variable in variables {
+                    self.variables.remove(&variable.id);
+                }
+                Ok(())
+            }
+            Change::VariableCollectionUpdated { before, after } => {
+                let Some(current) = self.variable_collections.get(&before.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable collection {} does not exist", before.id),
+                    });
+                };
+                if current != before.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!(
+                            "variable collection {} does not match before snapshot",
+                            before.id
+                        ),
+                    });
+                }
+                self.variable_collections
+                    .insert(after.id.clone(), (**after).clone());
+                Ok(())
+            }
+            Change::VariableCreated { variable } => {
+                if self.variables.contains_key(&variable.id) {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} already exists", variable.id),
+                    });
+                }
+                self.variables
+                    .insert(variable.id.clone(), (**variable).clone());
+                Ok(())
+            }
+            Change::VariableDeleted { variable } => {
+                let Some(current) = self.variables.get(&variable.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not exist", variable.id),
+                    });
+                };
+                if current != variable.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not match deleted snapshot", variable.id),
+                    });
+                }
+                self.variables.remove(&variable.id);
+                Ok(())
+            }
+            Change::VariableUpdated { before, after } => {
+                let Some(current) = self.variables.get(&before.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not exist", before.id),
+                    });
+                };
+                if current != before.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not match before snapshot", before.id),
+                    });
+                }
+                self.variables.insert(after.id.clone(), (**after).clone());
+                Ok(())
+            }
+            Change::ActiveModesChanged { before, after } => {
+                if self.active_modes != *before {
+                    return Err(DocumentError::Invariant {
+                        reason: "active variable modes do not match before snapshot".to_owned(),
+                    });
+                }
+                self.active_modes = after.clone();
+                Ok(())
+            }
         }
     }
 
@@ -168,6 +266,88 @@ impl Document {
                 *before_parent,
                 *before_index,
             ),
+            Change::VariableCollectionCreated { collection } => {
+                self.variable_collections.remove(&collection.id);
+                Ok(())
+            }
+            Change::VariableCollectionDeleted {
+                collection,
+                variables,
+            } => {
+                if self.variable_collections.contains_key(&collection.id) {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable collection {} already exists", collection.id),
+                    });
+                }
+                for variable in variables {
+                    if self.variables.contains_key(&variable.id) {
+                        return Err(DocumentError::Invariant {
+                            reason: format!("variable {} already exists", variable.id),
+                        });
+                    }
+                }
+                self.variable_collections
+                    .insert(collection.id.clone(), (**collection).clone());
+                for variable in variables {
+                    self.variables.insert(variable.id.clone(), variable.clone());
+                }
+                Ok(())
+            }
+            Change::VariableCollectionUpdated { before, after } => {
+                let Some(current) = self.variable_collections.get(&after.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable collection {} does not exist", after.id),
+                    });
+                };
+                if current != after.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!(
+                            "variable collection {} does not match after snapshot",
+                            after.id
+                        ),
+                    });
+                }
+                self.variable_collections
+                    .insert(before.id.clone(), (**before).clone());
+                Ok(())
+            }
+            Change::VariableCreated { variable } => {
+                self.variables.remove(&variable.id);
+                Ok(())
+            }
+            Change::VariableDeleted { variable } => {
+                if self.variables.contains_key(&variable.id) {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} already exists", variable.id),
+                    });
+                }
+                self.variables
+                    .insert(variable.id.clone(), (**variable).clone());
+                Ok(())
+            }
+            Change::VariableUpdated { before, after } => {
+                let Some(current) = self.variables.get(&after.id) else {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not exist", after.id),
+                    });
+                };
+                if current != after.as_ref() {
+                    return Err(DocumentError::Invariant {
+                        reason: format!("variable {} does not match after snapshot", after.id),
+                    });
+                }
+                self.variables.insert(before.id.clone(), (**before).clone());
+                Ok(())
+            }
+            Change::ActiveModesChanged { before, after } => {
+                if self.active_modes != *after {
+                    return Err(DocumentError::Invariant {
+                        reason: "active variable modes do not match after snapshot".to_owned(),
+                    });
+                }
+                self.active_modes = before.clone();
+                Ok(())
+            }
         }
     }
 

@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-use crate::{NodeId, NodeKind};
+use crate::{NodeId, NodeKind, VariableCollectionId, VariableId, VariableType};
 
 /// Errors returned by document and transaction operations.
 ///
@@ -111,6 +111,56 @@ pub enum DocumentError {
     /// An atomic change set failed and its partial rollback also failed.
     #[error("atomic update failed: {0}")]
     AtomicUpdateFailed(String),
+    /// A variable collection identifier does not exist.
+    #[error("variable collection {0} does not exist")]
+    VariableCollectionNotFound(VariableCollectionId),
+    /// A variable identifier does not exist.
+    #[error("variable {0} does not exist")]
+    VariableNotFound(VariableId),
+    /// A mode identifier does not belong to the addressed collection.
+    #[error("mode {mode} does not exist in variable collection {collection}")]
+    VariableModeNotFound {
+        /// The collection that was addressed.
+        collection: VariableCollectionId,
+        /// The missing mode.
+        mode: crate::ModeId,
+    },
+    /// A variable has no value that can be resolved.
+    #[error("variable {variable} has no value in mode {mode}")]
+    VariableValueMissing {
+        /// The variable that was resolved.
+        variable: VariableId,
+        /// The mode that was selected.
+        mode: crate::ModeId,
+    },
+    /// Following aliases returned to a variable already being resolved.
+    #[error("variable alias cycle detected at {variable}")]
+    VariableAliasCycle {
+        /// The variable where a cycle was found.
+        variable: VariableId,
+    },
+    /// A variable or binding value did not match the expected variable type.
+    #[error("variable {variable} was expected to be {expected:?}, found {actual}")]
+    VariableTypeMismatch {
+        /// The variable involved.
+        variable: VariableId,
+        /// The expected type.
+        expected: VariableType,
+        /// The actual value kind.
+        actual: &'static str,
+    },
+    /// An operation would create a cycle between a component and its instances.
+    #[error("component reference cycle through {component}")]
+    ComponentCycle {
+        /// The component that closes the cycle.
+        component: NodeId,
+    },
+    /// An instance operation addressed an invalid component or node.
+    #[error("invalid instance operation: {reason}")]
+    InvalidInstanceOperation {
+        /// What made the operation invalid.
+        reason: String,
+    },
 }
 
 /// Alias for [`DocumentError`] used by the graph layer.

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod commands;
+mod components;
 mod editor;
 mod error;
 mod pages;
@@ -13,9 +14,12 @@ mod properties;
 mod shapes;
 mod snapshot;
 mod state;
+mod variables;
 
 #[cfg(test)]
 mod command_tests;
+#[cfg(test)]
+mod feature_tests;
 #[cfg(test)]
 mod tests;
 

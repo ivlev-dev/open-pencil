@@ -478,6 +478,7 @@ pub(crate) fn resolve_supported_format(
             "fig" => DocumentFormat::Fig,
             "jam" => DocumentFormat::Jam,
             "deck" => DocumentFormat::Deck,
+            "svg" => DocumentFormat::Svg,
             other => {
                 return Err(ToolError::InvalidInput(format!(
                     "unsupported document format: {other}"

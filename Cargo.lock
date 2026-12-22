@@ -5623,6 +5623,8 @@ dependencies = [
  "base64 0.22.1",
  "open-pencil-fig",
  "open-pencil-graph",
+ "resvg",
+ "roxmltree 0.21.2",
  "serde_bytes",
  "serde_json",
  "smol_str 0.3.7",
