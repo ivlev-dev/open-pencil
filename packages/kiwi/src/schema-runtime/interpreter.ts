@@ -307,98 +307,154 @@ export function compileSchemaTables(
     return empty
   }
 
-  const readArrayLength = (field: CompiledField, bb: ByteBuffer): number => {
-    const length = bb.readVarUint()
-    // Every element must take a byte, or a few bytes could claim any number of elements.
-    if (length > bb.length - bb.offset || (length > 0 && isZeroWidth(field))) invalidMessage()
-    return length
+  const skipPrimitive = {
+    bool: (bb: ByteBuffer): void => void bb.readByte(),
+    int: (bb: ByteBuffer): void => bb.skipVarUint(),
+    float: (bb: ByteBuffer): void => bb.skipVarFloat(),
+    string: (bb: ByteBuffer): void => bb.skipString(),
+    int64: (bb: ByteBuffer): void => bb.skipVarUint64()
+  }
+  const primitiveSkip = (type: TypeCode): ((bb: ByteBuffer) => void) | undefined => {
+    switch (type) {
+      case TYPE.BOOL:
+      case TYPE.BYTE:
+        return skipPrimitive.bool
+      case TYPE.INT:
+      case TYPE.UINT:
+      case TYPE.ENUM:
+        return skipPrimitive.int
+      case TYPE.FLOAT:
+        return skipPrimitive.float
+      case TYPE.STRING:
+        return skipPrimitive.string
+      case TYPE.INT64:
+      case TYPE.UINT64:
+        return skipPrimitive.int64
+      default:
+        return undefined
+    }
+  }
+
+  /** Skips one struct or message value; built lazily so recursive messages can name themselves. */
+  const definitionSkips = new WeakMap<CompiledDefinition, (bb: ByteBuffer) => void>()
+  const definitionSkip = (target: CompiledDefinition): ((bb: ByteBuffer) => void) => {
+    let skip = definitionSkips.get(target)
+    if (!skip) {
+      if (target.kind === 'STRUCT') {
+        const fields = target.fields
+        skip = (bb) => {
+          for (let i = 0; i < fields.length; i++) fields[i].skip(bb)
+        }
+      } else {
+        const byId = target.byId
+        skip = (bb) => {
+          let id = bb.readVarUint()
+          while (id !== 0) {
+            const inner = byId[id]
+            if (!inner) invalidMessage()
+            inner.skip(bb)
+            id = bb.readVarUint()
+          }
+        }
+      }
+      definitionSkips.set(target, skip)
+    }
+    return skip
   }
 
   /**
-   * Skips one value of `field`'s element type, whether or not the field is an array. One
-   * shared function keeps the recursive call monomorphic across every schema type.
+   * Each field's skip is specialized at compile time for its type and array flag, so skipping a
+   * value has no type switch or schema lookup; arrays skip in bulk and share their readers.
    */
-  const skipElement = (field: CompiledField, bb: ByteBuffer): void => {
-    switch (field.type) {
-      case TYPE.BOOL:
-      case TYPE.BYTE:
-        bb.readByte()
-        return
-      case TYPE.INT:
-      case TYPE.UINT:
-      case TYPE.ENUM:
-        bb.skipVarUint()
-        return
-      case TYPE.FLOAT:
-        bb.skipVarFloat()
-        return
-      case TYPE.STRING:
-        bb.skipString()
-        return
-      case TYPE.INT64:
-      case TYPE.UINT64:
-        bb.skipVarUint64()
-        return
-      case TYPE.STRUCT: {
-        const fields = (field.definition as CompiledDefinition).fields
-        for (let i = 0; i < fields.length; i++) skipField(fields[i], bb)
-        return
-      }
-      default: {
-        const byId = (field.definition as CompiledDefinition).byId
-        let id = bb.readVarUint()
-        while (id !== 0) {
-          const inner = byId[id]
-          if (!inner) invalidMessage()
-          skipField(inner, bb)
-          id = bb.readVarUint()
-        }
-      }
-    }
+  const elementSkips = new WeakMap<CompiledField, (bb: ByteBuffer) => void>()
+  const readSkippedLength = (bb: ByteBuffer): number => {
+    const length = bb.readVarUint()
+    // Every element must take a byte, or a few bytes could claim any number of elements.
+    if (length > bb.length - bb.offset) invalidMessage()
+    return length
   }
-
-  const skipField = (field: CompiledField, bb: ByteBuffer): void => {
-    if (!field.isArray) {
-      skipElement(field, bb)
-      return
-    }
-    if (field.type === TYPE.BYTE) {
-      bb.skipByteArray()
-      return
-    }
-    const length = readArrayLength(field, bb)
-    switch (field.type) {
+  const skipByteArray = (bb: ByteBuffer): void => bb.skipByteArray()
+  const primitiveArraySkips = new Map<TypeCode, (bb: ByteBuffer) => void>()
+  const primitiveArraySkip = (type: TypeCode): ((bb: ByteBuffer) => void) | undefined => {
+    const known = primitiveArraySkips.get(type)
+    if (known) return known
+    let skip: (bb: ByteBuffer) => void
+    switch (type) {
       case TYPE.BOOL:
-        bb.skipBytes(length)
-        return
+        skip = (bb) => bb.skipBytes(readSkippedLength(bb))
+        break
       case TYPE.INT:
       case TYPE.UINT:
       case TYPE.ENUM:
-        bb.skipVarUints(length)
-        return
+        skip = (bb) => bb.skipVarUints(readSkippedLength(bb))
+        break
       case TYPE.FLOAT:
-        bb.skipVarFloats(length)
-        return
+        skip = (bb) => bb.skipVarFloats(readSkippedLength(bb))
+        break
       case TYPE.STRING:
-        bb.skipStrings(length)
-        return
+        skip = (bb) => bb.skipStrings(readSkippedLength(bb))
+        break
       case TYPE.INT64:
       case TYPE.UINT64:
-        bb.skipVarUint64s(length)
-        return
+        skip = (bb) => bb.skipVarUint64s(readSkippedLength(bb))
+        break
       default:
-        for (let i = 0; i < length; i++) skipElement(field, bb)
+        return undefined
+    }
+    primitiveArraySkips.set(type, skip)
+    return skip
+  }
+  const compositeArraySkips = new WeakMap<CompiledDefinition, (bb: ByteBuffer) => void>()
+  const installSkips = (): void => {
+    for (const definition of definitions) {
+      for (const field of definition.fields) {
+        const primitive = primitiveSkip(field.type)
+        const target = field.definition
+        let element: (bb: ByteBuffer) => void
+        if (primitive) {
+          element = primitive
+        } else {
+          element = definitionSkip(target as CompiledDefinition)
+        }
+        elementSkips.set(field, element)
+        if (!field.isArray) {
+          field.skip = element
+          continue
+        }
+        if (field.type === TYPE.BYTE) {
+          field.skip = skipByteArray
+          continue
+        }
+        const primitiveArray = primitiveArraySkip(field.type)
+        if (primitiveArray) {
+          field.skip = primitiveArray
+          continue
+        }
+        const skipOne = element
+        let arraySkip = compositeArraySkips.get(target as CompiledDefinition)
+        if (!arraySkip) {
+          const zero = isZeroWidth(field)
+          arraySkip = (bb) => {
+            const length = bb.readVarUint()
+            if (length > bb.length - bb.offset || (length > 0 && zero)) invalidMessage()
+            for (let i = 0; i < length; i++) skipOne(bb)
+          }
+          compositeArraySkips.set(target as CompiledDefinition, arraySkip)
+        }
+        field.skip = arraySkip
+      }
     }
   }
+  installSkips()
 
   const skip = (field: CompiledField, bb: ByteBuffer): void => {
-    skipField(field, bb)
+    field.skip(bb)
   }
   const skipValue = (field: CompiledField, bb: ByteBuffer): void => {
-    skipElement(field, bb)
+    const element = elementSkips.get(field)
+    if (element) element(bb)
+    else invalidMessage()
   }
-  for (const definition of definitions)
-    for (const field of definition.fields) field.skip = (bb) => skipField(field, bb)
 
   const decode = (target: CompiledDefinition, bb: ByteBuffer): RuntimeMessage => {
     const result: RuntimeMessage = {}
@@ -406,7 +462,7 @@ export function compileSchemaTables(
     if (target.kind === 'STRUCT') {
       for (let i = 0; i < fields.length; i++) {
         const field = fields[i]
-        if (field.isDeprecated) skipField(field, bb)
+        if (field.isDeprecated) field.skip(bb)
         else result[field.name] = field.read(bb)
       }
       return result
@@ -422,7 +478,7 @@ export function compileSchemaTables(
         let id = bb.readVarUint()
         while (id !== 0) {
           const field = byId[id] ?? invalidMessage()
-          if (!field.kept || field.isDeprecated) skipField(field, bb)
+          if (!field.kept || field.isDeprecated) field.skip(bb)
           else result[field.name] = field.read(bb)
           id = bb.readVarUint()
         }
@@ -434,7 +490,7 @@ export function compileSchemaTables(
     let id = bb.readVarUint()
     while (id !== 0) {
       const field = byId[id] ?? invalidMessage()
-      if (field.isDeprecated) skipField(field, bb)
+      if (field.isDeprecated) field.skip(bb)
       else result[field.name] = field.read(bb)
       id = bb.readVarUint()
     }
@@ -457,62 +513,153 @@ export function compileSchemaTables(
     return whole
   }
 
-  /** Builds one closure per field so reading a value has no type switch or schema lookups. */
+  /**
+   * Reads are specialized at compile time and shared by type or target definition, so decoding
+   * has no type switch or schema lookup and keeps call sites monomorphic.
+   */
   const installReads = (): void => {
-    const elementReader = (field: CompiledField): ((bb: ByteBuffer) => RuntimeValue) => {
-      switch (field.type) {
+    const primitiveReads = {
+      bool: (bb: ByteBuffer): RuntimeValue => !!bb.readByte(),
+      byte: (bb: ByteBuffer): RuntimeValue => bb.readByte(),
+      int: (bb: ByteBuffer): RuntimeValue => bb.readVarInt(),
+      uint: (bb: ByteBuffer): RuntimeValue => bb.readVarUint(),
+      float: (bb: ByteBuffer): RuntimeValue => bb.readVarFloat(),
+      string: (bb: ByteBuffer): RuntimeValue => bb.readString(),
+      int64: (bb: ByteBuffer): RuntimeValue => bb.readVarInt64(),
+      uint64: (bb: ByteBuffer): RuntimeValue => bb.readVarUint64()
+    }
+    const primitiveRead = (type: TypeCode): ((bb: ByteBuffer) => RuntimeValue) | undefined => {
+      switch (type) {
         case TYPE.BOOL:
-          return (bb) => !!bb.readByte()
+          return primitiveReads.bool
         case TYPE.BYTE:
-          return (bb) => bb.readByte()
+          return primitiveReads.byte
         case TYPE.INT:
-          return (bb) => bb.readVarInt()
+          return primitiveReads.int
         case TYPE.UINT:
-          return (bb) => bb.readVarUint()
+          return primitiveReads.uint
         case TYPE.FLOAT:
-          return (bb) => bb.readVarFloat()
+          return primitiveReads.float
         case TYPE.STRING:
-          return (bb) => bb.readString()
+          return primitiveReads.string
         case TYPE.INT64:
-          return (bb) => bb.readVarInt64()
+          return primitiveReads.int64
         case TYPE.UINT64:
-          return (bb) => bb.readVarUint64()
-        case TYPE.ENUM: {
-          const names = (field.definition as CompiledDefinition).names
-          return preserveUnknownEnums
-            ? (bb) => {
-                const code = bb.readVarUint()
-                return names[code] ?? code
-              }
-            : (bb) => names[bb.readVarUint()] as RuntimeValue
-        }
-        default: {
-          const target = field.definition as CompiledDefinition
-          return (bb) => decode(target, bb)
-        }
+          return primitiveReads.uint64
+        default:
+          return undefined
       }
     }
+    const enumReaders = new WeakMap<CompiledDefinition, (bb: ByteBuffer) => RuntimeValue>()
+    const enumReader = (target: CompiledDefinition): ((bb: ByteBuffer) => RuntimeValue) => {
+      let reader = enumReaders.get(target)
+      if (!reader) {
+        const names = target.names
+        reader = preserveUnknownEnums
+          ? (bb) => {
+              const code = bb.readVarUint()
+              return names[code] ?? code
+            }
+          : (bb) => names[bb.readVarUint()] as RuntimeValue
+        enumReaders.set(target, reader)
+      }
+      return reader
+    }
+    const objectReaders = new WeakMap<CompiledDefinition, (bb: ByteBuffer) => RuntimeValue>()
+    const objectReader = (target: CompiledDefinition): ((bb: ByteBuffer) => RuntimeValue) => {
+      let reader = objectReaders.get(target)
+      if (!reader) {
+        reader = (bb) => decode(target, bb)
+        objectReaders.set(target, reader)
+      }
+      return reader
+    }
+    const primitiveArrayReaders = new Map<TypeCode, (bb: ByteBuffer) => RuntimeValue>()
+    const primitiveArrayReader = (
+      type: TypeCode
+    ): ((bb: ByteBuffer) => RuntimeValue) | undefined => {
+      const known = primitiveArrayReaders.get(type)
+      if (known) return known
+      let readElement: ((bb: ByteBuffer) => RuntimeValue) | undefined
+      switch (type) {
+        case TYPE.BOOL:
+          readElement = primitiveReads.bool
+          break
+        case TYPE.INT:
+          readElement = primitiveReads.int
+          break
+        case TYPE.UINT:
+          readElement = primitiveReads.uint
+          break
+        case TYPE.FLOAT:
+          readElement = primitiveReads.float
+          break
+        case TYPE.STRING:
+          readElement = primitiveReads.string
+          break
+        case TYPE.INT64:
+          readElement = primitiveReads.int64
+          break
+        case TYPE.UINT64:
+          readElement = primitiveReads.uint64
+          break
+        default:
+          return undefined
+      }
+      const reader = (bb: ByteBuffer): RuntimeValue => {
+        const length = bb.readVarUint()
+        // Every element must take a byte, or a few bytes could claim any number of elements.
+        if (length > bb.length - bb.offset) invalidMessage()
+        // eslint-disable-next-line unicorn/no-new-array -- preallocate the dense decoded array
+        const values = new Array<RuntimeValue>(length)
+        for (let i = 0; i < length; i++) values[i] = readElement(bb)
+        return values
+      }
+      primitiveArrayReaders.set(type, reader)
+      return reader
+    }
+    const objectArrayReaders = new WeakMap<CompiledDefinition, (bb: ByteBuffer) => RuntimeValue>()
+    const readByteArray = (bb: ByteBuffer): RuntimeValue => bb.readByteArray()
     for (const definition of definitions) {
       for (const field of definition.fields) {
-        const readElement = elementReader(field)
+        const primitive = primitiveRead(field.type)
+        let readElement: (bb: ByteBuffer) => RuntimeValue
+        if (primitive) {
+          readElement = primitive
+        } else if (field.type === TYPE.ENUM) {
+          readElement = enumReader(field.definition as CompiledDefinition)
+        } else {
+          readElement = objectReader(field.definition as CompiledDefinition)
+        }
         if (!field.isArray) {
           field.read = readElement
           continue
         }
         if (field.type === TYPE.BYTE) {
-          field.read = (bb) => bb.readByteArray()
+          field.read = readByteArray
           continue
         }
-        const zero = isZeroWidth(field)
-        field.read = (bb) => {
-          const length = bb.readVarUint()
-          // Every element must take a byte, or a few bytes could claim any number of elements.
-          if (length > bb.length - bb.offset || (length > 0 && zero)) invalidMessage()
-          // eslint-disable-next-line unicorn/no-new-array -- preallocate the dense decoded array
-          const values = new Array<RuntimeValue>(length)
-          for (let i = 0; i < length; i++) values[i] = readElement(bb)
-          return values
+        const primitiveArray = primitiveArrayReader(field.type)
+        if (primitiveArray) {
+          field.read = primitiveArray
+          continue
         }
+        const target = field.definition as CompiledDefinition
+        let reader = objectArrayReaders.get(target)
+        if (!reader) {
+          const zero = isZeroWidth(field)
+          reader = (bb): RuntimeValue => {
+            const length = bb.readVarUint()
+            // Every element must take a byte, or a few bytes could claim any number of elements.
+            if (length > bb.length - bb.offset || (length > 0 && zero)) invalidMessage()
+            // eslint-disable-next-line unicorn/no-new-array -- preallocate the dense decoded array
+            const values = new Array<RuntimeValue>(length)
+            for (let i = 0; i < length; i++) values[i] = readElement(bb)
+            return values
+          }
+          objectArrayReaders.set(target, reader)
+        }
+        field.read = reader
       }
     }
   }

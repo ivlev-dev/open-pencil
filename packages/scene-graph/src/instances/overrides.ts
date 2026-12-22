@@ -8,11 +8,24 @@ export interface InstanceOverrideState {
 const BINDING_OVERRIDE_PREFIX = 'boundVariables/'
 
 /**
+ * Binding override fields by the binding field they claim: a load asks for the same few fields
+ * (width, height, corners, strokes) for every layer, so the name is built once per field.
+ */
+const bindingOverrideFields = new Map<string, InstanceOverrideField>()
+const MAX_CACHED_BINDING_FIELDS = 4096
+
+/**
  * The override field that claims a layer's binding of `field`, which keeps that binding, or its
  * absence, through a sync. `boundVariables` alone claims every binding of the layer.
  */
 export function bindingOverrideField(field: string): InstanceOverrideField {
-  return `${BINDING_OVERRIDE_PREFIX}${field}`
+  let override = bindingOverrideFields.get(field)
+  if (override === undefined) {
+    if (bindingOverrideFields.size >= MAX_CACHED_BINDING_FIELDS) bindingOverrideFields.clear()
+    override = `${BINDING_OVERRIDE_PREFIX}${field}`
+    bindingOverrideFields.set(field, override)
+  }
+  return override
 }
 
 /** The binding field an override field claims, or null for an override of anything else. */

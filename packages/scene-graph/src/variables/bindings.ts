@@ -124,20 +124,28 @@ function resolvedNumbers(
   const reader = createNodeVariableResolver(graph, node.id)
   let levels: InstanceScaleLevel[] | undefined
   const scaleLevels = () => (levels ??= instanceScaleLevels(graph, node))
-  for (const [field, variableId] of Object.entries(bindings)) {
+  for (const field in bindings) {
+    if (!Object.hasOwn(bindings, field)) continue
     if (!resolvesToNumber(field)) continue
+    const variableId = bindings[field]
     if (isSizeField(field) && hasInstanceOverride(graph, node.id, field)) {
       continue
     }
     const value = reader.number(variableId)
     if (value === undefined || !Number.isFinite(value)) continue
+    const styleBoundField = field in styleBound
+    const needsLevels = styleBoundField
+      ? isTextStyleLength(field)
+      : field !== 'opacity' &&
+        field !== 'rotation' &&
+        (node.variableBindingScales[field] !== undefined || field.startsWith('effects/'))
     const effective = layerBoundNumber(
       graph,
       node,
       field,
       value,
-      field in styleBound,
-      scaleLevels()
+      styleBoundField,
+      needsLevels ? scaleLevels() : undefined
     )
     if (!Number.isFinite(effective)) continue
     const next = boundNumberValue(

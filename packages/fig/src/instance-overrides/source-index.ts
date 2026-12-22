@@ -75,7 +75,15 @@ export function createSourceIndex(changes: readonly NodeChange[]): SourceIndex {
     if (siblings) siblings.push(change)
     else children.set(parentId, [change])
   }
-  for (const siblings of children.values()) if (siblings.length > 1) siblings.sort(bySavedPosition)
+  for (const siblings of children.values()) {
+    if (siblings.length <= 1) continue
+    siblings.sort((a, b) => {
+      const left = a.parentIndex?.position ?? ''
+      const right = b.parentIndex?.position ?? ''
+      if (left === right) return 0
+      return left < right ? -1 : 1
+    })
+  }
   return { sources, children }
 }
 
@@ -86,6 +94,38 @@ export function createInterpreterIndex(changes: readonly NodeChange[]): Interpre
     ...index,
     variables: createDocumentVariables(activeRecords),
     textStyle: createTextStyleLookup(index.sources, assetIdsByKey(activeRecords))
+  }
+}
+
+/** A read-only set view over a map's keys, without materializing one entry per key. */
+export function sourceIdSet(sources: ReadonlyMap<string, unknown>): ReadonlySet<string> {
+  return {
+    get size() {
+      return sources.size
+    },
+    has(id: string) {
+      return sources.has(id)
+    },
+    keys() {
+      return sources.keys()
+    },
+    values() {
+      return sources.keys()
+    },
+    entries() {
+      const entries: [string, string][] = []
+      for (const id of sources.keys()) entries.push([id, id])
+      return entries[Symbol.iterator]()
+    },
+    [Symbol.iterator]() {
+      return sources.keys()
+    },
+    forEach(
+      callback: (value: string, key: string, set: ReadonlySet<string>) => void,
+      thisArg?: unknown
+    ) {
+      for (const id of sources.keys()) callback.call(thisArg, id, id, this)
+    }
   }
 }
 

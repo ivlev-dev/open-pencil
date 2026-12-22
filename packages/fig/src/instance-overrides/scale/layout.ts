@@ -69,9 +69,12 @@ export function applyInstanceLayoutScale(root: InstanceOccurrence, source: NodeC
   if (factor === 1) return
   for (const node of occurrences(root)) {
     node.layoutScale = (node.layoutScale ?? 1) * factor
-    for (const field of Object.keys(node.variableBindingScales ?? {})) {
-      if (node.variableBindingScales && field !== 'opacity' && field !== 'rotation')
-        node.variableBindingScales[field] *= factor
+    const scales = node.variableBindingScales
+    if (scales) {
+      for (const field in scales) {
+        if (Object.hasOwn(scales, field) && field !== 'opacity' && field !== 'rotation')
+          scales[field] *= factor
+      }
     }
     const props = node.properties
     scaleTextLayout(props, factor)

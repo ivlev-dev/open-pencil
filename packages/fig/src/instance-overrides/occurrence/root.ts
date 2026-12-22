@@ -63,11 +63,9 @@ export function resolveRoot(
   structural: readonly StructuralLayer[],
   rank: number
 ): RootResolution {
-  // An ordinary layer has no component identity, assignments, or structural layers to resolve.
+  // An ordinary layer, or a definition expanded without assignments or a swap, has nothing to resolve.
   if (
     structural.length === 0 &&
-    source.type !== 'INSTANCE' &&
-    source.type !== 'SYMBOL' &&
     !raw.symbolData?.symbolID &&
     !source.symbolData?.symbolID &&
     !(source.componentPropAssignments as unknown[] | undefined)?.length

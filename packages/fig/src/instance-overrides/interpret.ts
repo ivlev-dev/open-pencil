@@ -379,7 +379,19 @@ function interpretRoot(
     try {
       const owner: Owner = { id, rank, mainComponentId: null, unresolved: [] }
       const own = ownLayers(source, owner)
-      const structural = [...own.structural, ...layers].sort((a, b) => b.owner.rank - a.owner.rank)
+      const ownStructural = own.structural
+      let structural: readonly StructuralLayer[]
+      if (ownStructural.length === 0) {
+        structural =
+          layers.length > 1 ? [...layers].sort((a, b) => b.owner.rank - a.owner.rank) : layers
+      } else if (layers.length === 0) {
+        structural =
+          ownStructural.length > 1
+            ? [...ownStructural].sort((a, b) => b.owner.rank - a.owner.rank)
+            : ownStructural
+      } else {
+        structural = [...ownStructural, ...layers].sort((a, b) => b.owner.rank - a.owner.rank)
+      }
       const root = resolveRoot(sources, raw, source, record.superseded, structural, rank)
       const choice = choose(id, root, record.symbolOwner, rank)
       if (choice === null) return null
@@ -470,19 +482,26 @@ function interpretRoot(
       return { base: null, children: [], dangling: true }
     }
     owner.mainComponentId = terminalComponent(index, componentId)
-    const crossing = descendant.map((layer) =>
-      replaced.length ? { ...layer, boundary: { replaced, path: layer.path } } : layer
-    )
-    const rootLayers = groups
-      .filter((group) => group.assignments.length)
-      .map((group): StructuralLayer => ({
+    const crossing =
+      replaced.length > 0 && descendant.length > 0
+        ? descendant.map((layer) => ({ ...layer, boundary: { replaced, path: layer.path } }))
+        : descendant
+    const rootLayers: StructuralLayer[] = []
+    for (const group of groups) {
+      if (group.assignments.length === 0) continue
+      rootLayers.push({
         // The instance that declared the assignments chose what they swap in, not this one.
         owner: { ...owner, id: group.ownerId ?? owner.id, rank: group.rank },
         declaredPath: [],
         path: [],
         assignments: group.assignments
-      }))
-    const base = expand(componentId, [], [...rootLayers, ...crossing], rank + 1, modes, chosenAt)
+      })
+    }
+    let forwarded: readonly StructuralLayer[]
+    if (rootLayers.length === 0) forwarded = crossing
+    else if (crossing.length === 0) forwarded = rootLayers
+    else forwarded = [...rootLayers, ...crossing]
+    const base = expand(componentId, [], forwarded, rank + 1, modes, chosenAt)
     // An instance standing in for a component can lead back into itself; it then shows nothing.
     if (!base) return { base: null, children: [], dangling: true }
     return { base, children: base.children }

@@ -5,11 +5,22 @@ function isPlainData(value: object): value is Record<string, unknown> {
 
 function cloneValue(value: unknown): unknown {
   if (value === null || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map((entry) => cloneValue(entry))
+  if (Array.isArray(value)) {
+    const copy = value.slice()
+    for (let i = 0; i < copy.length; i++) {
+      const entry: unknown = copy[i]
+      if (entry !== null && typeof entry === 'object') copy[i] = cloneValue(entry)
+    }
+    return copy
+  }
   // Byte buffers and anything else that is not plain data keep the structured algorithm.
   if (!isPlainData(value)) return structuredClone(value)
   const copy: Record<string, unknown> = {}
-  for (const key of Object.keys(value)) copy[key] = cloneValue(value[key])
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue
+    const entry = value[key]
+    copy[key] = entry !== null && typeof entry === 'object' ? cloneValue(entry) : entry
+  }
   return copy
 }
 

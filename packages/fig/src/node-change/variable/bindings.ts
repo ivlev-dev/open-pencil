@@ -299,7 +299,11 @@ export function claimedVariableMaps(
   layer: VariableConsumptionSource,
   claim: VariableConsumptionSource
 ): Record<string, unknown> {
-  return { ...shareVariableConsumptionMaps(layer, claim), ...mergeVariableModeMaps(layer, claim) }
+  const consumption = shareVariableConsumptionMaps(layer, claim)
+  if (!('variableModeBySetMap' in claim)) return consumption
+  const modes = mergeVariableModeMaps(layer, claim)
+  if (consumption === NO_CONSUMPTION_MAPS) return { ...modes }
+  return { ...consumption, ...modes }
 }
 
 const VARIABLE_TYPES = [

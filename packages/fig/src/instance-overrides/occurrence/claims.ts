@@ -112,12 +112,16 @@ function applyPropertyClaim(
 ): void {
   // An assignment by this owner or an outer one supersedes the explicit value for the same field.
   const bound = assignedFields.get(target)
-  const retained = Object.fromEntries(
-    Object.entries(layer.props).filter(([field]) => {
-      const rank = bound?.get(field)
-      return rank === undefined || rank > ownerRank
-    })
-  )
+  let retained = layer.props
+  if (bound && bound.size > 0) {
+    const kept: Record<string, unknown> = {}
+    for (const field in layer.props) {
+      if (!Object.hasOwn(layer.props, field)) continue
+      const rank = bound.get(field)
+      if (rank === undefined || rank > ownerRank) kept[field] = layer.props[field]
+    }
+    retained = kept
+  }
   yieldToInheritedTextStyle(target, retained, index.textStyle)
   if (Object.keys(retained).length === 0) {
     return

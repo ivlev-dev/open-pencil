@@ -1,7 +1,9 @@
 import type { SceneNode } from '@open-pencil/scene-graph'
+import { copyNodeState } from '@open-pencil/scene-graph/copy'
 
 import type { SceneDependencyClosure } from './dependency-closure'
 import type { AssemblyState } from './materialize'
+import { sameOrder } from './saved-order'
 import { recordMapWrites, recordSetWrites } from './writes'
 
 /** Roll back selected-page mutations without cloning unrelated document payloads. */
@@ -19,7 +21,7 @@ export function loadPageTransaction(
   }
   for (const id of candidateIds) {
     const node = graph.getNode(id)
-    if (node) snapshots.set(node, structuredClone(node))
+    if (node) snapshots.set(node, copyNodeState(node))
   }
   // A load writes a page's worth of entries; recording those keeps a failed one undoable
   // without copying what the document holds already, which grows with every page.
@@ -110,7 +112,7 @@ function mergeSavedOrder(
     merged.push(id)
   }
   appendSavedBefore(saved.length)
-  return merged
+  return sameOrder(merged, current) ? (current as string[]) : merged
 }
 
 /**
@@ -135,7 +137,8 @@ export function keepContainerOrder(
       .savedChildIds(sourceId)
       .flatMap((childId) => state.sources.get(childId) ?? [])
     if (saved.length > 0) {
-      layer.childIds = mergeSavedOrder(previous, layer.childIds, saved)
+      const merged = mergeSavedOrder(previous, layer.childIds, saved)
+      if (merged !== layer.childIds) layer.childIds = merged
     }
   }
 }

@@ -5,10 +5,9 @@ import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 
 import type { BoundPropertyClaim } from '../bindings/properties'
 import { UNINHERITED_COMPONENT_FIELDS } from '../fields'
-import { ownerAssignedProperties } from '../layers'
 import { readOverrideKey, type InterpreterIndex } from '../source-index'
 import { assignedSlotContent, symbolDataOf, type ComponentPropAssignment } from '../types'
-import { componentKeys, type RootResolution } from './root'
+import type { RootResolution } from './root'
 import type { InstanceOccurrence } from './types'
 
 type Sources = InterpreterIndex['sources']
@@ -35,34 +34,42 @@ function namesMissingSlotContent(sources: Sources, assignment: ComponentPropAssi
   return !!content && !sources.has(guidString(content))
 }
 
-/** Identity and provenance an occurrence inherits from the subtree it expands. */
-function inheritedFromBase(
+/** Whether an occurrence inherits its own name from an instance base. */
+function baseHasOwnName(sources: Sources, base: InstanceOccurrence | null): boolean {
+  return base !== null && base.hasOwnName && sources.get(base.sourceId)?.type === 'INSTANCE'
+}
+
+/** A swapped instance without a name of its own takes the replacement's default name. */
+function applySwappedName(
   sources: Sources,
-  base: InstanceOccurrence | null
-): Pick<
-  InstanceOccurrence,
-  | 'mainComponentId'
-  | 'mainComponentOverrideKey'
-  | 'propertyClaims'
-  | 'variableBindingScales'
-  | 'hasOwnName'
-> {
-  if (!base) {
-    return {
-      mainComponentId: null,
-      mainComponentOverrideKey: undefined,
-      propertyClaims: [],
-      variableBindingScales: {},
-      hasOwnName: false
+  occurrence: InstanceOccurrence,
+  base: InstanceOccurrence | null,
+  replaced: RootResolution['replaced']
+): void {
+  if (base && replaced.length && !occurrence.hasOwnName)
+    occurrence.properties.name = defaultInstanceName(sources, base) ?? base.properties.name
+}
+
+/** The component assignments of an instance occurrence, and those its owners assigned. */
+function assignInstanceProperties(
+  sources: Sources,
+  occurrence: InstanceOccurrence,
+  groups: RootResolution['groups']
+): void {
+  const assignments: ComponentPropAssignment[] = []
+  const owned: string[] = []
+  let ownerGroup = false
+  for (const group of groups) {
+    for (const assignment of group.assignments) {
+      // A slot whose content frame is gone falls back to its component's content.
+      if (namesMissingSlotContent(sources, assignment)) continue
+      assignments.push(assignment)
+      if (ownerGroup && assignment.defID) owned.push(guidString(assignment.defID))
     }
+    ownerGroup = true
   }
-  return {
-    mainComponentId: base.mainComponentId ?? base.sourceId,
-    mainComponentOverrideKey: base.mainComponentOverrideKey ?? base.overrideKey,
-    propertyClaims: [...base.propertyClaims],
-    variableBindingScales: { ...base.variableBindingScales },
-    hasOwnName: sources.get(base.sourceId)?.type === 'INSTANCE' && base.hasOwnName
-  }
+  occurrence.properties.componentPropAssignments = assignments
+  occurrence.ownerAssignedProperties = owned
 }
 
 export function markEffectsWrittenByInstance(occurrence: InstanceOccurrence): void {
@@ -75,8 +82,7 @@ const EMPTY_PROPERTIES: Record<string, unknown> = {}
 /** A shallow copy of a record without the fields an instance inherits nothing of. */
 function copyWithoutFields(record: NodeChange): NodeChange {
   const properties: Record<string, unknown> = {}
-  const keys = Object.keys(record)
-  for (const key of keys) {
+  for (const key in record) {
     if (UNINHERITED.has(key)) continue
     properties[key] = record[key]
   }
@@ -94,7 +100,9 @@ export function createOccurrence(
   bindingClaims: BoundPropertyClaim[]
 ): InstanceOccurrence {
   const original = raw.symbolData?.symbolID
-  const [, sourceComponentOverrideKey] = componentKeys(sources, original)
+  const sourceComponentOverrideKey = original
+    ? readOverrideKey(sources.get(guidString(original))?.overrideKey)
+    : undefined
   const properties = base ? copyWithoutFields(base.properties) : {}
   Object.assign(properties, source)
   if (effective && source.symbolData)
@@ -107,7 +115,13 @@ export function createOccurrence(
     sourceId: id,
     sourceComponentId: original,
     sourceComponentOverrideKey,
-    ...inheritedFromBase(sources, base),
+    mainComponentId: base ? (base.mainComponentId ?? base.sourceId) : null,
+    mainComponentOverrideKey: base
+      ? (base.mainComponentOverrideKey ?? base.overrideKey)
+      : undefined,
+    hasOwnName: baseHasOwnName(sources, base),
+    propertyClaims: base ? [...base.propertyClaims] : [],
+    variableBindingScales: base ? { ...base.variableBindingScales } : {},
     bindingClaims,
     overrideKey: readOverrideKey(source.overrideKey),
     // The record is the top layer of its own root: its fields are placed state.
@@ -118,17 +132,8 @@ export function createOccurrence(
     markEffectsWrittenByInstance(occurrence)
   }
   if (source.type === 'INSTANCE') {
-    occurrence.properties.componentPropAssignments = groups
-      .flatMap((g) => g.assignments)
-      // A slot whose content frame is gone falls back to its component's content.
-      .filter((assignment) => !namesMissingSlotContent(sources, assignment))
-    occurrence.ownerAssignedProperties = ownerAssignedProperties(
-      groups,
-      (assignment) => !namesMissingSlotContent(sources, assignment)
-    )
+    assignInstanceProperties(sources, occurrence, groups)
   }
-  // A swapped instance without a name of its own takes the replacement's default name.
-  if (base && replaced.length && !occurrence.hasOwnName)
-    occurrence.properties.name = defaultInstanceName(sources, base) ?? base.properties.name
+  applySwappedName(sources, occurrence, base, replaced)
   return occurrence
 }

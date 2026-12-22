@@ -1,7 +1,7 @@
 import type { NodeChange } from '@open-pencil/kiwi/fig/codec'
 import { appendAll } from '@open-pencil/std/arrays'
 
-import { idOf, parentIdOf, type SourceIndex } from '../instance-overrides/source-index'
+import { idOf, parentIdOf, sourceIdSet, type SourceIndex } from '../instance-overrides/source-index'
 import { isComponentSetRecord } from '../node-change/convert'
 import {
   componentDependencies,
@@ -46,7 +46,7 @@ export function createSceneDocument(
   return {
     index,
     resolveReference: createResourceResolver(changes),
-    ids: new Set(index.sources.keys()),
+    ids: sourceIdSet(index.sources),
     pages: changes.filter((node) => node.type === 'CANVAS')
   }
 }

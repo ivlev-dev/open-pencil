@@ -1,12 +1,8 @@
 import type { SceneGraph } from '../graph'
 import { bindingOverrideField, hasInstanceOverride } from '../instances/overrides'
-import {
-  type InstanceScaleLevel,
-  instanceScaleFactors,
-  instanceScaleLevels
-} from '../scaling/levels'
+import { type InstanceScaleLevel, instanceScaleLevels } from '../scaling/levels'
 import { isTextStyleLength } from '../scaling/node'
-import { scaledAtFloat32, scaledThroughFloat32 } from '../scaling/precision'
+import { scaledAtFloat32 } from '../scaling/precision'
 import type { SceneNode } from '../types'
 import { effectBindingTarget } from './fields'
 
@@ -27,13 +23,20 @@ function bindingScaleLevels(
   const levels = baseLevels
     ? (baseLevels as InstanceScaleLevel[])
     : instanceScaleLevels(graph, node)
+  if (levels.length === 0) return levels
   const override = bindingOverrideField(field)
-  const declaring = levels.findLastIndex(
-    ({ instance }) =>
+  let declaring = -1
+  for (let i = levels.length - 1; i >= 0; i--) {
+    const { instance } = levels[i]
+    if (
       instance !== null &&
       hasInstanceOverride(instance.instanceOverrides, instance.id, node.id, override)
-  )
-  return levels.slice(Math.max(0, declaring))
+    ) {
+      declaring = i
+      break
+    }
+  }
+  return declaring <= 0 ? levels : levels.slice(declaring)
 }
 
 /** The scales of the instances a binding of `field` takes, innermost first. */
@@ -50,6 +53,12 @@ export function bindingScaleFactors(graph: SceneGraph, node: SceneNode, field: s
  * override skips into the effect's own multiplier, which reading it divides out. The unit is
  * applied first, then each instance's scale. Rotation takes its unit alone.
  */
+export function scaledThroughLevels(length: number, levels: readonly InstanceScaleLevel[]): number {
+  let result = length
+  for (const level of levels) result = scaledAtFloat32(result, level.factor)
+  return result
+}
+
 export function boundNumberAtScale(
   graph: SceneGraph,
   node: SceneNode,
@@ -63,17 +72,14 @@ export function boundNumberAtScale(
     return scaledAtFloat32(value, scale ?? 1)
   }
   if (effect) {
-    return scaledThroughFloat32(
+    return scaledThroughLevels(
       scaledAtFloat32(value, scale ?? 1),
-      baseLevels ? baseLevels.map((level) => level.factor) : instanceScaleFactors(graph, node)
+      baseLevels ?? instanceScaleLevels(graph, node)
     )
   }
   const levels = bindingScaleLevels(graph, node, field, baseLevels)
   const unit = Math.fround((scale ?? 1) / (levels.at(0)?.outward ?? 1))
-  return scaledThroughFloat32(
-    scaledAtFloat32(value, unit),
-    levels.map((level) => level.factor)
-  )
+  return scaledThroughLevels(scaledAtFloat32(value, unit), levels)
 }
 
 /**
@@ -91,10 +97,7 @@ export function layerBoundNumber(
 ): number {
   if (styleBound) {
     return isTextStyleLength(field)
-      ? scaledThroughFloat32(
-          value,
-          baseLevels ? baseLevels.map((level) => level.factor) : instanceScaleFactors(graph, node)
-        )
+      ? scaledThroughLevels(value, baseLevels ?? instanceScaleLevels(graph, node))
       : value
   }
   const scale = node.variableBindingScales[field]

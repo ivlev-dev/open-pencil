@@ -45,17 +45,26 @@ function modesSetBy(holder: NodeChange | undefined): ModeLayer | undefined {
 }
 
 function layered(base: ModesByCollection, ...layers: (ModeLayer | undefined)[]): ModesByCollection {
-  const present = layers.filter((layer): layer is ModeLayer => !!layer?.size)
-  if (present.length === 0) {
+  let changed = false
+  for (const layer of layers) {
+    if (layer?.size) {
+      changed = true
+      break
+    }
+  }
+  if (!changed) {
     return base
   }
   const modes = new Map(base)
-  for (const [collection, mode] of present.flatMap((layer) => [...layer])) {
-    const effective = mode ?? base.get(collection)
-    if (effective) {
-      modes.set(collection, effective)
-    } else {
-      modes.delete(collection)
+  for (const layer of layers) {
+    if (!layer?.size) continue
+    for (const [collection, mode] of layer) {
+      const effective = mode ?? base.get(collection)
+      if (effective) {
+        modes.set(collection, effective)
+      } else {
+        modes.delete(collection)
+      }
     }
   }
   return modes

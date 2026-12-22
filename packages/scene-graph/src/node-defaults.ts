@@ -25,7 +25,8 @@ function sharedList<T>(given: T[] | undefined): T[] {
 
 /** A caller's record, or the shared empty one when it gives none or an empty one. */
 function sharedRecord<V>(given: Record<string, V> | undefined): Record<string, V> {
-  return given && Object.keys(given).length > 0 ? given : EMPTY_RECORD
+  if (given) for (const key in given) if (Object.hasOwn(given, key)) return given
+  return EMPTY_RECORD
 }
 
 /** Whether a list or record is the shared empty one, which is never edited in place. */
@@ -50,19 +51,33 @@ export function sharedEmptyRecord<V>(): Record<string, V> {
  */
 function withSharedEmpties(source: SourceMetadata): SourceMetadata {
   const { fig } = source
-  const shared = {
-    rawNodeFields: sharedRecord(fig.rawNodeFields),
-    symbolOverrides: sharedList(fig.symbolOverrides),
-    componentPropAssignments: sharedList(fig.componentPropAssignments),
-    hiddenSlotAssignments: sharedList(fig.hiddenSlotAssignments),
-    derivedSymbolData: sharedList(fig.derivedSymbolData)
-  }
+  const rawNodeFields = sharedRecord(fig.rawNodeFields)
+  const symbolOverrides = sharedList(fig.symbolOverrides)
+  const componentPropAssignments = sharedList(fig.componentPropAssignments)
+  const hiddenSlotAssignments = sharedList(fig.hiddenSlotAssignments)
+  const derivedSymbolData = sharedList(fig.derivedSymbolData)
   const editedFields = sharedList(source.editedFields)
-  const figChanged = (Object.keys(shared) as (keyof typeof shared)[]).some(
-    (key) => shared[key] !== fig[key]
-  )
+  const figChanged =
+    rawNodeFields !== fig.rawNodeFields ||
+    symbolOverrides !== fig.symbolOverrides ||
+    componentPropAssignments !== fig.componentPropAssignments ||
+    hiddenSlotAssignments !== fig.hiddenSlotAssignments ||
+    derivedSymbolData !== fig.derivedSymbolData
   if (!figChanged && editedFields === source.editedFields) return source
-  return { ...source, editedFields, fig: figChanged ? { ...fig, ...shared } : fig }
+  return {
+    ...source,
+    editedFields,
+    fig: figChanged
+      ? {
+          ...fig,
+          rawNodeFields,
+          symbolOverrides,
+          componentPropAssignments,
+          hiddenSlotAssignments,
+          derivedSymbolData
+        }
+      : fig
+  }
 }
 
 /** The name a layer of `type` starts with: its type in words, as Figma names a new layer. */
@@ -367,19 +382,27 @@ export function createDefaultNode(
   const defaults = sharedDefaultFields(type)
   const node: SceneNode = { ...defaults, id: generateId(), ...overrides }
   for (const field of LIST_FIELDS) {
-    if (field in overrides) Reflect.set(node, field, sharedList<unknown>(overrides[field]))
+    if (!(field in overrides)) continue
+    const value = sharedList<unknown>(overrides[field])
+    if (node[field] !== value) Reflect.set(node, field, value)
   }
   for (const field of RECORD_FIELDS) {
-    if (field in overrides) Reflect.set(node, field, sharedRecord<unknown>(overrides[field]))
+    if (!(field in overrides)) continue
+    const value = sharedRecord<unknown>(overrides[field])
+    if (node[field] !== value) Reflect.set(node, field, value)
   }
   if ('fills' in overrides) {
-    node.fills = overrides.fills ? sharedList(overrides.fills) : defaultFills(type)
+    const fills = overrides.fills ? sharedList(overrides.fills) : defaultFills(type)
+    if (node.fills !== fills) node.fills = fills
   } else if (type === 'TEXT') {
     node.fills = defaultFills(type)
   }
-  node.source = overrides.source
-    ? withSharedEmpties(overrides.source)
-    : createDefaultSourceMetadata()
+  if (overrides.source) {
+    const source = withSharedEmpties(overrides.source)
+    if (node.source !== source) node.source = source
+  } else {
+    node.source = createDefaultSourceMetadata()
+  }
   if (node.instanceOverrides === defaults.instanceOverrides) {
     node.instanceOverrides = createInstanceOverrideState()
   }

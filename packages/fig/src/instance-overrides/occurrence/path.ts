@@ -3,7 +3,7 @@ import { guidString } from '#fig/document/guid'
 import type { GUID } from '@open-pencil/kiwi/fig'
 
 import { sameGuid } from '../source-index'
-import { descendants, findWithinBoundary, type TreeShape } from '../tree'
+import { descendants, type TreeShape } from '../tree'
 import type { InstanceOccurrence, InstancePathDiagnostic } from './types'
 
 export const OCCURRENCE_TREE: TreeShape<InstanceOccurrence> = {
@@ -56,12 +56,24 @@ export function pathError(
 /** Search through ordinary containers, but never cross an instance boundary implicitly. */
 export function findSegment(root: InstanceOccurrence, guid: GUID): InstanceOccurrence {
   const id = guidString(guid)
-  const { count, match } = findWithinBoundary(
-    root.children,
-    OCCURRENCE_TREE,
-    (node) => sameGuid(node.overrideKey, guid) || node.sourceId === id
-  )
-  if (!match) throw new SegmentError(count, guid)
+  let count = 0
+  let match: InstanceOccurrence | undefined
+  const stack: InstanceOccurrence[] = []
+  const roots = root.children
+  for (let i = roots.length - 1; i >= 0; i--) stack.push(roots[i])
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!node) break
+    if (node.sourceId === id || sameGuid(node.overrideKey, guid)) {
+      if (!match) match = node
+      count++
+      continue
+    }
+    if (node.mainComponentId !== null) continue
+    const children = node.children
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i])
+  }
+  if (count !== 1 || !match) throw new SegmentError(count, guid)
   return match
 }
 

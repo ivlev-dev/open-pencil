@@ -23,6 +23,7 @@ import {
   idOf,
   isActiveRecord,
   parentIdOf,
+  sourceIdSet,
   type InterpreterIndex,
   type SourceIndex
 } from '../instance-overrides/source-index'
@@ -274,6 +275,11 @@ function decodeRecord(header: NodeChange): NodeChange {
  */
 function archiveRecords(headers: readonly NodeChange[], _eager: boolean): ReaderRecords {
   const records = headers.filter(isActiveRecord)
+  // Only pages and variants read their header's name; other records decode it whole when needed.
+  for (const record of records) {
+    if (record.type !== 'CANVAS' && record.type !== 'SYMBOL' && record.name !== undefined)
+      Reflect.deleteProperty(record, 'name')
+  }
   const index = createSourceIndex(records)
   const normalize = createBindingNormalizer(records)
   const assets = assetIdsByKey(records)
@@ -475,8 +481,6 @@ interface SharedReaderState {
 interface DocumentIndex {
   scene: SceneDocument
   resources: readonly NodeChange[]
-  /** Each record's GUID, by the record's position. */
-  idAt: readonly (string | undefined)[]
   pages: readonly FigDocumentPage[]
   pageIds: ReadonlySet<string>
 }
@@ -503,7 +507,6 @@ function indexDocument(records: ReaderRecords): DocumentIndex {
   return {
     scene,
     resources: records.records.filter(isResource),
-    idAt: records.records.map((record) => record.guid && guidString(record.guid)),
     pages,
     pageIds: new Set(pages.map((page) => page.id))
   }
@@ -558,34 +561,40 @@ function createSharedReaderState(records: ReaderRecords): SharedReaderState {
 }
 
 /**
- * The selected records' source index, built from the document's already sorted index: every
- * page load would otherwise convert each selected record's GUID again and sort its siblings.
+ * The selected records' source index, taken from the document's already sorted index by the
+ * selected closure rather than by walking every record of the document on each page load: every
+ * page load would otherwise scan, convert and select from all records of a large library file.
  */
 function selectedSourceIndex(
   index: SourceIndex,
-  changes: readonly NodeChange[],
-  idAt: readonly (string | undefined)[],
   closure: SceneDependencyClosure,
-  whole: WholeRecord
+  whole: WholeRecord,
+  pages: readonly NodeChange[]
 ): SourceIndex {
   const sources = new Map<string, NodeChange>()
   const decoded = new WeakMap<NodeChange, NodeChange>()
   const parentIds = new Set<string>()
-  for (let position = 0; position < changes.length; position++) {
-    const change = changes[position]
-    if (isResource(change)) continue
-    if (change.type !== 'CANVAS') {
-      const id = idAt[position]
-      if (id === undefined || (!closure.contentIds.has(id) && !closure.ancestorIds.has(id)))
-        continue
-    }
-    const record = whole(change)
-    const recordId = idAt[position] ?? idOf(record)
-    if (recordId === undefined) continue
-    sources.set(recordId, record)
-    decoded.set(change, record)
-    const parentId = parentIdOf(change)
+  const select = (id: string, header: NodeChange): void => {
+    if (sources.has(id)) return
+    const record = whole(header)
+    sources.set(id, record)
+    decoded.set(header, record)
+    const parentId = parentIdOf(header)
     if (parentId !== undefined) parentIds.add(parentId)
+  }
+  for (const page of pages) {
+    const id = idOf(page)
+    if (id !== undefined) select(id, page)
+  }
+  for (const id of closure.contentIds) {
+    if (sources.has(id)) continue
+    const header = index.sources.get(id)
+    if (header && !isResource(header)) select(id, header)
+  }
+  for (const id of closure.ancestorIds) {
+    if (sources.has(id)) continue
+    const header = index.sources.get(id)
+    if (header && !isResource(header)) select(id, header)
   }
   const children = new Map<string, NodeChange[]>()
   for (const parentId of parentIds) {
@@ -610,12 +619,12 @@ function createScopedReader(
   const { records, index, bindingDiagnostics } = shared.records
   const changes = records
   const whole = shared.records.scope()
-  const { scene, resources, idAt, pages, pageIds: knownPageIds } = shared.document
+  const { scene, resources, pages, pageIds: knownPageIds } = shared.document
   const closure = collectSceneDependencies(scene, pageIds, whole, rootIds)
   // Deleted components are interpreted per instance; broken hierarchy is not recoverable.
   if (closure.missingIds.size)
     throw new Error(`Missing reachable sources: ${[...closure.missingIds].join(', ')}`)
-  const selected = selectedSourceIndex(index, changes, idAt, closure, whole)
+  const selected = selectedSourceIndex(index, closure, whole, scene.pages)
   const interpreter = createIndexedOccurrenceInterpreter({
     ...selected,
     variables: shared.records.variables,
@@ -722,37 +731,5 @@ function createScopedReader(
       )
     },
     readComponent
-  }
-}
-
-/** A read-only set view over source-index keys, without materializing one string per record. */
-function sourceIdSet(sources: ReadonlyMap<string, NodeChange>): ReadonlySet<string> {
-  return {
-    get size() {
-      return sources.size
-    },
-    has(id: string) {
-      return sources.has(id)
-    },
-    keys() {
-      return sources.keys()
-    },
-    values() {
-      return sources.keys()
-    },
-    entries() {
-      const entries: [string, string][] = []
-      for (const id of sources.keys()) entries.push([id, id])
-      return entries[Symbol.iterator]()
-    },
-    [Symbol.iterator]() {
-      return sources.keys()
-    },
-    forEach(
-      callback: (value: string, key: string, set: ReadonlySet<string>) => void,
-      thisArg?: unknown
-    ) {
-      for (const id of sources.keys()) callback.call(thisArg, id, id, this)
-    }
   }
 }
