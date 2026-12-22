@@ -220,7 +220,7 @@ describe('an ignored finding', () => {
       { nodeId: firstText.id, ruleId: 'min-text-size' },
       { nodeId: secondText.id, ruleId: 'min-text-size' }
     ]
-    store.designCheck.setIgnored(ignored, true)
+    await store.designCheck.setIgnored(ignored, true)
     await nextTick()
     await settleCheck()
 
@@ -231,7 +231,7 @@ describe('an ignored finding', () => {
     expect(secondPage?.issues.map(({ nodeId }) => nodeId)).not.toContain(secondText.id)
     expect(secondPage?.ignored.map(({ nodeId }) => nodeId)).toEqual([secondText.id])
 
-    store.designCheck.setIgnored([ignored[0]], false)
+    await store.designCheck.setIgnored([ignored[0]], false)
     await nextTick()
     await settleCheck()
 
@@ -243,7 +243,7 @@ describe('an ignored finding', () => {
   test('comes back when the ignore is undone', async () => {
     jest.useFakeTimers()
     const { store, firstText, markedNodes } = twoPagesWithIssues()
-    store.designCheck.setIgnored([{ nodeId: firstText.id, ruleId: 'min-text-size' }], true)
+    await store.designCheck.setIgnored([{ nodeId: firstText.id, ruleId: 'min-text-size' }], true)
     await nextTick()
     expect(markedNodes()).toEqual([])
 
