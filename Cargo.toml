@@ -28,6 +28,12 @@ members = [
   "packages/html-engine/crate",
   "packages/scene-graph/crate",
 ]
+# `cargo build --release` at the root builds the Rust + Slint rewrite, not the Tauri desktop
+# shell or the WebAssembly crates. Pass `--workspace` for everything.
+default-members = [
+  "crates/open-pencil-app",
+  "crates/open-pencil-cli",
+]
 
 # Crates publish only where their manifest says so.
 [workspace.package]
