@@ -1,8 +1,8 @@
 //! PSD/PSB export from an `open-pencil-graph::Document`.
 
 use ag_psd::psd::{
-    self as psd, BlendMode as PsdBlendMode, Layer, LayerAdditionalInfo, LayerVectorMask, PixelData,
-    Psd, WriteOptions,
+    self as psd, BlendMode as PsdBlendMode, Layer, LayerAdditionalInfo, LayerEffectsInfo,
+    LayerVectorMask, PixelData, Psd, WriteOptions,
 };
 use ag_psd::write_psd_to_writer;
 use ag_psd::writer::{create_writer_default, get_writer_buffer_no_copy};
@@ -340,7 +340,7 @@ fn build_layer(
                 name: Some(name),
                 id: layer_id,
                 fill_opacity: meta.and_then(|meta| meta_number(meta, "fill_opacity")),
-                effects: convert::effects_to_psd(node, options.scale),
+                effects: effects_for_export(node, meta, options.scale),
                 ..Default::default()
             },
             top: Some(top),
@@ -363,18 +363,53 @@ fn build_layer(
         fill_opacity: meta.and_then(|meta| meta_number(meta, "fill_opacity")),
         ..Default::default()
     };
-    if let Some(open_pencil_graph::DataValue::Object(map)) = meta
-        && let Some(vector) = map.get("vector").and_then(convert::vector_from_data)
+    if let Some(open_pencil_graph::DataValue::Object(map)) = meta {
+        if let Some(vector) = map.get("vector").and_then(convert::vector_from_data) {
+            additional.vector_mask = Some(convert::vector_mask_to_canvas(
+                &vector,
+                left,
+                top,
+                f64::from(options.scale),
+            ));
+        }
+        if let Some(adjustment) = map
+            .get("adjustment_data")
+            .and_then(super::adjustment_meta::adjustment_from_data)
+        {
+            additional.adjustment = Some(adjustment);
+        }
+        if let Some(placed) = map
+            .get("placed")
+            .and_then(super::placed_meta::placed_from_data)
+        {
+            additional.placed_layer = Some(placed);
+        }
+    }
+    if additional.placed_layer.is_none()
+        && let Some(meta) = meta
+        && convert::meta_str(meta, "kind") == Some("smart_object")
+        && let Some(id) = convert::meta_str(meta, "placed_id")
+        && !id.is_empty()
+        && let Some(transform) = meta_number_array(meta, "placed_transform")
+        && transform.len() == 8
     {
-        additional.vector_mask = Some(vector);
+        additional.placed_layer = Some(psd::PlacedLayer {
+            id: id.to_owned(),
+            transform,
+            width: meta_number(meta, "placed_width"),
+            height: meta_number(meta, "placed_height"),
+            layer_type: Some(psd::PlacedLayerType::Raster),
+            ..Default::default()
+        });
     }
 
     let mut image_data: Option<PixelData> = None;
     let mut editable_leaf = false;
-    if options.preserve_editability {
+    let is_adjustment = additional.adjustment.is_some();
+    if options.preserve_editability && !is_adjustment {
         match node.kind {
             NodeKind::Text => {
-                if let Some(text) = convert::text_to_psd(
+                if let Some(mut text) = convert::text_to_psd(
                     node,
                     left,
                     top,
@@ -382,6 +417,11 @@ fn build_layer(
                     f64::from(((bounds.bottom() - origin_y) * options.scale).round()),
                     options.scale,
                 ) {
+                    if let Some(open_pencil_graph::DataValue::Object(map)) = meta
+                        && let Some(extras) = map.get("text")
+                    {
+                        super::text_meta::apply_text_extras(&mut text, extras);
+                    }
                     additional.text = Some(text);
                     image_data = Some(rasterize_node(document, page, node_id, bounds, options)?);
                     editable_leaf = true;
@@ -399,18 +439,28 @@ fn build_layer(
                     && additional.vector_mask.is_none()
                 {
                     additional.vector_mask =
-                        convert::vector_from_svg_path(path).map(|paths| LayerVectorMask {
-                            invert: Some(false),
-                            not_link: Some(false),
-                            disable: Some(false),
-                            paths,
-                            ..Default::default()
+                        convert::vector_from_svg_path(path).map(|mut paths| {
+                            convert::vector_paths_to_canvas(
+                                &mut paths,
+                                left,
+                                top,
+                                f64::from(options.scale),
+                            );
+                            LayerVectorMask {
+                                invert: Some(false),
+                                not_link: Some(false),
+                                disable: Some(false),
+                                paths,
+                                ..Default::default()
+                            }
                         });
                 }
                 if let Some(fill) = convert::vector_color_from_paints(&node.fills) {
                     additional.vector_fill = Some(fill);
                 }
-                if let Some(stroke) = convert::vector_stroke_from_strokes(&node.strokes) {
+                if let Some(stroke) =
+                    convert::vector_stroke_from_strokes(&node.strokes, options.scale)
+                {
                     additional.vector_stroke = Some(stroke);
                 }
                 image_data = Some(rasterize_node(document, page, node_id, bounds, options)?);
@@ -421,7 +471,7 @@ fn build_layer(
     }
 
     let is_vector = additional.vector_mask.is_some() || additional.vector_fill.is_some();
-    if !editable_leaf {
+    if !editable_leaf && !is_adjustment {
         image_data = Some(
             if let Some(pixels) = direct_image_pixels(document, node, bounds, options, limits)? {
                 pixels
@@ -438,7 +488,10 @@ fn build_layer(
     } else {
         node.clone()
     };
-    additional.effects = convert::effects_to_psd(&effect_node, options.scale);
+    additional.effects = effects_for_export(&effect_node, meta, options.scale);
+    if additional.adjustment.is_some() {
+        image_data = None;
+    }
 
     Ok(Some(Layer {
         additional_info: additional,
@@ -508,6 +561,53 @@ fn blend_mode_for_export(node: &Node, meta: Option<&open_pencil_graph::DataValue
         BlendMode::PassThrough => PsdBlendMode::Normal,
         mode => convert::psd_blend(mode),
     }
+}
+
+fn effects_for_export(
+    node: &Node,
+    meta: Option<&open_pencil_graph::DataValue>,
+    scale: f32,
+) -> Option<LayerEffectsInfo> {
+    let graph_effects = convert::effects_to_psd(node, scale);
+    let original = meta.and_then(|meta| match meta {
+        open_pencil_graph::DataValue::Object(map) => map
+            .get("effects")
+            .and_then(super::effects_meta::effects_from_data),
+        _ => None,
+    });
+    match original {
+        None => graph_effects,
+        Some(mut original) => {
+            if let Some(graph) = graph_effects {
+                if graph.drop_shadow.is_some() {
+                    original.drop_shadow = graph.drop_shadow;
+                }
+                if graph.inner_shadow.is_some() {
+                    original.inner_shadow = graph.inner_shadow;
+                }
+                if graph.stroke.is_some() {
+                    original.stroke = graph.stroke;
+                }
+            }
+            Some(original)
+        }
+    }
+}
+
+fn meta_number_array(meta: &open_pencil_graph::DataValue, key: &str) -> Option<Vec<f64>> {
+    let open_pencil_graph::DataValue::Object(map) = meta else {
+        return None;
+    };
+    let open_pencil_graph::DataValue::Array(items) = map.get(key)? else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            open_pencil_graph::DataValue::Number(value) if value.is_finite() => Some(*value),
+            _ => None,
+        })
+        .collect()
 }
 
 fn meta_number(meta: &open_pencil_graph::DataValue, key: &str) -> Option<f64> {

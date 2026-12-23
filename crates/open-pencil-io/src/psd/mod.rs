@@ -14,9 +14,13 @@
     reason = "PSD coordinates and sample values are validated, clamped, or narrowed after bounds checks"
 )]
 
+mod adjustment_meta;
 mod assets;
 mod convert;
+mod effects_meta;
+mod placed_meta;
 mod read;
+mod text_meta;
 mod write;
 
 use open_pencil_graph::{Color, Document, NodeId};

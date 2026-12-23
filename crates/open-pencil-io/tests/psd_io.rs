@@ -782,4 +782,379 @@ mod tests {
             Err(IoError::OutputTooLarge { .. })
         ));
     }
+
+    #[test]
+    fn roundtrips_editable_vector_shape_with_local_coordinates() {
+        let vector = Layer {
+            additional_info: LayerAdditionalInfo {
+                name: Some(String::from("Shape")),
+                vector_mask: Some(ag_psd::psd::LayerVectorMask {
+                    invert: Some(false),
+                    disable: Some(false),
+                    paths: vec![ag_psd::psd::BezierPath {
+                        open: false,
+                        operation: None,
+                        fill_rule: ag_psd::psd::FillRule::NonZero,
+                        knots: vec![
+                            ag_psd::psd::BezierKnot {
+                                linked: false,
+                                points: vec![10.0, 10.0, 10.0, 10.0, 10.0, 10.0],
+                            },
+                            ag_psd::psd::BezierKnot {
+                                linked: false,
+                                points: vec![50.0, 10.0, 50.0, 10.0, 50.0, 10.0],
+                            },
+                            ag_psd::psd::BezierKnot {
+                                linked: false,
+                                points: vec![50.0, 40.0, 50.0, 40.0, 50.0, 40.0],
+                            },
+                        ],
+                    }],
+                    ..Default::default()
+                }),
+                vector_fill: Some(ag_psd::psd::VectorContent::Color(PsdColor::Rgb(Rgb {
+                    r: 20.0,
+                    g: 200.0,
+                    b: 90.0,
+                }))),
+                vector_stroke: Some(ag_psd::psd::VectorStroke {
+                    stroke_enabled: Some(true),
+                    fill_enabled: Some(true),
+                    content: Some(ag_psd::psd::VectorContent::Color(PsdColor::Rgb(Rgb {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                    }))),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            top: Some(10.0),
+            left: Some(10.0),
+            bottom: Some(40.0),
+            right: Some(50.0),
+            opacity: Some(1.0),
+            blend_mode: Some(BlendMode::Normal),
+            ..Default::default()
+        };
+        let psd = Psd {
+            width: 64.0,
+            height: 48.0,
+            bits_per_channel: Some(8.0),
+            color_mode: Some(ColorMode::Rgb),
+            children: Some(vec![vector]),
+            image_data: Some(rgba(64, 48, [255, 255, 255, 255])),
+            ..Default::default()
+        };
+        let bytes = write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        );
+        let document = read_document(&bytes).expect("vector imports");
+        let shape = node_by_name(&document, "Shape");
+        assert_eq!(shape.kind, NodeKind::Vector);
+        assert_eq!(
+            (shape.transform.x, shape.transform.y, shape.transform.width),
+            (10.0, 10.0, 40.0)
+        );
+        let path = shape
+            .plugin_data
+            .get("svg.path")
+            .and_then(|value| match value {
+                open_pencil_graph::DataValue::String(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .expect("vector path is preserved");
+        assert!(path.starts_with("M 0 0"));
+        assert!(!shape.strokes.is_empty());
+
+        let written = write_document_as(&document, DocumentFormat::Psd).expect("vector export");
+        assert!(written.windows(8).any(|window| window == b"8BIMvmsk"));
+        let reread = read_document(&written).expect("vector reimport");
+        let shape = node_by_name(&reread, "Shape");
+        assert_eq!(shape.kind, NodeKind::Vector);
+        assert_eq!(
+            shape.transform.width, 40.0,
+            "vector layer bounds and path survive export"
+        );
+        let path_again = shape
+            .plugin_data
+            .get("svg.path")
+            .and_then(|value| match value {
+                open_pencil_graph::DataValue::String(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .expect("vector path survives");
+        assert!(path_again.starts_with("M 0 0"));
+    }
+
+    #[test]
+    fn preserves_psd_specific_effect_metadata_in_roundtrip() {
+        let mut layer = raster_layer("Glow", 5.0, 6.0, rgba(4, 4, [20, 40, 60, 255]));
+        layer.additional_info.effects = Some(ag_psd::psd::LayerEffectsInfo {
+            scale: Some(1.0),
+            outer_glow: Some(ag_psd::psd::LayerEffectsOuterGlow {
+                present: Some(true),
+                enabled: Some(true),
+                size: Some(ag_psd::psd::UnitsValue {
+                    units: ag_psd::psd::Units::Pixels,
+                    value: 7.0,
+                }),
+                color: Some(PsdColor::Rgb(Rgb {
+                    r: 255.0,
+                    g: 0.0,
+                    b: 0.0,
+                })),
+                opacity: Some(0.75),
+                ..Default::default()
+            }),
+            satin: Some(ag_psd::psd::LayerEffectSatin {
+                present: Some(true),
+                enabled: Some(true),
+                size: Some(ag_psd::psd::UnitsValue {
+                    units: ag_psd::psd::Units::Pixels,
+                    value: 3.0,
+                }),
+                opacity: Some(0.5),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let psd = Psd {
+            width: 32.0,
+            height: 24.0,
+            bits_per_channel: Some(8.0),
+            color_mode: Some(ColorMode::Rgb),
+            children: Some(vec![layer]),
+            image_data: Some(rgba(32, 24, [255, 255, 255, 255])),
+            ..Default::default()
+        };
+        let bytes = write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        );
+        let document = read_document(&bytes).expect("imports");
+        let written = write_document_as(&document, DocumentFormat::Psd).expect("exports");
+        let parsed = ag_psd::read_psd(
+            &written,
+            &ag_psd::psd::ReadOptions {
+                use_image_data: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("parses");
+        let layer = parsed
+            .children
+            .expect("layers")
+            .into_iter()
+            .find(|layer| layer.additional_info.name.as_deref() == Some("Glow"))
+            .expect("glow layer");
+        let effects = layer.additional_info.effects.expect("effects");
+        let glow = effects.outer_glow.expect("outer glow");
+        assert_eq!(glow.enabled, Some(true));
+        assert_eq!(
+            glow.size.as_ref().map(|value| value.value),
+            Some(7.0),
+            "outer glow size survives"
+        );
+        let satin = effects.satin.expect("satin");
+        assert_eq!(satin.opacity, Some(0.5));
+    }
+
+    #[test]
+    fn preserves_text_runs_warp_and_extra_style_fields() {
+        let mut layer = text_layer("Rich", 10.0, 20.0, "Hello world");
+        let text = layer.additional_info.text.as_mut().expect("text");
+        if let Some(style) = text.style.as_mut() {
+            style.underline = Some(true);
+            style.kerning = Some(20.0);
+            style.horizontal_scale = Some(1.1);
+        }
+        text.style_runs = Some(vec![
+            ag_psd::psd::TextStyleRun {
+                length: 5.0,
+                style: TextStyle {
+                    font: Some(Font {
+                        name: String::from("Inter-Bold"),
+                        script: Some(0.0),
+                        font_type: Some(0.0),
+                        synthetic: Some(0.0),
+                    }),
+                    font_size: Some(24.0),
+                    fill_color: Some(PsdColor::Rgb(Rgb {
+                        r: 255.0,
+                        g: 0.0,
+                        b: 0.0,
+                    })),
+                    underline: Some(true),
+                    ..Default::default()
+                },
+            },
+            ag_psd::psd::TextStyleRun {
+                length: 6.0,
+                style: TextStyle {
+                    font: Some(Font {
+                        name: String::from("Inter-Regular"),
+                        script: Some(0.0),
+                        font_type: Some(0.0),
+                        synthetic: Some(0.0),
+                    }),
+                    font_size: Some(12.0),
+                    ..Default::default()
+                },
+            },
+        ]);
+        text.paragraph_style_runs = Some(vec![ag_psd::psd::ParagraphStyleRun {
+            length: 11.0,
+            style: ParagraphStyle {
+                justification: Some(Justification::Center),
+                start_indent: Some(10.0),
+                ..Default::default()
+            },
+        }]);
+        text.warp = Some(ag_psd::psd::Warp {
+            style: Some(ag_psd::psd::WarpStyle::Arc),
+            value: Some(30.0),
+            ..Default::default()
+        });
+        let psd = Psd {
+            width: 64.0,
+            height: 48.0,
+            bits_per_channel: Some(8.0),
+            color_mode: Some(ColorMode::Rgb),
+            children: Some(vec![layer]),
+            image_data: Some(rgba(64, 48, [255, 255, 255, 255])),
+            ..Default::default()
+        };
+        let bytes = write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        );
+        let document = read_document(&bytes).expect("text imports");
+        let written = write_document_as(&document, DocumentFormat::Psd).expect("text exports");
+        let parsed = ag_psd::read_psd(
+            &written,
+            &ag_psd::psd::ReadOptions {
+                use_image_data: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("parses");
+        let layer = parsed
+            .children
+            .expect("layers")
+            .into_iter()
+            .find(|layer| layer.additional_info.name.as_deref() == Some("Rich"))
+            .expect("rich text layer");
+        let text = layer.additional_info.text.expect("text data");
+        let base = text.style.clone().expect("base style");
+        assert_eq!(base.underline, Some(true));
+        assert_eq!(base.kerning, Some(20.0));
+        let runs = text.style_runs.expect("style runs");
+        assert_eq!(runs.len(), 2);
+        assert_eq!(
+            runs[0].style.font.as_ref().map(|font| font.name.as_str()),
+            Some("Inter-Bold")
+        );
+        assert_eq!(runs[0].style.underline.or(base.underline), Some(true));
+        let start_indent = text
+            .paragraph_style_runs
+            .as_ref()
+            .and_then(|runs| runs.first())
+            .and_then(|run| run.style.start_indent)
+            .or(text
+                .paragraph_style
+                .as_ref()
+                .and_then(|style| style.start_indent));
+        assert_eq!(start_indent, Some(10.0));
+        let warp = text.warp.expect("warp");
+        assert_eq!(warp.style, Some(ag_psd::psd::WarpStyle::Arc));
+    }
+
+    #[test]
+    fn roundtrips_adjustment_and_smart_object_layers() {
+        let adjustment = Layer {
+            additional_info: LayerAdditionalInfo {
+                name: Some(String::from("Invert")),
+                adjustment: Some(ag_psd::psd::AdjustmentLayer::Invert(
+                    ag_psd::psd::InvertAdjustment,
+                )),
+                ..Default::default()
+            },
+            top: Some(0.0),
+            left: Some(0.0),
+            bottom: Some(16.0),
+            right: Some(16.0),
+            opacity: Some(1.0),
+            blend_mode: Some(BlendMode::Normal),
+            ..Default::default()
+        };
+        let mut smart = raster_layer("Smart", 4.0, 4.0, rgba(4, 4, [10, 20, 30, 255]));
+        smart.additional_info.placed_layer = Some(ag_psd::psd::PlacedLayer {
+            id: String::from("deadbeef-0000-0000-0000-000000000000"),
+            layer_type: Some(ag_psd::psd::PlacedLayerType::Raster),
+            transform: vec![4.0, 4.0, 8.0, 4.0, 8.0, 8.0, 4.0, 8.0],
+            width: Some(4.0),
+            height: Some(4.0),
+            ..Default::default()
+        });
+        let psd = Psd {
+            width: 32.0,
+            height: 32.0,
+            bits_per_channel: Some(8.0),
+            color_mode: Some(ColorMode::Rgb),
+            children: Some(vec![adjustment, smart]),
+            image_data: Some(rgba(32, 32, [255, 255, 255, 255])),
+            ..Default::default()
+        };
+        let bytes = write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        );
+        let document = read_document(&bytes).expect("imports");
+        let written = write_document_as(&document, DocumentFormat::Psd).expect("exports");
+        let parsed = ag_psd::read_psd(
+            &written,
+            &ag_psd::psd::ReadOptions {
+                use_image_data: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("parses");
+        let layers = parsed.children.expect("layers");
+        let adjustment = layers
+            .iter()
+            .find(|layer| layer.additional_info.name.as_deref() == Some("Invert"))
+            .expect("adjustment layer");
+        assert!(matches!(
+            adjustment.additional_info.adjustment,
+            Some(ag_psd::psd::AdjustmentLayer::Invert(
+                ag_psd::psd::InvertAdjustment
+            ))
+        ));
+        let smart = layers
+            .iter()
+            .find(|layer| layer.additional_info.name.as_deref() == Some("Smart"))
+            .expect("smart object layer");
+        let placed = smart
+            .additional_info
+            .placed_layer
+            .as_ref()
+            .expect("placed layer");
+        assert_eq!(placed.id, "deadbeef-0000-0000-0000-000000000000");
+        assert_eq!(placed.width, Some(4.0));
+        assert_eq!(placed.transform.len(), 8);
+    }
 }

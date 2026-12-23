@@ -736,6 +736,54 @@ pub(crate) fn stroke_from_vector(stroke: &psd::VectorStroke) -> Option<Stroke> {
     })
 }
 
+fn map_vector_mask_points(
+    mask: &LayerVectorMask,
+    transform: impl Fn(f64, f64) -> (f64, f64),
+) -> LayerVectorMask {
+    let mut output = mask.clone();
+    for path in &mut output.paths {
+        for knot in &mut path.knots {
+            for pair in knot.points.as_chunks_mut::<2>().0 {
+                let (x, y) = transform(pair[0], pair[1]);
+                pair[0] = x;
+                pair[1] = y;
+            }
+        }
+    }
+    output
+}
+
+/// Converts document-space PSD vector points into coordinates local to the layer bounds.
+pub(crate) fn vector_mask_relative_to(
+    mask: &LayerVectorMask,
+    left: f64,
+    top: f64,
+) -> LayerVectorMask {
+    map_vector_mask_points(mask, |x, y| (x - left, y - top))
+}
+
+/// Converts local layer vector points into PSD document coordinates at the export transform.
+pub(crate) fn vector_mask_to_canvas(
+    mask: &LayerVectorMask,
+    left: f64,
+    top: f64,
+    scale: f64,
+) -> LayerVectorMask {
+    map_vector_mask_points(mask, |x, y| (left + x * scale, top + y * scale))
+}
+
+/// Translates and scales local SVG/PSD paths into PSD document coordinates.
+pub(crate) fn vector_paths_to_canvas(paths: &mut [BezierPath], left: f64, top: f64, scale: f64) {
+    for path in paths {
+        for knot in &mut path.knots {
+            for pair in knot.points.as_chunks_mut::<2>().0 {
+                pair[0] = left + pair[0] * scale;
+                pair[1] = top + pair[1] * scale;
+            }
+        }
+    }
+}
+
 /// Builds an SVG path string from PSD vector mask paths.
 pub(crate) fn svg_path_from_vector(mask: &LayerVectorMask) -> String {
     let mut output = String::new();
@@ -1100,7 +1148,10 @@ pub(crate) fn vector_color_from_paints(fills: &[Paint]) -> Option<VectorContent>
 }
 
 /// Converts graph strokes into a PSD vector stroke when a single solid stroke exists.
-pub(crate) fn vector_stroke_from_strokes(strokes: &[Stroke]) -> Option<psd::VectorStroke> {
+pub(crate) fn vector_stroke_from_strokes(
+    strokes: &[Stroke],
+    scale: f32,
+) -> Option<psd::VectorStroke> {
     let first = strokes.first()?;
     let color = match vector_color_from_paints(std::slice::from_ref(&first.paint)) {
         Some(VectorContent::Color(color)) => color,
@@ -1109,7 +1160,7 @@ pub(crate) fn vector_stroke_from_strokes(strokes: &[Stroke]) -> Option<psd::Vect
     Some(psd::VectorStroke {
         stroke_enabled: Some(true),
         fill_enabled: Some(true),
-        line_width: Some(pixel_units(f64::from(first.weight))),
+        line_width: Some(pixel_units(f64::from(first.weight) * f64::from(scale))),
         line_cap_type: Some(match first.cap {
             StrokeCap::Butt => LineCapType::Butt,
             StrokeCap::Round => LineCapType::Round,
@@ -1129,7 +1180,7 @@ pub(crate) fn vector_stroke_from_strokes(strokes: &[Stroke]) -> Option<psd::Vect
             first
                 .dash_pattern
                 .iter()
-                .map(|value| pixel_units(f64::from(*value)))
+                .map(|value| pixel_units(f64::from(*value) * f64::from(scale)))
                 .collect()
         }),
         opacity: Some(f64::from(first.paint.opacity.clamp(0.0, 1.0))),

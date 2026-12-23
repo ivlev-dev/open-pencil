@@ -1,5 +1,6 @@
 //! PSD/PSB import into an `open-pencil-graph::Document`.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -99,6 +100,26 @@ fn ag_error(error: ag_psd::ReadError) -> IoError {
     }
 }
 
+fn normalize_ag_psd_input(bytes: &[u8]) -> Cow<'_, [u8]> {
+    const PATTERN: &[u8; 8] = b"8BIMvmsk";
+    if !bytes.windows(PATTERN.len()).any(|window| window == PATTERN) {
+        return Cow::Borrowed(bytes);
+    }
+    let mut owned = bytes.to_vec();
+    let mut search_from = 0usize;
+    while let Some(relative) = owned.get(search_from..).and_then(|tail| {
+        tail.windows(PATTERN.len())
+            .position(|window| window == PATTERN)
+    }) {
+        let position = search_from.saturating_add(relative);
+        if let Some(key) = owned.get_mut(position + 4..position + 8) {
+            key.copy_from_slice(b"vsms");
+        }
+        search_from = position.saturating_add(PATTERN.len());
+    }
+    Cow::Owned(owned)
+}
+
 fn read_with_ag_psd(bytes: &[u8], header: Header, limits: &IoLimits) -> Result<Document, IoError> {
     let memory_limit = usize::try_from(limits.max_total_assets_bytes).unwrap_or(usize::MAX);
     let options = ReadOptions {
@@ -107,7 +128,9 @@ fn read_with_ag_psd(bytes: &[u8], header: Header, limits: &IoLimits) -> Result<D
         total_memory_limit: Some(memory_limit),
         ..ReadOptions::default()
     };
-    let psd = read_ag_psd(bytes, &options).map_err(ag_error)?;
+    let normalized = normalize_ag_psd_input(bytes);
+    let psd_bytes = normalized.as_ref();
+    let psd = read_ag_psd(psd_bytes, &options).map_err(ag_error)?;
     let width = psd.width.round();
     let height = psd.height.round();
     let channels = psd.channels;
@@ -143,7 +166,7 @@ fn read_with_ag_psd(bytes: &[u8], header: Header, limits: &IoLimits) -> Result<D
     }
     let mut children = build_ag_layers(&root_layers, &mut state, &pixel_keys)?;
     if children.is_empty()
-        && let Some(pixels) = read_ag_composite(bytes, limits, memory_limit)?
+        && let Some(pixels) = read_ag_composite(psd_bytes, limits, memory_limit)?
     {
         children.push(composite_layer(&pixels, &mut state)?);
     }
@@ -473,6 +496,11 @@ fn build_ag_layer(
     let effect_fills = converted_effects.fills;
     let effect_strokes = converted_effects.strokes;
     let effects = converted_effects.effects;
+    if let Some(original_effects) = &info.effects
+        && let Some(data) = super::effects_meta::effects_to_data(original_effects)
+    {
+        meta.push(("effects", data));
+    }
 
     if let Some(children) = &layer.children {
         let built_children = build_ag_layers(children, state, pixel_keys)?;
@@ -508,6 +536,9 @@ fn build_ag_layer(
     if let Some(text) = &info.text {
         let (payload, fill) = convert::text_from_psd(text);
         meta.push(("kind", DataValue::String(String::from("text"))));
+        if let Some(extras) = super::text_meta::text_extras_to_data(text) {
+            meta.push(("text", extras));
+        }
         let mut fills: Vec<Paint> = fill.into_iter().collect();
         fills.extend(effect_fills.clone());
         let bounds = text_bounds_fallback(bounds, text);
@@ -542,6 +573,9 @@ fn build_ag_layer(
                     .to_owned(),
             ),
         ));
+        if let Some(data) = super::adjustment_meta::adjustment_to_data(adjustment) {
+            meta.push(("adjustment_data", data));
+        }
         return Ok(BuiltLayer {
             name: SmolStr::new(name),
             kind: NodeKind::Rectangle,
@@ -564,11 +598,22 @@ fn build_ag_layer(
     let has_vector =
         info.vector_mask.is_some() && (info.vector_fill.is_some() || info.vector_stroke.is_some());
     if has_vector {
-        let mask = info.vector_mask.as_ref();
-        let path = mask.map(convert::svg_path_from_vector).unwrap_or_default();
-        if let Some(path) = mask {
+        if (bounds.width() <= 0.0 || bounds.height() <= 0.0)
+            && let Some(path_bounds) = info.vector_mask.as_ref().and_then(vector_mask_bounds)
+        {
+            bounds = path_bounds;
+        }
+        let local_mask = info.vector_mask.as_ref().map(|mask| {
+            convert::vector_mask_relative_to(mask, f64::from(bounds.left), f64::from(bounds.top))
+        });
+        let path = local_mask
+            .as_ref()
+            .map(convert::svg_path_from_vector)
+            .unwrap_or_default();
+        if let Some(path) = &local_mask {
             meta.push(("vector", convert::vector_to_data(path)));
         }
+        let mask = local_mask.as_ref();
         let mut fills: Vec<Paint> = info
             .vector_fill
             .as_ref()
@@ -680,6 +725,9 @@ fn build_ag_layer(
             meta.push(("placed_height", DataValue::Number(placed_height)));
         }
         meta.push(("placed_id", DataValue::String(placed.id.clone())));
+        if let Some(data) = super::placed_meta::placed_to_data(placed) {
+            meta.push(("placed", data));
+        }
     }
     if let Some(mask) = &info.mask {
         meta.push((
@@ -788,6 +836,35 @@ fn text_bounds_fallback(bounds: Bounds, text: &psd::LayerTextData) -> Bounds {
         right: origin_x + text_width.max(1.0),
         bottom: origin_y + text_height.max(1.0),
     }
+}
+
+fn vector_mask_bounds(mask: &LayerVectorMask) -> Option<Bounds> {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut count = 0usize;
+    for path in &mask.paths {
+        for knot in &path.knots {
+            for pair in knot.points.as_chunks::<2>().0 {
+                let x = pair[0] as f32;
+                let y = pair[1] as f32;
+                if x.is_finite() && y.is_finite() {
+                    min_x = min_x.min(x);
+                    min_y = min_y.min(y);
+                    max_x = max_x.max(x);
+                    max_y = max_y.max(y);
+                    count = count.saturating_add(1);
+                }
+            }
+        }
+    }
+    (count > 0).then_some(Bounds {
+        left: min_x,
+        top: min_y,
+        right: max_x,
+        bottom: max_y,
+    })
 }
 
 fn vector_color(content: &VectorContent) -> Option<Color> {
@@ -1250,7 +1327,7 @@ fn build_effectcraft_node(
         }
         effectcraft_psd::Node::Layer(index) => {
             let layer = &psd.layers[*index];
-            let bounds = Bounds {
+            let mut bounds = Bounds {
                 left: layer.rect.left as f32,
                 top: layer.rect.top as f32,
                 right: layer.rect.right as f32,
@@ -1310,9 +1387,18 @@ fn build_effectcraft_node(
                 });
             }
             if let Some(mask) = &layer.vector_mask {
-                let path = effectcraft_path_to_svg(mask);
+                if (bounds.width() <= 0.0 || bounds.height() <= 0.0)
+                    && let Some(path_bounds) =
+                        vector_mask_bounds(&effectcraft_vector_mask(mask, 0.0, 0.0))
+                {
+                    bounds = path_bounds;
+                }
+                let local_mask =
+                    effectcraft_vector_mask(mask, f64::from(bounds.left), f64::from(bounds.top));
+                let path = convert::svg_path_from_vector(&local_mask);
                 if !path.is_empty() {
                     meta.push(("kind", DataValue::String(String::from("shape"))));
+                    meta.push(("vector", convert::vector_to_data(&local_mask)));
                     let mut plugin_data = plugin_map(meta);
                     plugin_data.insert(SmolStr::new(SVG_PATH_PLUGIN_KEY), DataValue::String(path));
                     let fills = layer
@@ -1492,8 +1578,13 @@ fn effectcraft_text_payload(text: &effectcraft_psd::TextInfo) -> (TextPayload, O
     (payload, fill)
 }
 
-fn effectcraft_path_to_svg(mask: &effectcraft_psd::VectorMask) -> String {
-    let mask = LayerVectorMask {
+fn effectcraft_vector_mask(
+    mask: &effectcraft_psd::VectorMask,
+    left: f64,
+    top: f64,
+) -> LayerVectorMask {
+    let translate = |point: [f64; 2]| [point[0] - left, point[1] - top];
+    LayerVectorMask {
         invert: Some(mask.inverted),
         disable: Some(mask.disabled),
         paths: mask
@@ -1506,18 +1597,27 @@ fn effectcraft_path_to_svg(mask: &effectcraft_psd::VectorMask) -> String {
                 knots: subpath
                     .knots
                     .iter()
-                    .map(|knot| psd::BezierKnot {
-                        linked: false,
-                        points: vec![
-                            knot[0][0], knot[0][1], knot[1][0], knot[1][1], knot[2][0], knot[2][1],
-                        ],
+                    .map(|knot| {
+                        let incoming = translate(knot[0]);
+                        let anchor = translate(knot[1]);
+                        let outgoing = translate(knot[2]);
+                        psd::BezierKnot {
+                            linked: false,
+                            points: vec![
+                                incoming[0],
+                                incoming[1],
+                                anchor[0],
+                                anchor[1],
+                                outgoing[0],
+                                outgoing[1],
+                            ],
+                        }
                     })
                     .collect(),
             })
             .collect(),
         ..Default::default()
-    };
-    convert::svg_path_from_vector(&mask)
+    }
 }
 
 #[cfg(test)]
