@@ -122,6 +122,10 @@ pub enum DocumentFormatArg {
     Deck,
     /// SVG document.
     Svg,
+    /// Adobe Photoshop document.
+    Psd,
+    /// Adobe Photoshop large document.
+    Psb,
     /// PDF document.
     Pdf,
     /// `PowerPoint` presentation.
@@ -221,7 +225,7 @@ pub struct RenderArgs {
 /// Arguments for `convert`.
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Inputs: fig, jam, deck, svg, html, jsx, pen, sketch, drawio/dio, mermaid/mmd, markdown/design-md, spec-bundle (ZIP or JSON), lottie JSON, dotlottie (.lottie), and DTCG design tokens. PDF and PPTX are export-only. Outputs: fig, jam, deck, svg, html, css, tailwind, jsx, tailwind-jsx, png, pdf, pptx, lottie, dotlottie, md, dtcg, spec-bundle, spec-bundle-json."
+    after_help = "Inputs: fig, jam, deck, svg, psd, psb, html, jsx, pen, sketch, drawio/dio, mermaid/mmd, markdown/design-md, spec-bundle (ZIP or JSON), lottie JSON, dotlottie (.lottie), and DTCG design tokens. PDF and PPTX are export-only. Outputs: fig, jam, deck, svg, psd, psb, html, css, tailwind, jsx, tailwind-jsx, png, pdf, pptx, lottie, dotlottie, md, dtcg, spec-bundle, spec-bundle-json."
 )]
 pub struct ConvertArgs {
     /// Input document path, or `-` for stdin.

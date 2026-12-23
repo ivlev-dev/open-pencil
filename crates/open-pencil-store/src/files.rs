@@ -397,8 +397,9 @@ impl DocumentFiles {
     pub fn resolve_relative(&self, relative: &str) -> Result<PathBuf, StoreError> {
         let clean = validate_relative_path(relative)?;
         let mut current = self.root.clone();
-        let components: Vec<_> = clean.iter().collect();
-        for (index, name) in components.iter().enumerate() {
+        let mut components = clean.iter().peekable();
+        while let Some(name) = components.next() {
+            let is_last = components.peek().is_none();
             current.push(name);
             match fs::symlink_metadata(&current) {
                 Ok(meta) => {
@@ -407,7 +408,7 @@ impl DocumentFiles {
                             path: relative.to_string(),
                         });
                     }
-                    if index + 1 < components.len() && !meta.is_dir() {
+                    if !is_last && !meta.is_dir() {
                         return Err(StoreError::FileNotFound {
                             path: relative.to_string(),
                         });
@@ -440,8 +441,9 @@ impl DocumentFiles {
     pub fn exists(&self, relative: &str) -> Result<bool, StoreError> {
         let clean = validate_relative_path(relative)?;
         let mut current = self.root.clone();
-        let components: Vec<_> = clean.iter().collect();
-        for (index, name) in components.iter().enumerate() {
+        let mut components = clean.iter().peekable();
+        while let Some(name) = components.next() {
+            let is_last = components.peek().is_none();
             current.push(name);
             match fs::symlink_metadata(&current) {
                 Ok(meta) => {
@@ -450,7 +452,7 @@ impl DocumentFiles {
                             path: relative.to_string(),
                         });
                     }
-                    if index + 1 < components.len() {
+                    if !is_last {
                         if !meta.is_dir() {
                             return Ok(false);
                         }
@@ -469,18 +471,19 @@ impl DocumentFiles {
     pub fn read(&self, relative: &str) -> Result<Vec<u8>, StoreError> {
         let path = self.resolve_relative(relative)?;
         let mut file = open_read_nofollow(&path)?;
-        let mut bytes = Vec::new();
+        let capacity = match file.metadata() {
+            Ok(meta) => usize::try_from(meta.len()).unwrap_or(0),
+            Err(_) => 0,
+        };
+        let mut bytes = Vec::with_capacity(capacity);
         file.read_to_end(&mut bytes)
             .map_err(|err| StoreError::io(&path, err))?;
         Ok(bytes)
     }
 
-    fn hash_and_metadata(
-        path: &Path,
-        relative: &str,
-    ) -> Result<(FileFingerprint, fs::Metadata), StoreError> {
-        let metadata = fs::metadata(path).map_err(|err| StoreError::io(path, err))?;
+    fn hash_file_at(path: &Path, relative: &str) -> Result<FileFingerprint, StoreError> {
         let mut file = open_read_nofollow(path)?;
+        let metadata = file.metadata().map_err(|err| StoreError::io(path, err))?;
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; HASH_BUFFER_SIZE];
         loop {
@@ -494,21 +497,17 @@ impl DocumentFiles {
         }
         let content_hash = crate::hash::hex_encode(hasher.finalize().as_slice());
         let modified_at = metadata.modified().map(system_time_millis).unwrap_or(0);
-        Ok((
-            FileFingerprint {
-                size: metadata.len(),
-                modified_at,
-                content_hash,
-            },
-            metadata,
-        ))
+        Ok(FileFingerprint {
+            size: metadata.len(),
+            modified_at,
+            content_hash,
+        })
     }
 
     /// Returns size, mtime, and SHA-256 of a file on disk.
     pub fn fingerprint(&self, relative: &str) -> Result<FileFingerprint, StoreError> {
         let path = self.resolve_relative(relative)?;
-        let (fingerprint, _) = Self::hash_and_metadata(&path, relative)?;
-        Ok(fingerprint)
+        Self::hash_file_at(&path, relative)
     }
 
     /// Returns the lowercase SHA-256 hex digest of a file on disk.
@@ -548,6 +547,16 @@ impl DocumentFiles {
         temp_relative: &str,
         bytes: &[u8],
     ) -> Result<StagedWrite, StoreError> {
+        let content_hash = sha256_hex(bytes);
+        self.write_staged_at_with_hash(temp_relative, bytes, content_hash)
+    }
+
+    pub(crate) fn write_staged_at_with_hash(
+        &self,
+        temp_relative: &str,
+        bytes: &[u8],
+        content_hash: String,
+    ) -> Result<StagedWrite, StoreError> {
         let clean = validate_relative_path(temp_relative)?;
         let (_, target) = self.checked_target(temp_relative, &clean)?;
         let mut file = open_new_private(&target)?;
@@ -556,14 +565,14 @@ impl DocumentFiles {
             match fs::remove_file(&target) {
                 Ok(()) => {}
                 Err(remove_err) if remove_err.kind() == ErrorKind::NotFound => {}
-                Err(_) => {
-                    // Cleanup is best effort; a stray temp file is removed by recovery.
-                }
+                Err(_) => {}
             }
             return Err(StoreError::io(&target, err));
         }
+        let metadata = file
+            .metadata()
+            .map_err(|err| StoreError::io(&target, err))?;
         drop(file);
-        let metadata = fs::metadata(&target).map_err(|err| StoreError::io(&target, err))?;
         let modified_at = metadata.modified().map(system_time_millis).unwrap_or(0);
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         Ok(StagedWrite {
@@ -571,7 +580,7 @@ impl DocumentFiles {
             fingerprint: FileFingerprint {
                 size,
                 modified_at,
-                content_hash: sha256_hex(bytes),
+                content_hash,
             },
         })
     }
@@ -595,10 +604,9 @@ impl DocumentFiles {
         let (final_parent, final_path) = self.checked_target(final_relative, &final_clean)?;
         fs::rename(&temp_path, &final_path).map_err(|err| StoreError::io(&final_path, err))?;
         sync_dir(&final_parent)?;
-        let metadata = fs::metadata(&final_path).map_err(|err| StoreError::io(&final_path, err))?;
-        let modified_at = metadata.modified().map(system_time_millis).unwrap_or(0);
+        let modified_at = temp_meta.modified().map(system_time_millis).unwrap_or(0);
         Ok(FileFingerprint {
-            size: metadata.len(),
+            size: temp_meta.len(),
             modified_at,
             content_hash: content_hash.to_string(),
         })

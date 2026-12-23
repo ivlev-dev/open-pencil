@@ -11,8 +11,8 @@ use crate::{
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use open_pencil_editor::EditorError;
-use open_pencil_graph::{Color, DocumentError, DocumentKind};
-use open_pencil_io::{IoError, read_document};
+use open_pencil_graph::{Color, Document, DocumentError, DocumentKind, NodeKind, Paint, Transform};
+use open_pencil_io::{DocumentFormat, IoError, read_document, write_document_as};
 use open_pencil_layout::LayoutError;
 use open_pencil_render::RenderError;
 use open_pencil_text::TextError;
@@ -46,6 +46,30 @@ fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name)
+}
+
+fn psd_bytes() -> Vec<u8> {
+    let mut document = Document::new_named(DocumentKind::Design, "PSD tools test");
+    let page = document.default_page().unwrap();
+    let frame = document
+        .create_node(Some(page), NodeKind::Frame, "Canvas")
+        .unwrap()
+        .0;
+    document
+        .set_transform(frame, Transform::new(0.0, 0.0, 64.0, 48.0))
+        .unwrap();
+    document.set_clip_content(frame, true).unwrap();
+    let card = document
+        .create_node(Some(frame), NodeKind::Rectangle, "Card")
+        .unwrap()
+        .0;
+    document
+        .set_transform(card, Transform::new(8.0, 8.0, 32.0, 24.0))
+        .unwrap();
+    document
+        .set_fills(card, vec![Paint::solid(Color::from_rgb8(30, 80, 200))])
+        .unwrap();
+    write_document_as(&document, DocumentFormat::Psd).unwrap()
 }
 
 #[test]
@@ -1131,6 +1155,97 @@ fn import_and_export_svg_document() {
 }
 
 #[test]
+fn import_and_export_psd_document() {
+    let registry = registry();
+    let root = tempfile::tempdir().unwrap();
+    let input = root.path().join("input.psd");
+    std::fs::write(&input, psd_bytes()).unwrap();
+    let policy = PathPolicy::restricted(root.path()).unwrap();
+    let mut context = ToolContext::new(DocumentKind::Design).with_path_policy(policy);
+
+    let imported = run(
+        &registry,
+        &mut context,
+        "import_document",
+        json!({"path": "input.psd"}),
+    );
+    assert_eq!(imported["kind"], "design");
+    assert_eq!(imported["page_count"], 1);
+    assert!(imported["node_count"].as_u64().unwrap() > 1);
+    assert!(
+        context
+            .document()
+            .nodes()
+            .any(|node| node.name.as_str() == "Card")
+    );
+
+    let exported = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": "out.psd"}),
+    );
+    assert_eq!(exported["format"], "psd");
+    assert_eq!(exported["kind"], "psd");
+    let out = root.path().join("out.psd");
+    let bytes = std::fs::read(&out).unwrap();
+    assert!(bytes.starts_with(b"8BPS"));
+    assert_eq!(exported["bytes"].as_u64().unwrap(), bytes.len() as u64);
+    let reread = read_document(&bytes).unwrap();
+    assert_eq!(reread.kind(), DocumentKind::Design);
+    assert!(reread.nodes().any(|node| node.name.as_str() == "Card"));
+    assert!(reread.images().next().is_some());
+
+    let psb_export = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": "out.psb"}),
+    );
+    assert_eq!(psb_export["format"], "psd");
+    assert!(root.path().join("out.psb").exists());
+    assert!(
+        std::fs::read(root.path().join("out.psb"))
+            .unwrap()
+            .starts_with(b"8BPS")
+    );
+
+    let explicit = run(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": "explicit.bin", "format": "PSB"}),
+    );
+    assert_eq!(explicit["format"], "psd");
+    assert!(
+        std::fs::read(root.path().join("explicit.bin"))
+            .unwrap()
+            .starts_with(b"8BPS")
+    );
+
+    let unknown_format = run_err(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": "bad.bin", "format": "bmp"}),
+    );
+    assert!(matches!(
+        unknown_format,
+        ToolError::InvalidInput(message) if message.contains("unsupported document format")
+    ));
+    let unknown_extension = run_err(
+        &registry,
+        &mut context,
+        "export_document",
+        json!({"path": "out.unknown"}),
+    );
+    assert!(matches!(
+        unknown_extension,
+        ToolError::InvalidInput(message) if message.contains("cannot determine document format")
+    ));
+}
+
+#[test]
 fn apply_layout_computes_geometry_and_is_undoable() {
     let registry = registry();
     let mut context = ToolContext::new(DocumentKind::Design);
@@ -1266,6 +1381,48 @@ fn colors_and_collections_round_trip_through_helpers() {
     let color = crate::parse_color("#ff8000").unwrap();
     assert_eq!(color, Color::new(1.0, 128.0 / 255.0, 0.0, 1.0));
     assert_eq!(crate::format_color(Color::WHITE), "#ffffffff");
+}
+
+#[test]
+fn find_nodes_filters_pages_and_case_insensitive_names() {
+    let registry = registry();
+    let mut doc = Document::new_named(DocumentKind::Design, "Search");
+    let page_one = doc.default_page().unwrap();
+    let frame = doc
+        .create_node(Some(page_one), NodeKind::Frame, "Alpha Frame")
+        .unwrap()
+        .0;
+    let child = doc
+        .create_node(Some(frame), NodeKind::Rectangle, "alpha child")
+        .unwrap()
+        .0;
+    let page_two = doc.create_page("Second").unwrap().0;
+    doc.create_node(Some(page_two), NodeKind::Rectangle, "Alpha Other")
+        .unwrap();
+    let unicode = doc
+        .create_node(Some(page_two), NodeKind::Rectangle, "ÄÖÜ")
+        .unwrap()
+        .0;
+    let mut context = ToolContext::from_document(doc).unwrap();
+
+    let first = run(
+        &registry,
+        &mut context,
+        "find_nodes",
+        json!({"query": "ALPHA", "page": page_one.to_string()}),
+    );
+    assert_eq!(first["total"], 2);
+    assert_eq!(first["matches"][0]["id"], frame.to_string());
+    assert_eq!(first["matches"][1]["id"], child.to_string());
+
+    let second = run(
+        &registry,
+        &mut context,
+        "find_nodes",
+        json!({"query": "äöü", "page": page_two.to_string()}),
+    );
+    assert_eq!(second["total"], 1);
+    assert_eq!(second["matches"][0]["id"], unicode.to_string());
 }
 
 #[test]

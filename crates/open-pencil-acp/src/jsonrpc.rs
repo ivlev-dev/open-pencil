@@ -36,25 +36,34 @@ impl JsonRpcId {
                     Ok(Self::String(text.clone()))
                 }
             }
-            Value::Number(number) => {
-                if let Some(value) = number.as_i64() {
-                    Ok(Self::Number(value))
-                } else if let Some(value) = number.as_u64() {
-                    i64::try_from(value)
-                        .map(Self::Number)
-                        .map_err(|_| "id number is out of range".to_owned())
-                } else {
-                    Err("id number must be an integer".to_owned())
-                }
-            }
+            Value::Number(number) => Self::parse_number(number),
             _ => Err("id must be a string or integer".to_owned()),
         }
     }
 
-    pub(crate) fn to_value(&self) -> Value {
-        match self {
-            Self::Number(value) => Value::from(*value),
-            Self::String(value) => Value::String(value.clone()),
+    fn parse_owned(value: Value) -> Result<Self, String> {
+        match value {
+            Value::String(text) => {
+                if text.is_empty() || text.len() > MAX_ID_BYTES {
+                    Err("id string is empty or too long".to_owned())
+                } else {
+                    Ok(Self::String(text))
+                }
+            }
+            Value::Number(number) => Self::parse_number(&number),
+            _ => Err("id must be a string or integer".to_owned()),
+        }
+    }
+
+    fn parse_number(number: &serde_json::Number) -> Result<Self, String> {
+        if let Some(value) = number.as_i64() {
+            Ok(Self::Number(value))
+        } else if let Some(value) = number.as_u64() {
+            i64::try_from(value)
+                .map(Self::Number)
+                .map_err(|_| "id number is out of range".to_owned())
+        } else {
+            Err("id number must be an integer".to_owned())
         }
     }
 }
@@ -149,16 +158,17 @@ pub(crate) fn parse_rpc_message(value: Value) -> Result<RpcMessage, RpcParseErro
             "JSON-RPC message must be an object",
         ));
     };
-    let id_result = object.get("id").map(JsonRpcId::parse);
-    let id = match id_result {
-        Some(Ok(id)) => Some(id),
-        Some(Err(reason)) => {
-            return Err(RpcParseError {
-                id: None,
-                code: -32600,
-                message: reason,
-            });
-        }
+    let id = match object.remove("id") {
+        Some(value) => match JsonRpcId::parse_owned(value) {
+            Ok(id) => Some(id),
+            Err(reason) => {
+                return Err(RpcParseError {
+                    id: None,
+                    code: -32600,
+                    message: reason,
+                });
+            }
+        },
         None => None,
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
@@ -179,8 +189,6 @@ pub(crate) fn parse_rpc_message(value: Value) -> Result<RpcMessage, RpcParseErro
         }
         None => None,
     };
-    // Validate that `id` and `method` were consumed for clarity on malformed messages.
-    object.remove("id");
     match method {
         Some(method) => {
             let params = object.remove("params").unwrap_or(Value::Object(Map::new()));
@@ -233,36 +241,71 @@ pub(crate) fn parse_rpc_message(value: Value) -> Result<RpcMessage, RpcParseErro
     }
 }
 
+#[derive(Serialize)]
+struct RequestEnvelope<'a> {
+    id: &'a JsonRpcId,
+    jsonrpc: &'static str,
+    method: &'a str,
+    params: &'a Value,
+}
+
+#[derive(Serialize)]
+struct NotificationEnvelope<'a> {
+    jsonrpc: &'static str,
+    method: &'a str,
+    params: &'a Value,
+}
+
+#[derive(Serialize)]
+struct SuccessEnvelope<'a> {
+    id: &'a JsonRpcId,
+    jsonrpc: &'static str,
+    result: &'a Value,
+}
+
+#[derive(Serialize)]
+struct ErrorBody<'a> {
+    code: i64,
+    message: &'a str,
+}
+
+#[derive(Serialize)]
+struct ErrorEnvelope<'a> {
+    error: ErrorBody<'a>,
+    id: Option<&'a JsonRpcId>,
+    jsonrpc: &'static str,
+}
+
 /// Serializes a JSON-RPC request line without newline.
 pub(crate) fn request_line(
     id: &JsonRpcId,
     method: &str,
     params: &Value,
 ) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": method,
-        "params": params,
-    }))
+    serde_json::to_string(&RequestEnvelope {
+        id,
+        jsonrpc: "2.0",
+        method,
+        params,
+    })
 }
 
 /// Serializes a JSON-RPC notification line without newline.
 pub(crate) fn notification_line(method: &str, params: &Value) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": method,
-        "params": params,
-    }))
+    serde_json::to_string(&NotificationEnvelope {
+        jsonrpc: "2.0",
+        method,
+        params,
+    })
 }
 
 /// Serializes a JSON-RPC success response line without newline.
 pub(crate) fn success_line(id: &JsonRpcId, result: &Value) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": result,
-    }))
+    serde_json::to_string(&SuccessEnvelope {
+        id,
+        jsonrpc: "2.0",
+        result,
+    })
 }
 
 /// Serializes a JSON-RPC error response line without newline.
@@ -271,12 +314,35 @@ pub(crate) fn error_line(
     code: i64,
     message: &str,
 ) -> Result<String, serde_json::Error> {
-    let id_value = id.map_or(Value::Null, JsonRpcId::to_value);
-    serde_json::to_string(&serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id_value,
-        "error": { "code": code, "message": message },
-    }))
+    serde_json::to_string(&ErrorEnvelope {
+        error: ErrorBody { code, message },
+        id,
+        jsonrpc: "2.0",
+    })
+}
+
+struct CountingWriter {
+    len: usize,
+    limit: usize,
+}
+
+impl std::io::Write for CountingWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.len = self.len.saturating_add(bytes.len());
+        if self.len > self.limit {
+            return Err(std::io::Error::other("limit exceeded"));
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn json_exceeds_limit(value: &Value, limit: usize) -> bool {
+    let mut counter = CountingWriter { len: 0, limit };
+    serde_json::to_writer(&mut counter, value).is_err() || counter.len > limit
 }
 
 /// A strict JSON parse failure.
@@ -435,6 +501,14 @@ mod tests {
         assert!(parse_json_strict(&deep, MAX_JSON_DEPTH).is_err());
         let value = parse_json_strict(r#"{"a":[1,true,"x"]}"#, MAX_JSON_DEPTH).unwrap();
         assert_eq!(value, json!({"a":[1,true,"x"]}));
+    }
+
+    #[test]
+    fn counts_serialized_json_without_building_a_buffer() {
+        let value = json!({"a": "b"});
+        assert_eq!(serde_json::to_string(&value).unwrap().len(), 9);
+        assert!(!json_exceeds_limit(&value, 9));
+        assert!(json_exceeds_limit(&value, 8));
     }
 
     #[test]

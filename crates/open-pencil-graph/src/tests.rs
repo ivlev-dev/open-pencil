@@ -334,7 +334,22 @@ fn no_op_updates_produce_empty_changesets() {
     assert!(doc.set_visible(node, true).unwrap().is_empty());
     assert!(doc.set_locked(node, false).unwrap().is_empty());
     assert!(doc.resize(node, 100.0, 100.0).unwrap().is_empty());
+    assert!(doc.set_fills(node, Vec::new()).unwrap().is_empty());
+    assert!(doc.set_strokes(node, Vec::new()).unwrap().is_empty());
+    assert!(doc.set_effects(node, Vec::new()).unwrap().is_empty());
+    let mut tx = doc.transaction();
+    tx.set_plugin_data(node, PluginData::new()).unwrap();
+    assert!(tx.commit().unwrap().is_empty());
+    assert!(doc.set_source(node, None).unwrap().is_empty());
     assert_eq!(doc.revision(), 1);
+    let (text, _) = doc
+        .create_node(Some(page), NodeKind::Text, "Label")
+        .unwrap();
+    let revision = doc.revision();
+    assert!(doc.set_text_content(text, "").unwrap().is_empty());
+    assert_eq!(doc.revision(), revision);
+    assert!(!doc.set_text_content(text, "Hello").unwrap().is_empty());
+    assert!(doc.set_text_content(text, "Hello").unwrap().is_empty());
 }
 
 #[test]
@@ -752,12 +767,14 @@ fn snapshot_json_and_postcard_round_trip() {
     assert_eq!(snapshot.schema_version, SNAPSHOT_SCHEMA_VERSION);
 
     let json = doc.to_json().unwrap();
+    assert_eq!(json, serde_json::to_string(&snapshot).unwrap());
     let from_json = Document::from_json(&json).unwrap();
     assert_eq!(from_json.snapshot(), snapshot);
     assert_eq!(from_json.name(), "Rich");
     from_json.validate().unwrap();
 
     let bytes = doc.to_postcard().unwrap();
+    assert_eq!(bytes, postcard::to_allocvec(&snapshot).unwrap());
     let from_postcard = Document::from_postcard(&bytes).unwrap();
     assert_eq!(from_postcard.snapshot(), snapshot);
     assert_eq!(from_postcard, doc);
@@ -1134,6 +1151,30 @@ fn ten_thousand_nodes_create_traverse_undo_redo() {
         elapsed.as_secs_f64() < 20.0,
         "10k node smoke test took {elapsed:?}"
     );
+}
+
+#[test]
+fn embedded_images_survive_snapshots_json_and_postcard() {
+    let mut doc = Document::new(DocumentKind::Design);
+    doc.insert_image("img-a", vec![1, 2, 3, 4]);
+    doc.insert_image("img-b", vec![5, 6, 7]);
+    assert_eq!(doc.image("img-a"), Some(&[1, 2, 3, 4][..]));
+    assert_eq!(doc.images().count(), 2);
+    assert!(doc.insert_image("img-a", vec![9]));
+    assert_eq!(doc.image("img-a"), Some(&[9][..]));
+    assert_eq!(doc.remove_image("missing"), None);
+
+    let snapshot = doc.snapshot();
+    let restored = Document::from_snapshot(snapshot).unwrap();
+    assert_eq!(restored.image("img-a"), Some(&[9][..]));
+    assert_eq!(restored.image("img-b"), Some(&[5, 6, 7][..]));
+    let json = doc.to_json().unwrap();
+    let json_doc = Document::from_json(&json).unwrap();
+    assert_eq!(json_doc.image("img-b"), Some(&[5, 6, 7][..]));
+    let postcard = doc.to_postcard().unwrap();
+    let postcard_doc = Document::from_postcard(&postcard).unwrap();
+    assert_eq!(postcard_doc.image("img-a"), Some(&[9][..]));
+    assert_eq!(doc.snapshot(), restored.snapshot());
 }
 
 #[test]

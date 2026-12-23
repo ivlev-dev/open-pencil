@@ -25,6 +25,7 @@ struct DocumentMeta {
     document_guid: Option<u64>,
     meta_json: Option<String>,
     thumbnail_png: Option<Vec<u8>>,
+    image_order: Vec<String>,
     images: Vec<ArchiveAsset>,
     videos: Vec<ArchiveAsset>,
     static_records: Vec<Vec<u8>>,
@@ -108,10 +109,12 @@ pub(crate) fn document_to_fig_archive(
         meta.document_guid = Some(0);
         meta.meta_json = Some(default_meta_json(document.name())?);
         meta.thumbnail_png = None;
+        meta.image_order.clear();
         meta.images.clear();
         meta.videos.clear();
         meta.static_records.clear();
     }
+    sync_document_images(&mut meta.images, &meta.image_order, document, limits)?;
     let message_definition = shared::schema_definition(&schema, "Message")?;
     let node_change_definition = shared::schema_definition(&schema, "NodeChange")?;
     if !had_document_meta {
@@ -441,6 +444,7 @@ fn load_meta(node: &Node, limits: &IoLimits) -> Result<(DocumentMeta, bool), IoE
         document_guid: Some(0),
         meta_json: Some(String::from(DEFAULT_META_JSON)),
         thumbnail_png: None,
+        image_order: Vec::new(),
         images: Vec::new(),
         videos: Vec::new(),
         static_records: Vec::new(),
@@ -495,6 +499,16 @@ fn load_meta(node: &Node, limits: &IoLimits) -> Result<(DocumentMeta, bool), IoE
         }
         _ => None,
     };
+    let image_order = match shared::object_get(document_value, "image_order") {
+        Some(DataValue::Array(items)) => items
+            .iter()
+            .filter_map(|item| match item {
+                DataValue::String(name) => Some(name.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let images = load_assets(document_value, "images", limits)?;
     let videos = load_assets(document_value, "videos", limits)?;
     let static_records = match shared::object_get(document_value, "static_records") {
@@ -522,12 +536,64 @@ fn load_meta(node: &Node, limits: &IoLimits) -> Result<(DocumentMeta, bool), IoE
             document_guid,
             meta_json,
             thumbnail_png,
+            image_order,
             images,
             videos,
             static_records,
         },
         true,
     ))
+}
+
+fn sync_document_images(
+    images: &mut Vec<ArchiveAsset>,
+    image_order: &[String],
+    document: &Document,
+    limits: &IoLimits,
+) -> Result<(), IoError> {
+    let mut merged: BTreeMap<String, Vec<u8>> = images
+        .drain(..)
+        .map(|asset| (asset.name, asset.data))
+        .collect();
+    for (name, bytes) in document.images() {
+        merged.insert(name.to_owned(), bytes.to_vec());
+    }
+    let count = u64::try_from(merged.len()).unwrap_or(u64::MAX);
+    if count > u64::try_from(limits.max_assets).unwrap_or(u64::MAX) {
+        return Err(IoError::LimitExceeded {
+            kind: "assets",
+            limit: u64::try_from(limits.max_assets).unwrap_or(u64::MAX),
+            actual: count,
+        });
+    }
+    let mut ordered: Vec<(String, Vec<u8>)> = Vec::with_capacity(merged.len());
+    for name in image_order {
+        if let Some(bytes) = merged.remove(name) {
+            ordered.push((name.clone(), bytes));
+        }
+    }
+    ordered.extend(merged);
+    let mut total = 0u64;
+    for (name, bytes) in ordered {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if len > u64::try_from(limits.max_asset_bytes).unwrap_or(u64::MAX) {
+            return Err(IoError::LimitExceeded {
+                kind: "asset bytes",
+                limit: u64::try_from(limits.max_asset_bytes).unwrap_or(u64::MAX),
+                actual: len,
+            });
+        }
+        total = total.saturating_add(len);
+        if total > limits.max_total_assets_bytes {
+            return Err(IoError::LimitExceeded {
+                kind: "total assets bytes",
+                limit: limits.max_total_assets_bytes,
+                actual: total,
+            });
+        }
+        images.push(ArchiveAsset { name, data: bytes });
+    }
+    Ok(())
 }
 
 fn load_assets(

@@ -119,6 +119,12 @@ pub enum IoError {
     /// A DTCG design tokens file is malformed or cannot be represented safely.
     #[error("invalid design tokens: {0}")]
     InvalidDesignTokens(&'static str),
+    /// PSD/PSB data is malformed or exceeds a structural budget.
+    #[error("invalid PSD: {0}")]
+    InvalidPsd(&'static str),
+    /// PSD/PSB content uses a feature that cannot be represented safely.
+    #[error("unsupported PSD feature: {0}")]
+    UnsupportedPsd(&'static str),
     /// A stream could not be read.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),

@@ -1,8 +1,10 @@
 //! Server metadata and tool listing.
 
+use std::sync::OnceLock;
+
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::registry::{
     ToolAccess, ToolCategory, ToolDef, ToolPolicy, make_info, output_object, parse_args,
@@ -79,30 +81,48 @@ pub fn list_tools_tool() -> ToolDef {
     }
 }
 
+static BUILTIN_TOOLS: OnceLock<ToolRegistry> = OnceLock::new();
+
 fn list_tools(_context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let _: EmptyArgs = parse_args("list_tools", arguments)?;
-    let registry = ToolRegistry::builtin();
-    let tools: Vec<Value> = registry
-        .definitions()
-        .into_iter()
-        .map(|info| {
-            json!({
-                "name": info.name,
-                "description": info.description,
-                "category": info.category.as_str(),
-                "policy": {
-                    "access": info.policy.access.as_str(),
-                    "read_only": info.policy.access == ToolAccess::ReadOnly,
-                    "file_access": info.policy.file_access.as_str(),
-                    "network": info.policy.network,
-                },
-                "input_schema": info.input_schema,
-                "output_schema": info.output_schema,
-            })
-        })
-        .collect();
-    Ok(json!({
-        "count": tools.len(),
-        "tools": tools,
-    }))
+    let registry = BUILTIN_TOOLS.get_or_init(ToolRegistry::builtin);
+    let mut tools = Vec::with_capacity(registry.len());
+    for def in registry.tools() {
+        let info = &def.info;
+        let mut policy = Map::with_capacity(4);
+        policy.insert(
+            "access".to_owned(),
+            Value::String(info.policy.access.as_str().to_owned()),
+        );
+        policy.insert(
+            "read_only".to_owned(),
+            Value::Bool(info.policy.access == ToolAccess::ReadOnly),
+        );
+        policy.insert(
+            "file_access".to_owned(),
+            Value::String(info.policy.file_access.as_str().to_owned()),
+        );
+        policy.insert("network".to_owned(), Value::Bool(info.policy.network));
+        let mut tool = Map::with_capacity(7);
+        tool.insert("name".to_owned(), Value::String(info.name.to_owned()));
+        tool.insert(
+            "description".to_owned(),
+            Value::String(info.description.to_owned()),
+        );
+        tool.insert(
+            "category".to_owned(),
+            Value::String(info.category.as_str().to_owned()),
+        );
+        tool.insert("policy".to_owned(), Value::Object(policy));
+        tool.insert("input_schema".to_owned(), info.input_schema.clone());
+        tool.insert("output_schema".to_owned(), info.output_schema.clone());
+        tools.push(Value::Object(tool));
+    }
+    let mut object = Map::with_capacity(2);
+    object.insert(
+        "count".to_owned(),
+        Value::from(u64::try_from(tools.len()).unwrap_or(u64::MAX)),
+    );
+    object.insert("tools".to_owned(), Value::Array(tools));
+    Ok(Value::Object(object))
 }

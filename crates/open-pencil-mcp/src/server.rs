@@ -184,6 +184,7 @@ pub struct McpServer {
     config: McpConfig,
     registry: ToolRegistry,
     context: ToolContext,
+    tools_result_json: Option<Result<String, String>>,
     initialized: bool,
     client_protocol_version: Option<String>,
     cancellations: CancellationHandle,
@@ -205,10 +206,13 @@ impl McpServer {
                 .open_document_path(raw)
                 .map_err(|error| McpError::Config(format!("cannot open document: {error}")))?;
         }
+        let registry = ToolRegistry::builtin();
+        let tools_result_json = Some(build_tools_result_json(&registry, &config.disabled_tools));
         Ok(Self {
             config,
-            registry: ToolRegistry::builtin(),
+            registry,
             context,
+            tools_result_json,
             initialized: false,
             client_protocol_version: None,
             cancellations: CancellationHandle::new(),
@@ -220,10 +224,13 @@ impl McpServer {
     /// Creates a server with an existing context; the context keeps its own path policy.
     #[must_use]
     pub fn with_context(config: McpConfig, context: ToolContext) -> Self {
+        let registry = ToolRegistry::builtin();
+        let tools_result_json = Some(build_tools_result_json(&registry, &config.disabled_tools));
         Self {
             config,
-            registry: ToolRegistry::builtin(),
+            registry,
             context,
+            tools_result_json,
             initialized: false,
             client_protocol_version: None,
             cancellations: CancellationHandle::new(),
@@ -246,6 +253,7 @@ impl McpServer {
 
     /// Returns mutable access to the tool registry for host integrations.
     pub fn registry_mut(&mut self) -> &mut ToolRegistry {
+        self.tools_result_json = None;
         &mut self.registry
     }
 
@@ -302,12 +310,13 @@ impl McpServer {
         };
         match parse_message(message, &limits) {
             Ok(JsonRpcMessage::Request(request)) => {
-                let request_id = request.id.clone();
-                let response = self.handle_request(&request);
-                let text = serialize_response(&response);
+                let JsonRpcRequest {
+                    id, method, params, ..
+                } = request;
+                let text = self.handle_request(&id, &method, params);
                 if text.len() > self.config.max_response_bytes {
                     let error = JsonRpcResponse::error(
-                        request_id,
+                        id,
                         JsonRpcError::new(
                             open_pencil_tools::TOOL_LIMIT_EXCEEDED,
                             format!(
@@ -409,90 +418,87 @@ impl McpServer {
         }
     }
 
-    fn require_initialized(&self, id: &RequestId) -> Option<JsonRpcResponse> {
+    fn require_initialized(&self, id: &RequestId) -> Option<String> {
         if self.initialized {
             return None;
         }
-        Some(error_response(
-            id.clone(),
+        Some(error_text(
+            id,
             SERVER_NOT_INITIALIZED,
             "server is not initialized",
         ))
     }
 
-    fn handle_request(&mut self, request: &JsonRpcRequest) -> JsonRpcResponse {
-        let id = request.id.clone();
+    fn handle_request(&mut self, id: &RequestId, method: &str, params: Option<Value>) -> String {
         let active = self.cancellations.begin(id.clone());
         if active.cancelled_before_start {
-            return error_response(id, REQUEST_CANCELLED, "request cancelled");
+            return error_text(id, REQUEST_CANCELLED, "request cancelled");
         }
-        let response = self.dispatch_request(request, &active);
+        let text = self.dispatch_request(id, method, params, &active);
         if active.is_cancelled() {
-            return error_response(id, REQUEST_CANCELLED, "request cancelled");
+            return error_text(id, REQUEST_CANCELLED, "request cancelled");
         }
-        response
+        text
     }
 
     fn dispatch_request(
         &mut self,
-        request: &JsonRpcRequest,
+        id: &RequestId,
+        method: &str,
+        params: Option<Value>,
         active: &ActiveRequest,
-    ) -> JsonRpcResponse {
-        let id = request.id.clone();
-        match request.method.as_str() {
-            "initialize" => self.handle_initialize(id, request.params.as_ref()),
-            "ping" => JsonRpcResponse::success(id, json!({})),
+    ) -> String {
+        match method {
+            "initialize" => self.handle_initialize(id, params),
+            "ping" => serialize_success_or_internal(id, &json!({})),
             "tools/list" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
                 self.handle_tools_list(id)
             }
             "tools/call" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
-                self.handle_tools_call(id, request.params.as_ref(), active)
+                self.handle_tools_call(id, params, active)
             }
             "resources/list" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
                 self.handle_resources_list(id)
             }
             "resources/read" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
-                self.handle_resources_read(id, request.params.as_ref())
+                self.handle_resources_read(id, params)
             }
             "prompts/list" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
                 self.handle_prompts_list(id)
             }
             "prompts/get" => {
-                if let Some(response) = self.require_initialized(&id) {
+                if let Some(response) = self.require_initialized(id) {
                     return response;
                 }
-                self.handle_prompts_get(id, request.params.as_ref())
+                self.handle_prompts_get(id, params)
             }
-            other => JsonRpcResponse::error(
-                id,
-                JsonRpcError::new(METHOD_NOT_FOUND, format!("method not found: {other}")),
-            ),
+            other => error_text(id, METHOD_NOT_FOUND, &format!("method not found: {other}")),
         }
     }
 
-    fn handle_initialize(&mut self, id: RequestId, params: Option<&Value>) -> JsonRpcResponse {
+    fn handle_initialize(&mut self, id: &RequestId, params: Option<Value>) -> String {
         let Some(params) = params else {
-            return error_response(id, INVALID_PARAMS, "initialize requires params");
+            return error_text(id, INVALID_PARAMS, "initialize requires params");
         };
-        let parsed: InitializeParams = match serde_json::from_value(params.clone()) {
+        let parsed: InitializeParams = match serde_json::from_value(params) {
             Ok(parsed) => parsed,
             Err(error) => {
-                return error_response(
+                return error_text(
                     id,
                     INVALID_PARAMS,
                     &format!("invalid initialize params: {error}"),
@@ -501,7 +507,7 @@ impl McpServer {
         };
         let requested = parsed.protocol_version;
         if requested.is_empty() || requested.len() > MAX_PROTOCOL_VERSION_BYTES {
-            return error_response(id, INVALID_PARAMS, "invalid protocolVersion");
+            return error_text(id, INVALID_PARAMS, "invalid protocolVersion");
         }
         let negotiated = negotiate_protocol_version(&requested);
         self.initialized = true;
@@ -527,7 +533,7 @@ impl McpServer {
             },
             instructions: self.config.instructions.clone(),
         };
-        success_result(id, &result)
+        serialize_success_or_internal(id, &result)
     }
 
     fn tool_definitions(&self) -> Vec<ToolDefinition> {
@@ -552,58 +558,65 @@ impl McpServer {
             .collect()
     }
 
-    fn handle_tools_list(&mut self, id: RequestId) -> JsonRpcResponse {
-        let result = ListToolsResult {
-            tools: self.tool_definitions(),
-            next_cursor: None,
-        };
-        success_result(id, &result)
+    fn handle_tools_list(&mut self, id: &RequestId) -> String {
+        if self.tools_result_json.is_none() {
+            let computed = build_tools_result_json(&self.registry, &self.config.disabled_tools);
+            self.tools_result_json = Some(computed);
+        }
+        match self.tools_result_json.as_ref() {
+            Some(Ok(result_json)) => match serialize_success_raw(id, result_json) {
+                Ok(text) => text,
+                Err(error) => internal_error_text(&error.to_string()),
+            },
+            Some(Err(message)) => internal_error_text(message),
+            None => internal_error_text("tool catalog is unavailable"),
+        }
     }
 
     fn handle_tools_call(
         &mut self,
-        id: RequestId,
-        params: Option<&Value>,
+        id: &RequestId,
+        params: Option<Value>,
         active: &ActiveRequest,
-    ) -> JsonRpcResponse {
-        let Some(Value::Object(object)) = params else {
-            return error_response(id, INVALID_PARAMS, "tools/call params must be an object");
+    ) -> String {
+        let Some(Value::Object(mut object)) = params else {
+            return error_text(id, INVALID_PARAMS, "tools/call params must be an object");
         };
-        let Some(Value::String(name)) = object.get("name") else {
-            return error_response(id, INVALID_PARAMS, "tools/call requires a tool name");
+        let Some(Value::String(name)) = object.remove("name") else {
+            return error_text(id, INVALID_PARAMS, "tools/call requires a tool name");
         };
         if name.is_empty() || name.len() > MAX_TOOL_NAME_BYTES {
-            return error_response(id, INVALID_PARAMS, "invalid tool name");
+            return error_text(id, INVALID_PARAMS, "invalid tool name");
         }
-        if self.config.disabled_tools.contains(name) {
-            return error_response(id, INVALID_PARAMS, &format!("tool is disabled: {name}"));
+        if self.config.disabled_tools.contains(name.as_str()) {
+            return error_text(id, INVALID_PARAMS, &format!("tool is disabled: {name}"));
         }
-        let progress_token = match validate_progress_token(object) {
+        let progress_token = match validate_progress_token(&object) {
             Ok(token) => token,
-            Err(message) => return error_response(id, INVALID_PARAMS, &message),
+            Err(message) => return error_text(id, INVALID_PARAMS, &message),
         };
-        let arguments = match object.get("arguments") {
+        let arguments = match object.remove("arguments") {
             None | Some(Value::Null) => Value::Object(Map::new()),
-            Some(Value::Object(map)) => Value::Object(map.clone()),
+            Some(Value::Object(map)) => Value::Object(map),
             Some(_) => {
-                return error_response(id, INVALID_PARAMS, "tool arguments must be an object");
+                return error_text(id, INVALID_PARAMS, "tool arguments must be an object");
             }
         };
         if active.is_cancelled() {
-            return error_response(id, REQUEST_CANCELLED, "request cancelled");
+            return error_text(id, REQUEST_CANCELLED, "request cancelled");
         }
         let file_access = self
             .registry
-            .get(name)
+            .get(&name)
             .map_or(FileAccess::None, |def| def.info.policy.file_access);
         if file_access != FileAccess::None {
             let paths = extract_file_paths(&arguments);
-            if let Err(outcome) = self.authorize_file_access(name, file_access, &paths) {
-                return consent_denied_response(id, name, file_access, &paths, outcome);
+            if let Err(outcome) = self.authorize_file_access(&name, file_access, &paths) {
+                return consent_denied_text(id, &name, file_access, &paths, outcome);
             }
         }
         if active.is_cancelled() {
-            return error_response(id, REQUEST_CANCELLED, "request cancelled");
+            return error_text(id, REQUEST_CANCELLED, "request cancelled");
         }
         if let Some(token) = &progress_token {
             self.emit_progress(token, 0.0, Some(1.0), format!("starting {name}"));
@@ -617,12 +630,12 @@ impl McpServer {
                 self.config.progress_interval,
             )
         });
-        let execution = self.registry.execute(&mut self.context, name, arguments);
+        let execution = self.registry.execute(&mut self.context, &name, arguments);
         if let Some(ticker) = ticker.take() {
             ticker.finish();
         }
         if active.is_cancelled() {
-            return error_response(id, REQUEST_CANCELLED, "request cancelled");
+            return error_text(id, REQUEST_CANCELLED, "request cancelled");
         }
         let succeeded = execution.is_ok();
         if let Some(token) = &progress_token {
@@ -635,15 +648,16 @@ impl McpServer {
         }
         match execution {
             Ok(value) => {
-                let result = call_tool_result(&value);
-                success_result(id, &result)
+                let result = call_tool_result(value);
+                serialize_success_or_internal(id, &result)
             }
             Err(error) => {
                 let data = json!({"tool": name});
-                JsonRpcResponse::error(
-                    id,
+                let response = JsonRpcResponse::error(
+                    id.clone(),
                     JsonRpcError::with_data(error.code(), error.to_string(), data),
-                )
+                );
+                serialize_response(&response)
             }
         }
     }
@@ -699,7 +713,7 @@ impl McpServer {
         }
     }
 
-    fn handle_resources_list(&mut self, id: RequestId) -> JsonRpcResponse {
+    fn handle_resources_list(&mut self, id: &RequestId) -> String {
         let result = ListResourcesResult {
             resources: vec![
                 ResourceDefinition {
@@ -732,22 +746,22 @@ impl McpServer {
             ],
             next_cursor: None,
         };
-        success_result(id, &result)
+        serialize_success_or_internal(id, &result)
     }
 
-    fn handle_resources_read(&mut self, id: RequestId, params: Option<&Value>) -> JsonRpcResponse {
+    fn handle_resources_read(&mut self, id: &RequestId, params: Option<Value>) -> String {
         let Some(Value::Object(object)) = params else {
-            return error_response(
+            return error_text(
                 id,
                 INVALID_PARAMS,
                 "resources/read params must be an object",
             );
         };
         let Some(Value::String(uri)) = object.get("uri") else {
-            return error_response(id, INVALID_PARAMS, "resources/read requires a uri");
+            return error_text(id, INVALID_PARAMS, "resources/read requires a uri");
         };
         if uri.is_empty() || uri.len() > MAX_RESOURCE_URI_BYTES {
-            return error_response(id, INVALID_PARAMS, "invalid resource uri");
+            return error_text(id, INVALID_PARAMS, "invalid resource uri");
         }
         match uri.as_str() {
             RESOURCE_DOCUMENT_INFO_URI => self.resource_from_tool(id, uri, "document_info"),
@@ -756,7 +770,7 @@ impl McpServer {
                 let value = json!({"tools": self.tool_definitions()});
                 resource_result(id, uri, &value)
             }
-            other => error_response(
+            other => error_text(
                 id,
                 RESOURCE_NOT_FOUND,
                 &format!("unknown resource: {other}"),
@@ -764,20 +778,20 @@ impl McpServer {
         }
     }
 
-    fn resource_from_tool(&mut self, id: RequestId, uri: &str, tool: &str) -> JsonRpcResponse {
+    fn resource_from_tool(&mut self, id: &RequestId, uri: &str, tool: &str) -> String {
         match self
             .registry
             .execute(&mut self.context, tool, Value::Object(Map::new()))
         {
             Ok(value) => resource_result(id, uri, &value),
-            Err(error) => JsonRpcResponse::error(
-                id,
+            Err(error) => serialize_response(&JsonRpcResponse::error(
+                id.clone(),
                 JsonRpcError::with_data(error.code(), error.to_string(), json!({"resource": uri})),
-            ),
+            )),
         }
     }
 
-    fn handle_prompts_list(&mut self, id: RequestId) -> JsonRpcResponse {
+    fn handle_prompts_list(&mut self, id: &RequestId) -> String {
         let result = ListPromptsResult {
             prompts: vec![
                 PromptDefinition {
@@ -814,22 +828,22 @@ impl McpServer {
             ],
             next_cursor: None,
         };
-        success_result(id, &result)
+        serialize_success_or_internal(id, &result)
     }
 
-    fn handle_prompts_get(&mut self, id: RequestId, params: Option<&Value>) -> JsonRpcResponse {
+    fn handle_prompts_get(&mut self, id: &RequestId, params: Option<Value>) -> String {
         let Some(Value::Object(object)) = params else {
-            return error_response(id, INVALID_PARAMS, "prompts/get params must be an object");
+            return error_text(id, INVALID_PARAMS, "prompts/get params must be an object");
         };
         let Some(Value::String(name)) = object.get("name") else {
-            return error_response(id, INVALID_PARAMS, "prompts/get requires a prompt name");
+            return error_text(id, INVALID_PARAMS, "prompts/get requires a prompt name");
         };
         if name.is_empty() || name.len() > MAX_PROMPT_NAME_BYTES {
-            return error_response(id, INVALID_PARAMS, "invalid prompt name");
+            return error_text(id, INVALID_PARAMS, "invalid prompt name");
         }
         let arguments = match parse_prompt_arguments(object.get("arguments")) {
             Ok(arguments) => arguments,
-            Err(message) => return error_response(id, INVALID_PARAMS, message),
+            Err(message) => return error_text(id, INVALID_PARAMS, message),
         };
         match name.as_str() {
             PROMPT_INSPECT_DOCUMENT => {
@@ -845,32 +859,28 @@ impl McpServer {
             }
             PROMPT_EDIT_NODE => {
                 let Some(node_id) = arguments.get("node_id") else {
-                    return error_response(
+                    return error_text(
                         id,
                         INVALID_PARAMS,
                         "prompt edit-node requires argument node_id",
                     );
                 };
                 let Some(change) = arguments.get("change") else {
-                    return error_response(
+                    return error_text(
                         id,
                         INVALID_PARAMS,
                         "prompt edit-node requires argument change",
                     );
                 };
                 if node_id.is_empty() || change.is_empty() {
-                    return error_response(
-                        id,
-                        INVALID_PARAMS,
-                        "prompt arguments must not be empty",
-                    );
+                    return error_text(id, INVALID_PARAMS, "prompt arguments must not be empty");
                 }
                 let text = format!(
                     "Edit node {node_id} in the current OpenPencil document: {change}. Read the node with get_node first, apply the change with update_node, and verify the result."
                 );
                 prompt_result(id, "Edit a node in the OpenPencil document.", text)
             }
-            other => error_response(id, INVALID_PARAMS, &format!("unknown prompt: {other}")),
+            other => error_text(id, INVALID_PARAMS, &format!("unknown prompt: {other}")),
         }
     }
 }
@@ -1019,21 +1029,21 @@ fn extract_file_paths(arguments: &Value) -> Vec<String> {
     paths
 }
 
-fn consent_denied_response(
-    id: RequestId,
+fn consent_denied_text(
+    id: &RequestId,
     tool: &str,
     access: FileAccess,
     paths: &[String],
     outcome: ConsentOutcome,
-) -> JsonRpcResponse {
+) -> String {
     let (reason, detail) = match outcome {
         ConsentOutcome::Denied => ("denied", "file access consent denied"),
         ConsentOutcome::TimedOut => ("timeout", "file access consent timed out"),
         ConsentOutcome::HandlerFailed => ("handler_failed", "file access consent handler failed"),
     };
     let message = format!("access denied: {detail} for tool {tool}");
-    JsonRpcResponse::error(
-        id,
+    serialize_response(&JsonRpcResponse::error(
+        id.clone(),
         JsonRpcError::with_data(
             TOOL_ACCESS_DENIED,
             message,
@@ -1044,7 +1054,7 @@ fn consent_denied_response(
                 "reason": reason
             }),
         ),
-    )
+    ))
 }
 
 struct ProgressTicker {
@@ -1117,13 +1127,18 @@ struct InitializeParams {
     protocol_version: String,
 }
 
-fn error_response(id: RequestId, code: i64, message: &str) -> JsonRpcResponse {
-    JsonRpcResponse::error(id, JsonRpcError::new(code, message))
+#[derive(Serialize)]
+struct SuccessResponse<'a, T: Serialize> {
+    jsonrpc: &'static str,
+    id: &'a RequestId,
+    result: &'a T,
 }
 
-fn success_result<T: Serialize>(id: RequestId, result: &T) -> JsonRpcResponse {
-    JsonRpcResponse::success_serializable(id, result)
-        .unwrap_or_else(|error| jsonrpc_internal_error(&error.to_string()))
+fn error_text(id: &RequestId, code: i64, message: &str) -> String {
+    serialize_response(&JsonRpcResponse::error(
+        id.clone(),
+        JsonRpcError::new(code, message),
+    ))
 }
 
 fn jsonrpc_internal_error(message: &str) -> JsonRpcResponse {
@@ -1131,6 +1146,39 @@ fn jsonrpc_internal_error(message: &str) -> JsonRpcResponse {
         RequestId::Null,
         JsonRpcError::new(INTERNAL_ERROR, format!("serialization failed: {message}")),
     )
+}
+
+fn internal_error_text(message: &str) -> String {
+    serialize_response(&jsonrpc_internal_error(message))
+}
+
+fn serialize_success<T: Serialize>(
+    id: &RequestId,
+    result: &T,
+) -> Result<String, serde_json::Error> {
+    serde_json::to_string(&SuccessResponse {
+        jsonrpc: JSONRPC_VERSION,
+        id,
+        result,
+    })
+}
+
+fn serialize_success_or_internal<T: Serialize>(id: &RequestId, result: &T) -> String {
+    match serialize_success(id, result) {
+        Ok(text) => text,
+        Err(error) => internal_error_text(&error.to_string()),
+    }
+}
+
+fn serialize_success_raw(id: &RequestId, result_json: &str) -> Result<String, serde_json::Error> {
+    let id_json = serde_json::to_string(id)?;
+    let mut text = String::with_capacity(result_json.len() + id_json.len() + 32);
+    text.push_str("{\"jsonrpc\":\"2.0\",\"id\":");
+    text.push_str(&id_json);
+    text.push_str(",\"result\":");
+    text.push_str(result_json);
+    text.push('}');
+    Ok(text)
 }
 
 pub(crate) fn serialize_response(response: &JsonRpcResponse) -> String {
@@ -1214,7 +1262,7 @@ fn parse_prompt_arguments(value: Option<&Value>) -> Result<BTreeMap<String, Stri
     Ok(arguments)
 }
 
-fn resource_result(id: RequestId, uri: &str, value: &Value) -> JsonRpcResponse {
+fn resource_result(id: &RequestId, uri: &str, value: &Value) -> String {
     let text = serde_json::to_string(value).unwrap_or_else(|_| String::from("{}"));
     let result = ReadResourceResult {
         contents: vec![ResourceContents {
@@ -1224,10 +1272,10 @@ fn resource_result(id: RequestId, uri: &str, value: &Value) -> JsonRpcResponse {
             blob: None,
         }],
     };
-    success_result(id, &result)
+    serialize_success_or_internal(id, &result)
 }
 
-fn prompt_result(id: RequestId, description: &str, text: String) -> JsonRpcResponse {
+fn prompt_result(id: &RequestId, description: &str, text: String) -> String {
     let result = GetPromptResult {
         description: Some(description.to_owned()),
         messages: vec![PromptMessage {
@@ -1235,17 +1283,50 @@ fn prompt_result(id: RequestId, description: &str, text: String) -> JsonRpcRespo
             content: PromptContent::Text { text },
         }],
     };
-    success_result(id, &result)
+    serialize_success_or_internal(id, &result)
 }
 
-fn call_tool_result(value: &Value) -> CallToolResult {
+fn build_tools_result_json(
+    registry: &ToolRegistry,
+    disabled_tools: &BTreeSet<String>,
+) -> Result<String, String> {
+    let tools: Vec<ToolDefinition> = registry
+        .definitions()
+        .into_iter()
+        .filter(|info| !disabled_tools.contains(info.name))
+        .map(|info| ToolDefinition {
+            name: info.name.to_owned(),
+            title: None,
+            description: info.description.to_owned(),
+            input_schema: info.input_schema,
+            output_schema: Some(info.output_schema),
+            annotations: Some(ToolAnnotations {
+                title: None,
+                read_only_hint: Some(info.policy.access == ToolAccess::ReadOnly),
+                destructive_hint: None,
+                idempotent_hint: None,
+                open_world_hint: Some(info.policy.network),
+            }),
+        })
+        .collect();
+    let result = ListToolsResult {
+        tools,
+        next_cursor: None,
+    };
+    let value = serde_json::to_value(&result).map_err(|error| error.to_string())?;
+    serde_json::to_string(&value).map_err(|error| error.to_string())
+}
+
+fn call_tool_result(value: Value) -> CallToolResult {
     if let Some(image) = value.get("image").and_then(Value::as_object)
         && let (Some(mime_type), Some(data)) = (
             image.get("mime_type").and_then(Value::as_str),
             image.get("base64").and_then(Value::as_str),
         )
     {
-        let mut sanitized = value.clone();
+        let mime_type = mime_type.to_owned();
+        let data = data.to_owned();
+        let mut sanitized = value;
         if let Some(object) = sanitized.as_object_mut() {
             object.remove("image");
         }
@@ -1255,6 +1336,6 @@ fn call_tool_result(value: &Value) -> CallToolResult {
             Some(sanitized),
         );
     }
-    let text = serde_json::to_string(value).unwrap_or_else(|_| String::from("{}"));
-    CallToolResult::new(vec![ToolContent::text(text)], Some(value.clone()))
+    let text = serde_json::to_string(&value).unwrap_or_else(|_| String::from("{}"));
+    CallToolResult::new(vec![ToolContent::text(text)], Some(value))
 }

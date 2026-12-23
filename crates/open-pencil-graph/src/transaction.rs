@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use smol_str::SmolStr;
 
 use crate::{
-    Change, ChangeSet, Document, DocumentError, FieldChange, Node, NodeField, NodeId, NodeKind,
+    Change, ChangeSet, Document, DocumentError, FieldChange, InstanceOverrides, Node, NodeField,
+    NodeId, NodeKind, instances::captures_instance_field,
 };
 
 /// An atomic mutation session over a [`Document`].
@@ -170,14 +171,22 @@ impl<'a> Transaction<'a> {
         if before == after {
             return Ok(());
         }
-        let captured = after.clone();
+        let plan = self.plan_instance_override(id, &after)?;
         self.changes.push(Change::Field(FieldChange {
             node: id,
             before,
             after,
         }));
         self.mark_component_ancestors_dirty(id);
-        self.record_instance_override(id, &captured)
+        if let Some((instance_id, before_overrides, after_overrides)) = plan {
+            self.doc.node_mut(instance_id)?.instance_overrides = after_overrides.clone();
+            self.changes.push(Change::Field(FieldChange {
+                node: instance_id,
+                before: NodeField::InstanceOverrides(before_overrides),
+                after: NodeField::InstanceOverrides(after_overrides),
+            }));
+        }
+        Ok(())
     }
 
     pub(crate) fn record_raw_field(
@@ -197,21 +206,24 @@ impl<'a> Transaction<'a> {
         Ok(())
     }
 
-    fn record_instance_override(
-        &mut self,
+    fn plan_instance_override(
+        &self,
         id: NodeId,
         field: &NodeField,
-    ) -> Result<(), DocumentError> {
+    ) -> Result<Option<(NodeId, InstanceOverrides, InstanceOverrides)>, DocumentError> {
+        if !captures_instance_field(field) {
+            return Ok(None);
+        }
         let Some(start_node) = self.doc.get(id) else {
-            return Ok(());
+            return Ok(None);
         };
         let source = match start_node.source_id {
             Some(source) => source,
             None if start_node.kind == NodeKind::Instance => match start_node.component_id {
                 Some(component) => component,
-                None => return Ok(()),
+                None => return Ok(None),
             },
-            None => return Ok(()),
+            None => return Ok(None),
         };
         let mut current = id;
         let mut instance_id = if start_node.kind == NodeKind::Instance {
@@ -242,27 +254,18 @@ impl<'a> Transaction<'a> {
             }
         }
         let Some(instance_id) = instance_id else {
-            return Ok(());
+            return Ok(None);
         };
-        let Some(instance) = self.doc.get(instance_id).cloned() else {
-            return Ok(());
+        let Some(instance) = self.doc.get(instance_id) else {
+            return Ok(None);
         };
         let before = instance.instance_overrides.clone();
         let mut after = before.clone();
         let entry = after.entry(source).or_default();
-        if !entry.capture_field(field) {
-            return Ok(());
+        if !entry.capture_field(field) || after == before {
+            return Ok(None);
         }
-        if after == before {
-            return Ok(());
-        }
-        self.doc.node_mut(instance_id)?.instance_overrides = after.clone();
-        self.changes.push(Change::Field(FieldChange {
-            node: instance_id,
-            before: NodeField::InstanceOverrides(before),
-            after: NodeField::InstanceOverrides(after),
-        }));
-        Ok(())
+        Ok(Some((instance_id, before, after)))
     }
 
     pub(crate) fn node(&self, id: NodeId) -> Result<&Node, DocumentError> {
@@ -428,11 +431,11 @@ impl<'a> Transaction<'a> {
         parent: Option<NodeId>,
         index: Option<u32>,
     ) -> Result<NodeId, DocumentError> {
-        let source_node = self.node(source)?.clone();
+        let source_kind = self.node(source)?.kind;
         let root_id = match parent {
             None => {
-                if !source_node.kind.is_page() {
-                    return Err(DocumentError::InvalidRootKind(source_node.kind));
+                if !source_kind.is_page() {
+                    return Err(DocumentError::InvalidRootKind(source_kind));
                 }
                 let target_index = match index {
                     Some(value) => Document::index_from_u32(value, None)?,
@@ -445,7 +448,7 @@ impl<'a> Transaction<'a> {
                         len: self.doc.pages.len(),
                     });
                 }
-                let mut node = source_node.clone();
+                let mut node = self.node(source)?.clone();
                 node.parent = None;
                 node.children.clear();
                 let id = self.doc.arena.insert(node);
@@ -465,32 +468,35 @@ impl<'a> Transaction<'a> {
                 id
             }
             Some(parent_id) => {
-                if source_node.kind.is_page() {
+                if source_kind.is_page() {
                     return Err(DocumentError::CannotNestPage);
                 }
-                let parent_node = self
-                    .doc
-                    .arena
-                    .get(parent_id)
-                    .ok_or(DocumentError::NodeNotFound(parent_id))?;
-                if !parent_node.kind.can_have_children() {
-                    return Err(DocumentError::NotAContainer {
-                        node: parent_id,
-                        kind: parent_node.kind,
-                    });
-                }
-                let target_index = match index {
-                    Some(value) => Document::index_from_u32(value, Some(parent_id))?,
-                    None => parent_node.children.len(),
+                let target_index = {
+                    let parent_node = self
+                        .doc
+                        .arena
+                        .get(parent_id)
+                        .ok_or(DocumentError::NodeNotFound(parent_id))?;
+                    if !parent_node.kind.can_have_children() {
+                        return Err(DocumentError::NotAContainer {
+                            node: parent_id,
+                            kind: parent_node.kind,
+                        });
+                    }
+                    let target_index = match index {
+                        Some(value) => Document::index_from_u32(value, Some(parent_id))?,
+                        None => parent_node.children.len(),
+                    };
+                    if target_index > parent_node.children.len() {
+                        return Err(DocumentError::InvalidChildIndex {
+                            parent: parent_id,
+                            index: target_index,
+                            len: parent_node.children.len(),
+                        });
+                    }
+                    target_index
                 };
-                if target_index > parent_node.children.len() {
-                    return Err(DocumentError::InvalidChildIndex {
-                        parent: parent_id,
-                        index: target_index,
-                        len: parent_node.children.len(),
-                    });
-                }
-                let mut node = source_node.clone();
+                let mut node = self.node(source)?.clone();
                 node.parent = Some(parent_id);
                 node.children.clear();
                 let id = self.doc.arena.insert(node);
@@ -514,15 +520,19 @@ impl<'a> Transaction<'a> {
         };
         let mut pending = vec![(source, root_id)];
         while let Some((source_parent, new_parent)) = pending.pop() {
-            let child_sources: Vec<NodeId> = self
+            let child_count = self
                 .doc
                 .get(source_parent)
                 .ok_or(DocumentError::NodeNotFound(source_parent))?
                 .children
-                .clone();
-            for child_source in child_sources {
-                let child_node = self.node(child_source)?.clone();
-                let mut node = child_node;
+                .len();
+            for child_index in 0..child_count {
+                let child_source = self
+                    .doc
+                    .get(source_parent)
+                    .ok_or(DocumentError::NodeNotFound(source_parent))?
+                    .children[child_index];
+                let mut node = self.node(child_source)?.clone();
                 node.parent = Some(new_parent);
                 node.children.clear();
                 let new_child = self.doc.arena.insert(node);

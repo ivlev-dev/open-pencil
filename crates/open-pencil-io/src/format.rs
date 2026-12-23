@@ -25,6 +25,8 @@ pub enum DocumentFormat {
     Mermaid,
     /// SVG image (`.svg`).
     Svg,
+    /// Adobe Photoshop document (`.psd` or `.psb`).
+    Psd,
     /// PDF document (`.pdf`).
     Pdf,
     /// `PowerPoint` presentation (`.pptx`).
@@ -77,6 +79,7 @@ impl DocumentFormat {
             "drawio" | "dio" | "drawio.png" | "drawio.svg" => Self::Drawio,
             "mmd" | "mermaid" => Self::Mermaid,
             "svg" => Self::Svg,
+            "psd" | "psb" => Self::Psd,
             "pdf" => Self::Pdf,
             "pptx" => Self::Pptx,
             "lottie" => Self::DotLottie,
@@ -101,6 +104,7 @@ impl DocumentFormat {
             Self::Drawio => "drawio",
             Self::Mermaid => "mmd",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Lottie => "json",
@@ -164,6 +168,7 @@ impl DocumentFormat {
                 | Self::Jam
                 | Self::Deck
                 | Self::Svg
+                | Self::Psd
                 | Self::Pen
                 | Self::Sketch
                 | Self::Drawio
@@ -219,6 +224,13 @@ impl DocumentFormat {
             return Self::Drawio;
         }
         let head = bytes.get(..bytes.len().min(4096)).unwrap_or(bytes);
+        if bytes.starts_with(b"8BPS")
+            && bytes
+                .get(4..6)
+                .is_some_and(|version| matches!(version, [0, 1] | [0, 2]))
+        {
+            return Self::Psd;
+        }
         if bytes.starts_with(b"%PDF-") {
             return Self::Pdf;
         }
@@ -302,6 +314,7 @@ impl fmt::Display for DocumentFormat {
             Self::Drawio => "drawio",
             Self::Mermaid => "mermaid",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Lottie => "lottie",

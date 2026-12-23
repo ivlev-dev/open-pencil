@@ -1,11 +1,16 @@
 //! Bounded layout cache owned by the text engine.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, hash_map::Entry};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::Arc;
+
+use rustc_hash::FxHasher;
 
 use crate::layout::TextLayout;
 
-use super::engine::LayoutKey;
+use super::engine::{LayoutKey, LayoutLookup};
+
+type FxHashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// Snapshot of layout cache counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +26,7 @@ pub struct CacheStats {
 }
 
 struct CacheEntry {
+    key: LayoutKey,
     layout: Arc<TextLayout>,
     weight: usize,
     last_used: u64,
@@ -28,7 +34,8 @@ struct CacheEntry {
 
 /// Bounded least-recently-used cache keyed by text, style, width, and font generation.
 pub(crate) struct LayoutCache {
-    entries: HashMap<LayoutKey, CacheEntry>,
+    entries: FxHashMap<u64, Vec<CacheEntry>>,
+    order: BTreeSet<(u64, u64)>,
     max_entries: usize,
     max_bytes: usize,
     weight: usize,
@@ -40,7 +47,8 @@ pub(crate) struct LayoutCache {
 impl LayoutCache {
     pub(crate) fn new(max_entries: usize, max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: FxHashMap::default(),
+            order: BTreeSet::new(),
             max_entries,
             max_bytes,
             weight: 0,
@@ -50,34 +58,48 @@ impl LayoutCache {
         }
     }
 
-    pub(crate) fn get(&mut self, key: &LayoutKey) -> Option<Arc<TextLayout>> {
-        if let Some(entry) = self.entries.get_mut(key) {
-            self.tick = self.tick.saturating_add(1);
-            entry.last_used = self.tick;
+    pub(crate) fn get(&mut self, lookup: &LayoutLookup<'_>) -> Option<Arc<TextLayout>> {
+        let hash = hash_lookup(lookup);
+        let tick = self.tick.saturating_add(1);
+        if let Some(bucket) = self.entries.get_mut(&hash)
+            && let Some(entry) = bucket.iter_mut().find(|entry| entry.key.matches(lookup))
+        {
+            let previous = entry.last_used;
+            entry.last_used = tick;
+            self.tick = tick;
+            self.order.remove(&(previous, hash));
+            self.order.insert((tick, hash));
             self.hits = self.hits.saturating_add(1);
-            Some(Arc::clone(&entry.layout))
-        } else {
-            self.misses = self.misses.saturating_add(1);
-            None
+            return Some(Arc::clone(&entry.layout));
         }
+        self.misses = self.misses.saturating_add(1);
+        None
     }
 
     pub(crate) fn insert(&mut self, key: LayoutKey, layout: Arc<TextLayout>, weight: usize) {
         if self.max_entries == 0 || self.max_bytes == 0 {
             return;
         }
-        self.tick = self.tick.saturating_add(1);
+        let tick = self.tick.saturating_add(1);
+        self.tick = tick;
         let weight = weight.min(self.max_bytes);
-        if let Some(previous) = self.entries.insert(
-            key,
-            CacheEntry {
-                layout,
-                weight,
-                last_used: self.tick,
-            },
-        ) {
-            self.weight = self.weight.saturating_sub(previous.weight);
+        let hash = hash_key(&key);
+        let bucket = match self.entries.entry(hash) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(Vec::new()),
+        };
+        if let Some(position) = bucket.iter().position(|entry| entry.key.matches_key(&key)) {
+            let removed = bucket.swap_remove(position);
+            self.order.remove(&(removed.last_used, hash));
+            self.weight = self.weight.saturating_sub(removed.weight);
         }
+        bucket.push(CacheEntry {
+            key,
+            layout,
+            weight,
+            last_used: tick,
+        });
+        self.order.insert((tick, hash));
         self.weight = self.weight.saturating_add(weight);
         self.trim();
     }
@@ -90,6 +112,7 @@ impl LayoutCache {
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+        self.order.clear();
         self.weight = 0;
     }
 
@@ -97,26 +120,43 @@ impl LayoutCache {
         CacheStats {
             hits: self.hits,
             misses: self.misses,
-            entries: self.entries.len(),
+            entries: self.order.len(),
             bytes: self.weight,
         }
     }
 
     fn trim(&mut self) {
-        while self.entries.len() > self.max_entries
-            || (self.weight > self.max_bytes && !self.entries.is_empty())
+        while self.order.len() > self.max_entries
+            || (self.weight > self.max_bytes && !self.order.is_empty())
         {
-            let Some(oldest_key) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.last_used)
-                .map(|(key, _)| key.clone())
-            else {
+            let Some((last_used, hash)) = self.order.pop_first() else {
                 break;
             };
-            if let Some(removed) = self.entries.remove(&oldest_key) {
-                self.weight = self.weight.saturating_sub(removed.weight);
+            let mut removed = None;
+            if let Some(bucket) = self.entries.get_mut(&hash) {
+                if let Some(position) = bucket.iter().position(|entry| entry.last_used == last_used)
+                {
+                    removed = Some(bucket.swap_remove(position));
+                }
+                if bucket.is_empty() {
+                    self.entries.remove(&hash);
+                }
+            }
+            if let Some(entry) = removed {
+                self.weight = self.weight.saturating_sub(entry.weight);
             }
         }
     }
+}
+
+fn hash_lookup(lookup: &LayoutLookup<'_>) -> u64 {
+    let mut hasher = FxHasher::default();
+    lookup.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn hash_key(key: &LayoutKey) -> u64 {
+    let mut hasher = FxHasher::default();
+    key.hash(&mut hasher);
+    hasher.finish()
 }

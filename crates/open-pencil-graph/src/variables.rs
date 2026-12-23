@@ -592,6 +592,9 @@ impl Document {
     pub fn resolve_node_fills(&self, node: NodeId) -> Result<Vec<Paint>, DocumentError> {
         let current = self.get(node).ok_or(DocumentError::NodeNotFound(node))?;
         let mut fills = current.fills.clone();
+        if current.bound_variables.is_empty() {
+            return Ok(fills);
+        }
         for (index, paint) in fills.iter_mut().enumerate() {
             self.apply_paint_bindings(node, "fills", index, paint)?;
         }
@@ -612,6 +615,9 @@ impl Document {
     pub fn resolve_node_strokes(&self, node: NodeId) -> Result<Vec<Stroke>, DocumentError> {
         let current = self.get(node).ok_or(DocumentError::NodeNotFound(node))?;
         let mut strokes = current.strokes.clone();
+        if current.bound_variables.is_empty() {
+            return Ok(strokes);
+        }
         for (index, stroke) in strokes.iter_mut().enumerate() {
             let prefix = format!("strokes.{index}");
             if let Some(variable) = current
@@ -939,13 +945,13 @@ impl Document {
                     ),
                 });
             }
+            let collection = self
+                .variable_collections
+                .get(&variable.collection_id)
+                .ok_or_else(|| DocumentError::Invariant {
+                    reason: format!("variable {id} references missing collection"),
+                })?;
             for (mode, value) in &variable.values_by_mode {
-                let collection = self
-                    .variable_collections
-                    .get(&variable.collection_id)
-                    .ok_or_else(|| DocumentError::Invariant {
-                        reason: format!("variable {id} references missing collection"),
-                    })?;
                 if !collection.contains_mode(mode) {
                     return Err(DocumentError::Invariant {
                         reason: format!("variable {id} has value for unknown mode {mode}"),

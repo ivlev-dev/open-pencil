@@ -16,5 +16,6 @@ fn main() {
         }
     }
     let cap = open_pencil_html_engine::capture(false);
-    println!("{cap}");
+    let mut stdout = std::io::stdout().lock();
+    let _ = std::io::Write::write_all(&mut stdout, format!("{cap}\n").as_bytes());
 }

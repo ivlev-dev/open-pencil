@@ -1,6 +1,6 @@
 //! Persistent layout tree, text measurement bridge, and layout computation.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use taffy::geometry::Size;
 use taffy::style::{AvailableSpace, ExpandedLengthPercentage, LengthPercentage};
@@ -206,7 +206,7 @@ pub struct NodeLayout {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutResult {
     root: LayoutNodeId,
-    nodes: BTreeMap<LayoutNodeId, NodeLayout>,
+    nodes: Vec<(LayoutNodeId, NodeLayout)>,
 }
 
 impl LayoutResult {
@@ -219,7 +219,10 @@ impl LayoutResult {
     /// Returns the geometry of a node, if it was part of the computed subtree.
     #[must_use]
     pub fn get(&self, id: LayoutNodeId) -> Option<NodeLayout> {
-        self.nodes.get(&id).copied()
+        self.nodes
+            .binary_search_by_key(&id, |(node_id, _)| *node_id)
+            .ok()
+            .and_then(|index| self.nodes.get(index).map(|(_, layout)| *layout))
     }
 
     /// Returns the geometry of the root node.
@@ -270,11 +273,15 @@ impl LayoutTree {
     /// Creates an empty layout tree.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_capacity(0)
+    }
+
+    fn with_capacity(capacity: usize) -> Self {
         Self {
             taffy: TaffyTree::new(),
-            ids: HashMap::new(),
-            reverse: HashMap::new(),
-            styles: HashMap::new(),
+            ids: HashMap::with_capacity(capacity),
+            reverse: HashMap::with_capacity(capacity),
+            styles: HashMap::with_capacity(capacity),
         }
     }
 
@@ -298,11 +305,20 @@ impl LayoutTree {
 
     /// Inserts a new leaf node without text.
     pub fn insert_node(&mut self, id: LayoutNodeId, style: LayoutStyle) -> Result<(), LayoutError> {
+        self.insert_leaf(id, style, None)
+    }
+
+    fn insert_leaf(
+        &mut self,
+        id: LayoutNodeId,
+        style: LayoutStyle,
+        text: Option<TextContent>,
+    ) -> Result<(), LayoutError> {
         if self.ids.contains_key(&id) {
             return Err(LayoutError::DuplicateNode(id));
         }
         let taffy_style = style.to_taffy_style(None)?;
-        let context = LeafContext { text: None };
+        let context = LeafContext { text };
         let taffy_id = self.taffy.new_leaf_with_context(taffy_style, context)?;
         self.ids.insert(id, taffy_id);
         self.reverse.insert(taffy_id, id);
@@ -329,12 +345,9 @@ impl LayoutTree {
     ///
     /// All nodes are inserted first, then children are attached in list order.
     pub fn from_nodes(nodes: &[LayoutNode]) -> Result<Self, LayoutError> {
-        let mut tree = Self::new();
+        let mut tree = Self::with_capacity(nodes.len());
         for node in nodes {
-            tree.insert_node(node.id, node.style.clone())?;
-            if let Some(text) = &node.text {
-                tree.set_text(node.id, Some(text.clone()))?;
-            }
+            tree.insert_leaf(node.id, node.style.clone(), node.text.clone())?;
         }
         for node in nodes {
             tree.set_children(node.id, &node.children)?;
@@ -347,22 +360,21 @@ impl LayoutTree {
         let taffy_id = self.taffy_id(id)?;
         let parent = self.parent_layout(taffy_id);
         let next_taffy_style = style.to_taffy_style(parent)?;
-        let children = self.taffy.children(taffy_id)?;
-        let child_ids: Vec<LayoutNodeId> = children
-            .iter()
-            .filter_map(|child| self.reverse.get(child).copied())
-            .collect();
         let child_parent = ParentLayout {
             display: style.display,
             flex_direction: style.flex_direction,
         };
-        let mut child_styles = Vec::with_capacity(child_ids.len());
-        for child in &child_ids {
-            let child_style = self
-                .styles
-                .get(child)
-                .ok_or(LayoutError::UnknownNode(*child))?;
-            child_styles.push((*child, child_style.to_taffy_style(Some(child_parent))?));
+        let mut child_styles = Vec::new();
+        let mut index = 0;
+        while let Ok(child) = self.taffy.child_at_index(taffy_id, index) {
+            if let Some(child_id) = self.reverse.get(&child).copied() {
+                let child_style = self
+                    .styles
+                    .get(&child_id)
+                    .ok_or(LayoutError::UnknownNode(child_id))?;
+                child_styles.push((child_id, child_style.to_taffy_style(Some(child_parent))?));
+            }
+            index += 1;
         }
         if self.taffy.style(taffy_id)? != &next_taffy_style {
             self.taffy.set_style(taffy_id, next_taffy_style)?;
@@ -403,15 +415,14 @@ impl LayoutTree {
     pub fn invalidate_subtree(&mut self, id: LayoutNodeId) -> Result<(), LayoutError> {
         let root_taffy = self.taffy_id(id)?;
         let mut stack = vec![root_taffy];
-        let mut visited = HashSet::new();
         let mut nodes = Vec::new();
         while let Some(node) = stack.pop() {
-            if !visited.insert(node) {
-                continue;
-            }
             nodes.push(node);
-            let children = self.taffy.children(node)?;
-            stack.extend(children);
+            let mut index = 0;
+            while let Ok(child) = self.taffy.child_at_index(node, index) {
+                stack.push(child);
+                index += 1;
+            }
         }
         for node in nodes {
             self.taffy.mark_dirty(node)?;
@@ -515,26 +526,29 @@ impl LayoutTree {
     /// Returns the direct children of a node in order.
     pub fn children(&self, id: LayoutNodeId) -> Result<Vec<LayoutNodeId>, LayoutError> {
         let taffy_id = self.taffy_id(id)?;
-        let children = self.taffy.children(taffy_id)?;
-        Ok(children
-            .iter()
-            .filter_map(|child| self.reverse.get(child).copied())
-            .collect())
+        let mut children = Vec::new();
+        let mut index = 0;
+        while let Ok(child) = self.taffy.child_at_index(taffy_id, index) {
+            if let Some(child_id) = self.reverse.get(&child).copied() {
+                children.push(child_id);
+            }
+            index += 1;
+        }
+        Ok(children)
     }
 
     /// Removes a node and all of its descendants from the tree.
     pub fn remove_node(&mut self, id: LayoutNodeId) -> Result<(), LayoutError> {
         let taffy_id = self.taffy_id(id)?;
         let mut stack = vec![taffy_id];
-        let mut visited = HashSet::new();
         let mut nodes = Vec::new();
         while let Some(node) = stack.pop() {
-            if !visited.insert(node) {
-                continue;
-            }
             nodes.push(node);
-            let children = self.taffy.children(node)?;
-            stack.extend(children);
+            let mut index = 0;
+            while let Ok(child) = self.taffy.child_at_index(node, index) {
+                stack.push(child);
+                index += 1;
+            }
         }
         for node in nodes {
             if let Some(mapped) = self.reverse.remove(&node) {
@@ -700,13 +714,12 @@ impl LayoutTree {
 
     fn apply_style(&mut self, id: LayoutNodeId) -> Result<(), LayoutError> {
         let taffy_id = self.taffy_id(id)?;
-        let style = self
+        let parent = self.parent_layout(taffy_id);
+        let taffy_style = self
             .styles
             .get(&id)
             .ok_or(LayoutError::UnknownNode(id))?
-            .clone();
-        let parent = self.parent_layout(taffy_id);
-        let taffy_style = style.to_taffy_style(parent)?;
+            .to_taffy_style(parent)?;
         self.taffy.set_style(taffy_id, taffy_style)?;
         Ok(())
     }
@@ -750,18 +763,14 @@ fn collect_layout(
     root: LayoutNodeId,
     root_taffy: TaffyNodeId,
 ) -> Result<LayoutResult, LayoutError> {
-    let mut nodes = BTreeMap::new();
+    let mut nodes: Vec<(LayoutNodeId, NodeLayout)> = Vec::new();
     let mut stack = vec![(root_taffy, 0.0_f32, 0.0_f32)];
-    let mut visited = HashSet::new();
     while let Some((node, parent_x, parent_y)) = stack.pop() {
-        if !visited.insert(node) {
-            continue;
-        }
         let layout = taffy.layout(node)?;
         let x = parent_x + layout.location.x;
         let y = parent_y + layout.location.y;
         if let Some(id) = reverse.get(&node).copied() {
-            nodes.insert(
+            nodes.push((
                 id,
                 NodeLayout {
                     id,
@@ -771,20 +780,23 @@ fn collect_layout(
                     height: layout.size.height,
                     order: layout.order,
                 },
-            );
+            ));
         }
-        for child in taffy.children(node)? {
+        let mut index = 0;
+        while let Ok(child) = taffy.child_at_index(node, index) {
             let is_out_of_flow = taffy
                 .style(child)
                 .is_ok_and(|style| style.position.is_out_of_flow());
             if !is_out_of_flow {
                 stack.push((child, x, y));
             }
+            index += 1;
         }
         for hoisted in taffy.hoisted_children(node)? {
             stack.push((*hoisted, x, y));
         }
     }
+    nodes.sort_unstable_by_key(|(id, _)| *id);
     Ok(LayoutResult { root, nodes })
 }
 

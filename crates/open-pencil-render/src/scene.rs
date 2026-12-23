@@ -14,7 +14,7 @@ use open_pencil_graph::{
 
 use crate::color::ColorSpace;
 use crate::geometry::{Affine2D, Viewport};
-use crate::image::DecodedImage;
+use crate::image::RgbaImage;
 
 /// Placeholder color used when an image paint cannot be resolved or decoded.
 pub(crate) const IMAGE_PLACEHOLDER_COLOR: Color = Color::new(0.82, 0.82, 0.82, 1.0);
@@ -402,7 +402,7 @@ pub struct FrameScene {
     /// Font blobs referenced by [`TextDraw`] runs.
     pub fonts: HashMap<FontKey, Arc<[u8]>>,
     /// Decoded image assets referenced by [`PaintSpec::Image`].
-    pub images: HashMap<String, Arc<DecodedImage>>,
+    pub images: HashMap<String, Arc<RgbaImage>>,
 }
 
 impl FrameScene {

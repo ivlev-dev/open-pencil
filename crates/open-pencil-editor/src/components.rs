@@ -13,8 +13,7 @@ use crate::{Editor, EditorError};
 impl Editor {
     /// Converts the single selected node into a component or wraps several selected nodes in one.
     pub fn create_component_from_selection(&mut self) -> Result<NodeId, EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Err(EditorError::EmptySelection);
         }
@@ -36,8 +35,7 @@ impl Editor {
                 reason: "component name must not be empty".to_owned(),
             });
         }
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Err(EditorError::EmptySelection);
         }
@@ -50,8 +48,7 @@ impl Editor {
 
     /// Wraps selected components in a component set.
     pub fn create_component_set_from_selection(&mut self) -> Result<NodeId, EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Err(EditorError::EmptySelection);
         }

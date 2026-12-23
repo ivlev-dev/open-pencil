@@ -9,13 +9,19 @@ homepage.workspace = true
 publish.workspace = true
 
 [dependencies]
+ag-psd.workspace = true
 base64 = "0.22"
+blake3.workspace = true
+effectcraft-psd.workspace = true
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 miniz_oxide = "0.9"
 open-pencil-fig.workspace = true
 open-pencil-graph.workspace = true
 open-pencil-html-engine = { path = "../../packages/html-engine/crate" }
+open-pencil-render.workspace = true
+png = "0.18.1"
 rawzip = "0.5"
+rayon.workspace = true
 roxmltree = "=0.21.2"
 serde.workspace = true
 serde_bytes = "0.11"

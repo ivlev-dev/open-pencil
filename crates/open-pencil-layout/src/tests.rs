@@ -485,6 +485,45 @@ fn absolute_positioning_is_relative_to_containing_block() {
 }
 
 #[test]
+fn layout_result_lookup_and_iteration_follow_identifier_order() {
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(50),
+            style: LayoutStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                ..fixed(300.0, 100.0)
+            },
+            children: vec![node(3), node(20), node(10)],
+            text: None,
+        },
+        LayoutNode::new(node(3), fixed(50.0, 30.0)),
+        LayoutNode::new(node(20), fixed(60.0, 40.0)),
+        LayoutNode::new(node(10), fixed(70.0, 50.0)),
+    ])
+    .unwrap();
+    let result = tree
+        .compute_layout_without_text(&request(50, 300.0, 100.0))
+        .unwrap();
+    let ids: Vec<u64> = result.iter().map(|(id, _)| id.value()).collect();
+    assert_eq!(ids, vec![3, 10, 20, 50]);
+    for id in [3, 10, 20, 50, 999] {
+        if id == 999 {
+            assert!(result.get(node(id)).is_none());
+        } else {
+            assert_eq!(result.get(node(id)).map(|layout| layout.id), Some(node(id)));
+        }
+    }
+    assert_eq!(result.root_layout().map(|layout| layout.id), Some(node(50)));
+    assert_eq!(result.len(), 4);
+    assert!(!result.is_empty());
+    assert_eq!(
+        tree.children(node(50)).unwrap(),
+        vec![node(3), node(20), node(10)]
+    );
+}
+
+#[test]
 fn text_measure_integrates_with_text_engine() {
     let mut text_engine = TextEngine::new_without_system_fonts();
     let families = text_engine.register_font_bytes(INTER, None).unwrap();

@@ -24,7 +24,10 @@ use crate::rich::{
     BaselineShift, LetterCase, ListKind, ListSpec, RichTextOptions, StyleRun, TextColor,
     TextDecoration,
 };
-use crate::style::{LineHeight, OverflowWrap, TextAlign, TextStyle, WordBreak};
+use crate::style::{
+    FontFeatureSetting, FontVariationSetting, LineHeight, OverflowWrap, TextAlign, TextStyle,
+    WordBreak,
+};
 
 const DEFAULT_MAX_CACHE_ENTRIES: usize = 512;
 const DEFAULT_MAX_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -56,7 +59,7 @@ pub struct RegisteredFamily {
 }
 
 /// Cache key for a shaped layout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct LayoutKey {
     text: Arc<str>,
     family: String,
@@ -133,48 +136,178 @@ enum PathSegmentKey {
     Cubic([u32; 8]),
 }
 
+/// Borrowed cache lookup key that mirrors [`LayoutKey`] without allocating.
+pub(crate) struct LayoutLookup<'a> {
+    text: &'a str,
+    family: &'a str,
+    fallbacks: &'a [String],
+    weight: u16,
+    italic: bool,
+    size: u32,
+    line_height_kind: u8,
+    line_height_value: u32,
+    letter_spacing: u32,
+    word_spacing: u32,
+    text_align: TextAlign,
+    max_width: Option<u32>,
+    features: &'a [FontFeatureSetting],
+    variations: &'a [FontVariationSetting],
+    word_break: WordBreak,
+    overflow_wrap: OverflowWrap,
+    underline: bool,
+    strikethrough: bool,
+    max_lines: Option<usize>,
+    ellipsis: bool,
+    rich: &'a RichLayoutKey,
+    font_generation: u64,
+}
+
+struct HashFields<'a> {
+    text: &'a str,
+    family: &'a str,
+    fallbacks: &'a [String],
+    weight: u16,
+    italic: bool,
+    size: u32,
+    line_height_kind: u8,
+    line_height_value: u32,
+    letter_spacing: u32,
+    word_spacing: u32,
+    text_align: TextAlign,
+    max_width: Option<u32>,
+    word_break: WordBreak,
+    overflow_wrap: OverflowWrap,
+    underline: bool,
+    strikethrough: bool,
+    max_lines: Option<usize>,
+    ellipsis: bool,
+    rich: &'a RichLayoutKey,
+    font_generation: u64,
+}
+
+fn hash_prefix<H: Hasher>(state: &mut H, fields: &HashFields<'_>) {
+    fields.text.hash(state);
+    fields.family.hash(state);
+    fields.fallbacks.hash(state);
+    fields.weight.hash(state);
+    fields.italic.hash(state);
+    fields.size.hash(state);
+    fields.line_height_kind.hash(state);
+    fields.line_height_value.hash(state);
+    fields.letter_spacing.hash(state);
+    fields.word_spacing.hash(state);
+    fields.text_align.hash(state);
+    fields.max_width.hash(state);
+}
+
+fn hash_suffix<H: Hasher>(state: &mut H, fields: &HashFields<'_>) {
+    fields.word_break.hash(state);
+    fields.overflow_wrap.hash(state);
+    fields.underline.hash(state);
+    fields.strikethrough.hash(state);
+    fields.max_lines.hash(state);
+    fields.ellipsis.hash(state);
+    fields.rich.hash(state);
+    fields.font_generation.hash(state);
+}
+
+fn line_height_fields(line_height: LineHeight) -> (u8, u32) {
+    match line_height {
+        LineHeight::Normal => (0, 0),
+        LineHeight::Multiple(value) => (1, f32_bits(value)),
+        LineHeight::Pixels(value) => (2, f32_bits(value)),
+    }
+}
+
 impl Hash for LayoutKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.text.hash(state);
-        self.family.hash(state);
-        self.fallbacks.hash(state);
-        self.weight.hash(state);
-        self.italic.hash(state);
-        self.size.hash(state);
-        self.line_height_kind.hash(state);
-        self.line_height_value.hash(state);
-        self.letter_spacing.hash(state);
-        self.word_spacing.hash(state);
-        self.text_align.hash(state);
-        self.max_width.hash(state);
-        self.features.hash(state);
-        self.variations.hash(state);
-        self.word_break.hash(state);
-        self.overflow_wrap.hash(state);
-        self.underline.hash(state);
-        self.strikethrough.hash(state);
-        self.max_lines.hash(state);
-        self.ellipsis.hash(state);
-        self.rich.hash(state);
-        self.font_generation.hash(state);
+        let fields = HashFields {
+            text: self.text.as_ref(),
+            family: &self.family,
+            fallbacks: &self.fallbacks,
+            weight: self.weight,
+            italic: self.italic,
+            size: self.size,
+            line_height_kind: self.line_height_kind,
+            line_height_value: self.line_height_value,
+            letter_spacing: self.letter_spacing,
+            word_spacing: self.word_spacing,
+            text_align: self.text_align,
+            max_width: self.max_width,
+            word_break: self.word_break,
+            overflow_wrap: self.overflow_wrap,
+            underline: self.underline,
+            strikethrough: self.strikethrough,
+            max_lines: self.max_lines,
+            ellipsis: self.ellipsis,
+            rich: &self.rich,
+            font_generation: self.font_generation,
+        };
+        hash_prefix(state, &fields);
+        self.features.len().hash(state);
+        for (tag, value) in &self.features {
+            tag.hash(state);
+            value.hash(state);
+        }
+        self.variations.len().hash(state);
+        for (tag, bits) in &self.variations {
+            tag.hash(state);
+            bits.hash(state);
+        }
+        hash_suffix(state, &fields);
+    }
+}
+
+impl Hash for LayoutLookup<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let fields = HashFields {
+            text: self.text,
+            family: self.family,
+            fallbacks: self.fallbacks,
+            weight: self.weight,
+            italic: self.italic,
+            size: self.size,
+            line_height_kind: self.line_height_kind,
+            line_height_value: self.line_height_value,
+            letter_spacing: self.letter_spacing,
+            word_spacing: self.word_spacing,
+            text_align: self.text_align,
+            max_width: self.max_width,
+            word_break: self.word_break,
+            overflow_wrap: self.overflow_wrap,
+            underline: self.underline,
+            strikethrough: self.strikethrough,
+            max_lines: self.max_lines,
+            ellipsis: self.ellipsis,
+            rich: self.rich,
+            font_generation: self.font_generation,
+        };
+        hash_prefix(state, &fields);
+        self.features.len().hash(state);
+        for feature in self.features {
+            feature.tag.hash(state);
+            feature.value.hash(state);
+        }
+        self.variations.len().hash(state);
+        for variation in self.variations {
+            variation.tag.hash(state);
+            f32_bits(variation.value).hash(state);
+        }
+        hash_suffix(state, &fields);
     }
 }
 
 impl LayoutKey {
     fn new(
-        text: &str,
+        text: Arc<str>,
         style: &TextStyle,
-        max_width: Option<f32>,
-        rich: &RichLayoutKey,
+        max_width: Option<u32>,
+        rich: RichLayoutKey,
         font_generation: u64,
     ) -> Self {
-        let (line_height_kind, line_height_value) = match style.line_height {
-            LineHeight::Normal => (0, 0),
-            LineHeight::Multiple(value) => (1, f32_bits(value)),
-            LineHeight::Pixels(value) => (2, f32_bits(value)),
-        };
+        let (line_height_kind, line_height_value) = line_height_fields(style.line_height);
         Self {
-            text: Arc::from(text),
+            text,
             family: style.family.clone(),
             fallbacks: style.fallbacks.clone(),
             weight: style.weight,
@@ -185,7 +318,7 @@ impl LayoutKey {
             letter_spacing: f32_bits(style.letter_spacing),
             word_spacing: f32_bits(style.word_spacing),
             text_align: style.text_align,
-            max_width: max_width.map(f32_bits),
+            max_width,
             features: style
                 .features
                 .iter()
@@ -202,7 +335,105 @@ impl LayoutKey {
             strikethrough: style.strikethrough,
             max_lines: style.max_lines,
             ellipsis: style.ellipsis,
-            rich: rich.clone(),
+            rich,
+            font_generation,
+        }
+    }
+
+    pub(crate) fn matches(&self, lookup: &LayoutLookup<'_>) -> bool {
+        self.text.as_ref() == lookup.text
+            && self.family == lookup.family
+            && self.fallbacks.as_slice() == lookup.fallbacks
+            && self.weight == lookup.weight
+            && self.italic == lookup.italic
+            && self.size == lookup.size
+            && self.line_height_kind == lookup.line_height_kind
+            && self.line_height_value == lookup.line_height_value
+            && self.letter_spacing == lookup.letter_spacing
+            && self.word_spacing == lookup.word_spacing
+            && self.text_align == lookup.text_align
+            && self.max_width == lookup.max_width
+            && self.features.len() == lookup.features.len()
+            && self
+                .features
+                .iter()
+                .zip(lookup.features)
+                .all(|((tag, value), feature)| *tag == feature.tag && *value == feature.value)
+            && self.variations.len() == lookup.variations.len()
+            && self
+                .variations
+                .iter()
+                .zip(lookup.variations)
+                .all(|((tag, bits), variation)| {
+                    *tag == variation.tag && *bits == f32_bits(variation.value)
+                })
+            && self.word_break == lookup.word_break
+            && self.overflow_wrap == lookup.overflow_wrap
+            && self.underline == lookup.underline
+            && self.strikethrough == lookup.strikethrough
+            && self.max_lines == lookup.max_lines
+            && self.ellipsis == lookup.ellipsis
+            && self.rich == *lookup.rich
+            && self.font_generation == lookup.font_generation
+    }
+
+    pub(crate) fn matches_key(&self, key: &Self) -> bool {
+        self.text == key.text
+            && self.family == key.family
+            && self.fallbacks == key.fallbacks
+            && self.weight == key.weight
+            && self.italic == key.italic
+            && self.size == key.size
+            && self.line_height_kind == key.line_height_kind
+            && self.line_height_value == key.line_height_value
+            && self.letter_spacing == key.letter_spacing
+            && self.word_spacing == key.word_spacing
+            && self.text_align == key.text_align
+            && self.max_width == key.max_width
+            && self.features == key.features
+            && self.variations == key.variations
+            && self.word_break == key.word_break
+            && self.overflow_wrap == key.overflow_wrap
+            && self.underline == key.underline
+            && self.strikethrough == key.strikethrough
+            && self.max_lines == key.max_lines
+            && self.ellipsis == key.ellipsis
+            && self.rich == key.rich
+            && self.font_generation == key.font_generation
+    }
+}
+
+impl<'a> LayoutLookup<'a> {
+    fn new(
+        text: &'a str,
+        style: &'a TextStyle,
+        max_width: Option<u32>,
+        rich: &'a RichLayoutKey,
+        font_generation: u64,
+    ) -> Self {
+        let (line_height_kind, line_height_value) = line_height_fields(style.line_height);
+        Self {
+            text,
+            family: &style.family,
+            fallbacks: &style.fallbacks,
+            weight: style.weight,
+            italic: style.italic,
+            size: f32_bits(style.size),
+            line_height_kind,
+            line_height_value,
+            letter_spacing: f32_bits(style.letter_spacing),
+            word_spacing: f32_bits(style.word_spacing),
+            text_align: style.text_align,
+            max_width,
+            features: &style.features,
+            variations: &style.variations,
+            word_break: style.word_break,
+            overflow_wrap: style.overflow_wrap,
+            underline: style.underline,
+            strikethrough: style.strikethrough,
+            max_lines: style.max_lines,
+            ellipsis: style.ellipsis,
+            rich,
             font_generation,
         }
     }
@@ -223,7 +454,7 @@ impl RichLayoutKey {
                     weight: run.weight,
                     italic: run.italic,
                     letter_spacing: run.letter_spacing.map(f32_bits),
-                    line_height: run.line_height.map(line_height_bits),
+                    line_height: run.line_height.map(line_height_fields),
                     color: run.color.map(color_bits),
                     decoration: run.decoration.map(decoration_code),
                     letter_case: letter_case_code(run.letter_case),
@@ -294,14 +525,6 @@ fn cubic_bits(
     ]
 }
 
-fn line_height_bits(line_height: LineHeight) -> (u8, u32) {
-    match line_height {
-        LineHeight::Normal => (0, 0),
-        LineHeight::Multiple(value) => (1, f32_bits(value)),
-        LineHeight::Pixels(value) => (2, f32_bits(value)),
-    }
-}
-
 fn color_bits(color: TextColor) -> [u32; 4] {
     [
         f32_bits(color.r),
@@ -344,6 +567,7 @@ fn baseline_shift_code(shift: BaselineShift) -> u8 {
 pub struct TextEngine {
     font_cx: parley::FontContext,
     layout_cx: parley::LayoutContext<Option<TextColor>>,
+    parley_layout: parley::Layout<Option<TextColor>>,
     cache: LayoutCache,
     font_generation: u64,
     fallback_families: Vec<String>,
@@ -380,6 +604,7 @@ impl TextEngine {
         Self {
             font_cx,
             layout_cx: parley::LayoutContext::new(),
+            parley_layout: parley::Layout::new(),
             cache: LayoutCache::new(DEFAULT_MAX_CACHE_ENTRIES, DEFAULT_MAX_CACHE_BYTES),
             font_generation: 0,
             fallback_families: Vec::new(),
@@ -417,23 +642,30 @@ impl TextEngine {
         data: impl AsRef<[u8]>,
         registration: Option<&FontRegistration>,
     ) -> Result<Vec<RegisteredFamily>, TextError> {
-        let bytes = data.as_ref();
+        self.register_font_owned_bytes(data.as_ref().to_vec(), registration)
+    }
+
+    fn register_font_owned_bytes(
+        &mut self,
+        bytes: Vec<u8>,
+        registration: Option<&FontRegistration>,
+    ) -> Result<Vec<RegisteredFamily>, TextError> {
         if bytes.is_empty() {
             return Err(TextError::NoFontsInData);
         }
-        let decoded = if crate::web::is_web_font(bytes) {
+        let decoded = if crate::web::is_web_font(&bytes) {
             Some(
-                crate::web::decode_font_data(bytes, &crate::web::FontDataLimits::default())?
+                crate::web::decode_font_data(&bytes, &crate::web::FontDataLimits::default())?
                     .into_bytes(),
             )
         } else {
             None
         };
-        let bytes = match decoded.as_deref() {
-            Some(decoded) => decoded,
-            None => bytes,
+        let blob = match decoded {
+            Some(decoded) => fontique::Blob::from(decoded),
+            None => fontique::Blob::from(bytes),
         };
-        self.register_prepared_bytes(bytes, registration)
+        self.register_font_blob(blob, registration)
     }
 
     /// Loads and registers font bytes, including WOFF and WOFF2 data.
@@ -465,9 +697,14 @@ impl TextEngine {
         };
         let limits = crate::web::FontDataLimits::default();
         match crate::web::decode_font_data(data, &limits) {
-            Ok(decoded) => self.register_prepared_bytes(decoded.bytes(), Some(&registration)),
+            Ok(decoded) => self.register_font_blob(
+                fontique::Blob::from(decoded.into_bytes()),
+                Some(&registration),
+            ),
             Err(error @ TextError::InvalidFont(_)) => {
-                match self.register_prepared_bytes(data, Some(&registration)) {
+                match self
+                    .register_font_blob(fontique::Blob::from(data.to_vec()), Some(&registration))
+                {
                     Ok(families) => Ok(families),
                     Err(_) => Err(error),
                 }
@@ -476,9 +713,9 @@ impl TextEngine {
         }
     }
 
-    fn register_prepared_bytes(
+    fn register_font_blob(
         &mut self,
-        bytes: &[u8],
+        blob: fontique::Blob<u8>,
         registration: Option<&FontRegistration>,
     ) -> Result<Vec<RegisteredFamily>, TextError> {
         let override_weight = registration
@@ -499,7 +736,6 @@ impl TextEngine {
             style: override_style,
             ..fontique::FontInfoOverride::default()
         });
-        let blob = fontique::Blob::from(bytes.to_vec());
         let registered = self.font_cx.collection.register_fonts(blob, info_override);
         if registered.is_empty() {
             return Err(TextError::NoFontsInData);
@@ -532,7 +768,7 @@ impl TextEngine {
             path: path.to_path_buf(),
             source,
         })?;
-        self.register_font_bytes(data, registration)
+        self.register_font_owned_bytes(data, registration)
     }
 
     /// Returns whether the collection currently exposes a family with the given name.
@@ -590,11 +826,21 @@ impl TextEngine {
         style.validate(max_width)?;
         options.validate(text)?;
         let max_width = max_width.or(style.max_width).map(normalize_zero);
+        let max_width_bits = max_width.map(f32_bits);
         let rich_key = RichLayoutKey::new(options);
-        let key = LayoutKey::new(text, style, max_width, &rich_key, self.font_generation);
-        if let Some(layout) = self.cache.get(&key) {
+        let lookup =
+            LayoutLookup::new(text, style, max_width_bits, &rich_key, self.font_generation);
+        if let Some(layout) = self.cache.get(&lookup) {
             return Ok(layout);
         }
+        let text: Arc<str> = Arc::from(text);
+        let key = LayoutKey::new(
+            Arc::clone(&text),
+            style,
+            max_width_bits,
+            rich_key,
+            self.font_generation,
+        );
         let layout = self.shape(text, style, max_width, options);
         let weight = layout.cache_weight();
         let layout = Arc::new(layout);
@@ -619,40 +865,34 @@ impl TextEngine {
     }
 
     fn apply_fallbacks(&mut self) {
-        let names = self.fallback_families.clone();
-        let ids: Vec<fontique::FamilyId> = names
-            .iter()
-            .filter_map(|name| self.font_cx.collection.family_id(name))
-            .collect();
+        let mut ids = Vec::with_capacity(self.fallback_families.len());
+        for name in &self.fallback_families {
+            if let Some(id) = self.font_cx.collection.family_id(name) {
+                ids.push(id);
+            }
+        }
         if ids.is_empty() {
             return;
         }
+        let mut existing = Vec::new();
+        let mut to_add = Vec::new();
         for script in FALLBACK_SCRIPTS {
-            let existing: Vec<fontique::FamilyId> = self
-                .font_cx
-                .collection
-                .fallback_families(fontique::FallbackKey::new(
-                    fontique::Script::from_bytes(**script),
-                    None,
-                ))
-                .collect();
-            let to_add: Vec<fontique::FamilyId> = ids
-                .iter()
-                .copied()
-                .filter(|id| !existing.contains(id))
-                .collect();
+            let key = fontique::FallbackKey::new(fontique::Script::from_bytes(**script), None);
+            existing.clear();
+            existing.extend(self.font_cx.collection.fallback_families(key));
+            to_add.clear();
+            to_add.extend(ids.iter().copied().filter(|id| !existing.contains(id)));
             if !to_add.is_empty() {
-                self.font_cx.collection.append_fallbacks(
-                    fontique::FallbackKey::new(fontique::Script::from_bytes(**script), None),
-                    to_add.into_iter(),
-                );
+                self.font_cx
+                    .collection
+                    .append_fallbacks(key, to_add.iter().copied());
             }
         }
     }
 
     fn shape(
         &mut self,
-        text: &str,
+        text: Arc<str>,
         style: &TextStyle,
         max_width: Option<f32>,
         options: &RichTextOptions,
@@ -662,18 +902,18 @@ impl TextEngine {
         {
             let mut base_options = options.clone();
             base_options.on_path = None;
-            let base = self.shape(text, style, None, &base_options);
+            let base = self.shape(Arc::clone(&text), style, None, &base_options);
             return shape_along_path(base, &flattened, path);
         }
         if let Some(list) = options.list {
-            return self.shape_list(text, style, max_width, options, list);
+            return self.shape_list(&text, style, max_width, options, list);
         }
-        let raw = self.shape_raw(text, style, max_width, options);
+        let raw = self.shape_raw(Arc::clone(&text), style, max_width, options);
         let Some(max_lines) = style.max_lines else {
             return raw;
         };
         if max_lines == 0 {
-            return TextLayout::new(Arc::from(text), 0.0, 0.0, 0.0, None, raw.is_rtl, Vec::new());
+            return TextLayout::new(text, 0.0, 0.0, 0.0, None, raw.is_rtl, Vec::new());
         }
         if raw.lines.len() <= max_lines {
             return raw;
@@ -681,7 +921,7 @@ impl TextEngine {
         if !style.ellipsis {
             return truncate_layout_lines(raw, max_lines);
         }
-        self.shape_with_ellipsis(text, style, max_width, options, &raw, max_lines)
+        self.shape_with_ellipsis(text.as_ref(), style, max_width, options, &raw, max_lines)
     }
 
     fn shape_with_ellipsis(
@@ -712,7 +952,7 @@ impl TextEngine {
             let mid = low + (high - low) / 2;
             let display = build_ellipsis_text(prefix, line_text, offsets[mid]);
             let trimmed = options_for_display(options, display.len());
-            let shaped = self.shape_raw(&display, style, max_width, &trimmed);
+            let shaped = self.shape_raw(Arc::from(display), style, max_width, &trimmed);
             if ellipsis_fits(&shaped, max_lines, max_width) {
                 best = Some(shaped);
                 low = mid + 1;
@@ -725,7 +965,7 @@ impl TextEngine {
         }
         let display = build_ellipsis_text(prefix, line_text, 0);
         let trimmed = options_for_display(options, display.len());
-        let mut shaped = self.shape_raw(&display, style, max_width, &trimmed);
+        let mut shaped = self.shape_raw(Arc::from(display), style, max_width, &trimmed);
         if shaped.lines.len() > max_lines {
             shaped = truncate_layout_lines(shaped, max_lines);
         }
@@ -734,12 +974,13 @@ impl TextEngine {
 
     fn shape_list(
         &mut self,
-        text: &str,
+        source: &Arc<str>,
         style: &TextStyle,
         max_width: Option<f32>,
         options: &RichTextOptions,
         list: ListSpec,
     ) -> TextLayout {
+        let text: &str = source.as_ref();
         let mut inner = options.clone();
         inner.list = None;
         let paragraph_count = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
@@ -760,13 +1001,14 @@ impl TextEngine {
         let mut marker_layouts = Vec::with_capacity(markers.len());
         let mut max_marker_width = 0.0_f32;
         for marker in &markers {
-            let marker_layout = self.shape_raw(marker, style, None, &empty_options);
+            let marker_layout =
+                self.shape_raw(Arc::from(marker.as_str()), style, None, &empty_options);
             max_marker_width = max_marker_width.max(marker_layout.width);
             marker_layouts.push(marker_layout);
         }
         let offset_x = list.indent + max_marker_width;
         let text_width = max_width.map(|width| (width - offset_x).max(0.0));
-        let mut layout = self.shape(text, style, text_width, &inner);
+        let mut layout = self.shape(Arc::clone(source), style, text_width, &inner);
         if layout.lines.is_empty() {
             return layout;
         }
@@ -831,7 +1073,7 @@ impl TextEngine {
 
     fn shape_raw(
         &mut self,
-        text: &str,
+        text: Arc<str>,
         style: &TextStyle,
         max_width: Option<f32>,
         options: &RichTextOptions,
@@ -839,10 +1081,11 @@ impl TextEngine {
         let Self {
             font_cx,
             layout_cx,
+            parley_layout,
             fallback_families,
             ..
         } = self;
-        let display = DisplayText::build(text, options);
+        let display = DisplayText::build(text.as_ref(), options);
         let mut builder = layout_cx.ranged_builder(font_cx, &display.text, 1.0, false);
         builder.push_default(StyleProperty::FontFamily(build_font_family(
             style,
@@ -995,12 +1238,12 @@ impl TextEngine {
                 }
             }
         }
-        let mut layout = builder.build(&display.text);
-        layout.set_alignment(map_alignment(style.text_align), AlignmentOptions::default());
-        layout.break_all_lines(max_width);
+        builder.build_into(parley_layout, &display.text);
+        parley_layout.set_alignment(map_alignment(style.text_align), AlignmentOptions::default());
+        parley_layout.break_all_lines(max_width);
 
-        let mut lines = Vec::with_capacity(layout.len());
-        for line in layout.lines() {
+        let mut lines = Vec::with_capacity(parley_layout.len());
+        for line in parley_layout.lines() {
             let metrics = *line.metrics();
             let mut runs = Vec::new();
             let mut inline_objects = Vec::new();
@@ -1099,15 +1342,17 @@ impl TextEngine {
             });
         }
 
-        TextLayout::new(
-            Arc::from(text),
-            layout.width(),
-            layout.full_width(),
-            layout.height(),
-            layout.first_baseline(),
-            layout.is_rtl(),
+        let result = TextLayout::new(
+            text,
+            parley_layout.width(),
+            parley_layout.full_width(),
+            parley_layout.height(),
+            parley_layout.first_baseline(),
+            parley_layout.is_rtl(),
             lines,
-        )
+        );
+        parley_layout.clear();
+        result
     }
 }
 
@@ -1278,15 +1523,15 @@ fn build_font_family_with_primary(
     style: &TextStyle,
     engine_fallbacks: &[String],
 ) -> FontFamily<'static> {
-    let mut names: Vec<FontFamilyName<'static>> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
+    let capacity = 1 + style.fallbacks.len() + engine_fallbacks.len();
+    let mut names: Vec<FontFamilyName<'static>> = Vec::with_capacity(capacity);
+    let mut seen: Vec<&str> = Vec::with_capacity(capacity);
     let primary = primary.trim();
     if primary.is_empty() {
         names.push(FontFamilyName::Generic(GenericFamily::SansSerif));
-        seen.push(String::from("sans-serif"));
+        seen.push("sans-serif");
     } else {
-        let lowered = primary.to_ascii_lowercase();
-        seen.push(lowered);
+        seen.push(primary);
         names.push(family_name_owned(primary));
     }
     for family in style.fallbacks.iter().chain(engine_fallbacks.iter()) {
@@ -1294,11 +1539,13 @@ fn build_font_family_with_primary(
         if trimmed.is_empty() {
             continue;
         }
-        let lowered = trimmed.to_ascii_lowercase();
-        if seen.contains(&lowered) {
+        if seen
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(trimmed))
+        {
             continue;
         }
-        seen.push(lowered);
+        seen.push(trimmed);
         names.push(family_name_owned(trimmed));
     }
     if names.is_empty() {
@@ -1308,15 +1555,22 @@ fn build_font_family_with_primary(
 }
 
 fn family_name_owned(name: &str) -> FontFamilyName<'static> {
-    match name.to_ascii_lowercase().as_str() {
-        "serif" => FontFamilyName::Generic(GenericFamily::Serif),
-        "sans-serif" => FontFamilyName::Generic(GenericFamily::SansSerif),
-        "monospace" => FontFamilyName::Generic(GenericFamily::Monospace),
-        "cursive" => FontFamilyName::Generic(GenericFamily::Cursive),
-        "fantasy" => FontFamilyName::Generic(GenericFamily::Fantasy),
-        "system-ui" => FontFamilyName::Generic(GenericFamily::SystemUi),
-        "emoji" => FontFamilyName::Generic(GenericFamily::Emoji),
-        _ => FontFamilyName::Named(Cow::Owned(name.to_owned())),
+    if name.eq_ignore_ascii_case("serif") {
+        FontFamilyName::Generic(GenericFamily::Serif)
+    } else if name.eq_ignore_ascii_case("sans-serif") {
+        FontFamilyName::Generic(GenericFamily::SansSerif)
+    } else if name.eq_ignore_ascii_case("monospace") {
+        FontFamilyName::Generic(GenericFamily::Monospace)
+    } else if name.eq_ignore_ascii_case("cursive") {
+        FontFamilyName::Generic(GenericFamily::Cursive)
+    } else if name.eq_ignore_ascii_case("fantasy") {
+        FontFamilyName::Generic(GenericFamily::Fantasy)
+    } else if name.eq_ignore_ascii_case("system-ui") {
+        FontFamilyName::Generic(GenericFamily::SystemUi)
+    } else if name.eq_ignore_ascii_case("emoji") {
+        FontFamilyName::Generic(GenericFamily::Emoji)
+    } else {
+        FontFamilyName::Named(Cow::Owned(name.to_owned()))
     }
 }
 

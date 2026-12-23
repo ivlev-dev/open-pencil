@@ -10,6 +10,7 @@ use tempfile::tempdir;
 use uuid::Uuid;
 
 use super::*;
+use crate::catalog::MAX_RECENTS;
 use crate::files::resolve_data_dir_with;
 use crate::hash::sha256_hex;
 
@@ -307,6 +308,105 @@ fn design_crud_search_move_touch_and_recents() {
         catalog.move_design(extra.id, Uuid::nil()),
         Err(StoreError::ProjectNotFound(_))
     ));
+}
+
+#[test]
+fn design_indexes_follow_save_rename_and_move() {
+    let dir = tempdir().unwrap();
+    let store = open_store(dir.path());
+    let project = store.catalog().create_project("P1", json!({})).unwrap();
+    let other = store.catalog().create_project("P2", json!({})).unwrap();
+    let first = create_design(&store, project.id, "Zebra");
+    std::thread::sleep(Duration::from_millis(15));
+    let second = create_design(&store, project.id, "Alpha");
+    std::thread::sleep(Duration::from_millis(15));
+
+    store.save_document(first.id, b"first").unwrap();
+    assert_eq!(
+        store.catalog().search_designs("zeb", None).unwrap()[0].id,
+        first.id
+    );
+    assert_eq!(store.catalog().list_designs(project.id).unwrap().len(), 2);
+    let updated: Vec<_> = store
+        .catalog()
+        .query_designs(&CatalogQuery {
+            sort: DesignSort::UpdatedAt,
+            descending: true,
+            ..CatalogQuery::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|design| design.id)
+        .collect();
+    assert_eq!(updated, vec![first.id, second.id]);
+
+    store.catalog().rename_design(first.id, "Omega").unwrap();
+    assert!(
+        store
+            .catalog()
+            .search_designs("zeb", None)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.catalog().search_designs("ome", None).unwrap()[0].id,
+        first.id
+    );
+    assert_eq!(store.catalog().list_designs(project.id).unwrap().len(), 2);
+
+    store.catalog().move_design(first.id, other.id).unwrap();
+    assert_eq!(store.catalog().list_designs(project.id).unwrap().len(), 1);
+    assert_eq!(
+        store.catalog().list_designs(other.id).unwrap()[0].id,
+        first.id
+    );
+    let moved: Vec<_> = store
+        .catalog()
+        .query_designs(&CatalogQuery {
+            project_id: Some(other.id),
+            search: Some("ome".to_string()),
+            ..CatalogQuery::default()
+        })
+        .unwrap()
+        .into_iter()
+        .map(|design| design.id)
+        .collect();
+    assert_eq!(moved, vec![first.id]);
+}
+
+#[test]
+fn recents_are_trimmed_and_moved_to_front() {
+    let catalog = Catalog::open_in_memory().unwrap();
+    let project = catalog.create_project("P", json!({})).unwrap();
+    let designs: Vec<_> = (0..MAX_RECENTS + 5)
+        .map(|index| {
+            catalog
+                .create_design(project.id, &format!("Doc {index}"), DesignKind::Design)
+                .unwrap()
+        })
+        .collect();
+    for design in &designs {
+        catalog.touch_design(design.id).unwrap();
+    }
+    let recent = catalog.recent_designs(MAX_RECENTS + 10).unwrap();
+    assert_eq!(recent.len(), MAX_RECENTS);
+    assert_eq!(recent[0].id, designs[MAX_RECENTS + 4].id);
+    assert_eq!(recent[MAX_RECENTS - 1].id, designs[5].id);
+
+    let touched = catalog.touch_design(designs[10].id).unwrap();
+    assert!(touched.last_opened_at.is_some());
+    let recent = catalog.recent_designs(3).unwrap();
+    assert_eq!(
+        recent
+            .into_iter()
+            .map(|design| design.id)
+            .collect::<Vec<_>>(),
+        vec![
+            designs[10].id,
+            designs[MAX_RECENTS + 4].id,
+            designs[MAX_RECENTS + 3].id
+        ]
+    );
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::context::BudgetHandle;
 use crate::registry::{ToolCategory, ToolDef, ToolPolicy, make_info, output_object, parse_args};
@@ -139,18 +139,34 @@ fn list_pages(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
         .enumerate()
         .map(|(index, page)| {
             let node = document.get(*page);
-            json!({
-                "id": format_node_id(*page),
-                "index": index,
-                "name": node.map(|node| node.name.as_str()).unwrap_or(""),
-                "child_count": node.map_or(0, |node| node.children.len()),
-            })
+            let mut object = Map::with_capacity(4);
+            object.insert("id".to_owned(), Value::String(format_node_id(*page)));
+            object.insert(
+                "index".to_owned(),
+                Value::from(u64::try_from(index).unwrap_or(u64::MAX)),
+            );
+            object.insert(
+                "name".to_owned(),
+                Value::String(node.map(|node| node.name.to_string()).unwrap_or_default()),
+            );
+            object.insert(
+                "child_count".to_owned(),
+                Value::from(
+                    u64::try_from(node.map_or(0, |node| node.children.len())).unwrap_or(u64::MAX),
+                ),
+            );
+            Value::Object(object)
         })
         .collect();
-    Ok(json!({
-        "current_page": context.current_page().map(format_node_id),
-        "pages": pages,
-    }))
+    let mut object = Map::with_capacity(2);
+    object.insert(
+        "current_page".to_owned(),
+        context
+            .current_page()
+            .map_or(Value::Null, |id| Value::String(format_node_id(id))),
+    );
+    object.insert("pages".to_owned(), Value::Array(pages));
+    Ok(Value::Object(object))
 }
 
 /// Descriptor for the `get_selection` tool.
@@ -177,10 +193,10 @@ pub fn get_selection_tool() -> ToolDef {
 fn get_selection(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let _: EmptyArgs = parse_args("get_selection", arguments)?;
     let document = context.document();
-    let ids: Vec<String> = context
+    let ids: Vec<Value> = context
         .selection()
         .iter()
-        .map(|id| format_node_id(*id))
+        .map(|id| Value::String(format_node_id(*id)))
         .collect();
     let nodes: Vec<Value> = context
         .selection()
@@ -188,7 +204,10 @@ fn get_selection(context: &mut ToolContext, arguments: &Value) -> Result<Value, 
         .filter_map(|id| document.get(*id))
         .map(node_summary)
         .collect();
-    Ok(json!({"ids": ids, "nodes": nodes}))
+    let mut object = Map::with_capacity(2);
+    object.insert("ids".to_owned(), Value::Array(ids));
+    object.insert("nodes".to_owned(), Value::Array(nodes));
+    Ok(Value::Object(object))
 }
 
 /// Descriptor for the `get_node` tool.
@@ -251,9 +270,10 @@ pub fn find_nodes_tool() -> ToolDef {
 
 fn find_nodes(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: FindNodesArgs = parse_args("find_nodes", arguments)?;
-    let limits = context.limits().clone();
+    let max_query_bytes = context.limits().max_query_bytes;
+    let max_find_results = context.limits().max_find_results;
     if let Some(query) = &args.query {
-        validate_string("query", query, limits.max_query_bytes)?;
+        validate_string("query", query, max_query_bytes)?;
     }
     let page_filter = match &args.page {
         Some(page) => Some(resolve_page_arg(
@@ -263,44 +283,62 @@ fn find_nodes(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
         )?),
         None => None,
     };
-    let max_results = limits.max_find_results.max(1);
+    let max_results = max_find_results.max(1);
     let limit = args.limit.unwrap_or(100).max(1).min(max_results);
     let kind_filter = args.kind.map(ToolNodeKind::to_graph);
     let document = context.document();
     let needle = args.query.as_ref().map(|query| query.to_lowercase());
     let mut total = 0usize;
     let mut matches = Vec::new();
-    for node in document.nodes() {
-        context.charge_operation()?;
-        if document.is_page(node.id) {
-            continue;
+    let budget = context.budget();
+    let mut page_ids: Vec<open_pencil_graph::NodeId> = Vec::new();
+    if let Some(page) = page_filter {
+        page_ids.extend(document.subtree_preorder(page));
+        page_ids.sort_unstable_by_key(|id| id.index());
+    }
+    let mut scan_page = |id| -> Result<(), ToolError> {
+        budget.charge(1)?;
+        if document.is_page(id) {
+            return Ok(());
         }
-        if let Some(page) = page_filter
-            && document.page_of(node.id) != Some(page)
-        {
-            continue;
-        }
-        if let Some(kind) = kind_filter
-            && node.kind != kind
-        {
-            continue;
+        let Some(node) = document.get(id) else {
+            return Ok(());
+        };
+        if kind_filter.is_some_and(|kind| node.kind != kind) {
+            return Ok(());
         }
         if let Some(needle) = &needle
             && !node.name.to_lowercase().contains(needle)
         {
-            continue;
+            return Ok(());
         }
         total += 1;
         if matches.len() < limit {
             matches.push(node_summary(node));
         }
+        Ok(())
+    };
+    if page_filter.is_some() {
+        for id in page_ids {
+            scan_page(id)?;
+        }
+    } else {
+        for node in document.nodes() {
+            scan_page(node.id)?;
+        }
     }
-    Ok(json!({
-        "count": matches.len(),
-        "total": total,
-        "truncated": total > matches.len(),
-        "matches": matches,
-    }))
+    let mut object = Map::with_capacity(4);
+    object.insert(
+        "count".to_owned(),
+        Value::from(u64::try_from(matches.len()).unwrap_or(u64::MAX)),
+    );
+    object.insert(
+        "total".to_owned(),
+        Value::from(u64::try_from(total).unwrap_or(u64::MAX)),
+    );
+    object.insert("truncated".to_owned(), Value::Bool(total > matches.len()));
+    object.insert("matches".to_owned(), Value::Array(matches));
+    Ok(Value::Object(object))
 }
 
 /// Descriptor for the `get_tree` tool.
@@ -328,7 +366,8 @@ pub fn get_tree_tool() -> ToolDef {
 
 fn get_tree(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: GetTreeArgs = parse_args("get_tree", arguments)?;
-    let limits = context.limits().clone();
+    let max_tree_depth = context.limits().max_tree_depth;
+    let max_tree_nodes = context.limits().max_tree_nodes;
     let document = context.document();
     let page = resolve_page_arg(document, context.current_page(), args.page.as_deref())?;
     let root = match &args.root_id {
@@ -338,17 +377,10 @@ fn get_tree(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolE
     if !document.contains(root) {
         return Err(ToolError::NodeNotFound(root.to_string()));
     }
-    let depth = args.depth.unwrap_or(16).min(limits.max_tree_depth);
+    let depth = args.depth.unwrap_or(16).min(max_tree_depth);
     let mut visited = 0usize;
     let budget = context.budget();
-    let tree = build_tree(
-        document,
-        root,
-        depth,
-        &mut visited,
-        limits.max_tree_nodes,
-        &budget,
-    )?;
+    let tree = build_tree(document, root, depth, &mut visited, max_tree_nodes, &budget)?;
     Ok(json!({
         "page": format_node_id(page),
         "root": format_node_id(root),

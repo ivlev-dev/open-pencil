@@ -561,11 +561,12 @@ impl ToolContext {
     /// Restores document, page, and selection from a snapshot and clears history.
     pub fn restore_snapshot(&mut self, snapshot: ContextSnapshot) -> Result<(), ToolError> {
         self.check_budget()?;
-        self.editor = build_editor(
+        self.editor = build_editor_checked(
             snapshot.document,
             snapshot.current_page,
             &snapshot.selection,
-        )?;
+        )
+        .map_err(|(error, _)| error)?;
         self.history.clear();
         self.idempotency.clear();
         Ok(())
@@ -607,11 +608,12 @@ impl ToolContext {
         snapshot: ContextSnapshot,
         undo_len: usize,
     ) -> Result<(), ToolError> {
-        self.editor = build_editor(
+        self.editor = build_editor_checked(
             snapshot.document,
             snapshot.current_page,
             &snapshot.selection,
-        )?;
+        )
+        .map_err(|(error, _)| error)?;
         self.history.undo.truncate(undo_len);
         self.history.redo.clear();
         Ok(())
@@ -629,26 +631,41 @@ impl ToolContext {
             };
         };
         let current = self.snapshot();
-        let restore = self.restore_editor(entry.snapshot.clone());
-        if restore.is_err() {
-            self.history.undo.push(entry);
-            HistoryOutcome {
-                changed: false,
-                label: None,
-                can_undo: self.can_undo(),
-                can_redo: self.can_redo(),
+        let HistoryEntry { label, snapshot } = entry;
+        let ContextSnapshot {
+            document,
+            selection,
+            current_page,
+        } = snapshot;
+        match build_editor_checked(document, current_page, &selection) {
+            Ok(editor) => {
+                self.editor = editor;
+                self.history.redo.push(HistoryEntry {
+                    label: label.clone(),
+                    snapshot: current,
+                });
+                HistoryOutcome {
+                    changed: true,
+                    label: Some(label),
+                    can_undo: self.can_undo(),
+                    can_redo: self.can_redo(),
+                }
             }
-        } else {
-            let label = entry.label.clone();
-            self.history.redo.push(HistoryEntry {
-                label: entry.label,
-                snapshot: current,
-            });
-            HistoryOutcome {
-                changed: true,
-                label: Some(label),
-                can_undo: self.can_undo(),
-                can_redo: self.can_redo(),
+            Err((_error, document)) => {
+                self.history.undo.push(HistoryEntry {
+                    label,
+                    snapshot: ContextSnapshot {
+                        document: *document,
+                        selection,
+                        current_page,
+                    },
+                });
+                HistoryOutcome {
+                    changed: false,
+                    label: None,
+                    can_undo: self.can_undo(),
+                    can_redo: self.can_redo(),
+                }
             }
         }
     }
@@ -665,35 +682,43 @@ impl ToolContext {
             };
         };
         let current = self.snapshot();
-        if self.restore_editor(entry.snapshot.clone()).is_err() {
-            self.history.redo.push(entry);
-            return HistoryOutcome {
-                changed: false,
-                label: None,
-                can_undo: self.can_undo(),
-                can_redo: self.can_redo(),
-            };
+        let HistoryEntry { label, snapshot } = entry;
+        let ContextSnapshot {
+            document,
+            selection,
+            current_page,
+        } = snapshot;
+        match build_editor_checked(document, current_page, &selection) {
+            Ok(editor) => {
+                self.editor = editor;
+                self.history.undo.push(HistoryEntry {
+                    label: label.clone(),
+                    snapshot: current,
+                });
+                HistoryOutcome {
+                    changed: true,
+                    label: Some(label),
+                    can_undo: self.can_undo(),
+                    can_redo: self.can_redo(),
+                }
+            }
+            Err((_error, document)) => {
+                self.history.redo.push(HistoryEntry {
+                    label,
+                    snapshot: ContextSnapshot {
+                        document: *document,
+                        selection,
+                        current_page,
+                    },
+                });
+                HistoryOutcome {
+                    changed: false,
+                    label: None,
+                    can_undo: self.can_undo(),
+                    can_redo: self.can_redo(),
+                }
+            }
         }
-        let label = entry.label.clone();
-        self.history.undo.push(HistoryEntry {
-            label: entry.label,
-            snapshot: current,
-        });
-        HistoryOutcome {
-            changed: true,
-            label: Some(label),
-            can_undo: self.can_undo(),
-            can_redo: self.can_redo(),
-        }
-    }
-
-    fn restore_editor(&mut self, snapshot: ContextSnapshot) -> Result<(), ToolError> {
-        self.editor = build_editor(
-            snapshot.document,
-            snapshot.current_page,
-            &snapshot.selection,
-        )?;
-        Ok(())
     }
 
     /// Applies document mutations in one transaction and records a snapshot undo step.
@@ -707,7 +732,6 @@ impl ToolContext {
         let placeholder = Editor::new(before.document.kind());
         let editor = std::mem::replace(&mut self.editor, placeholder);
         let current_page = before.current_page;
-        let selection = before.selection.clone();
         let mut document = editor.into_document();
         let result = (|| -> Result<T, ToolError> {
             let mut transaction = document.transaction();
@@ -719,12 +743,17 @@ impl ToolContext {
         })();
         match result {
             Ok(value) => {
-                self.editor = build_editor(document, current_page, &selection)?;
+                self.editor = build_editor_checked(document, current_page, &before.selection)
+                    .map_err(|(error, _)| error)?;
                 self.history.record(label, before);
                 Ok(value)
             }
             Err(error) => {
-                let _ = self.restore_editor(before);
+                if let Ok(editor) =
+                    build_editor_checked(before.document, before.current_page, &before.selection)
+                {
+                    self.editor = editor;
+                }
                 Err(error)
             }
         }
@@ -775,6 +804,16 @@ impl ToolContext {
         }
     }
 
+    fn restore_editor(&mut self, snapshot: ContextSnapshot) -> Result<(), ToolError> {
+        self.editor = build_editor_checked(
+            snapshot.document,
+            snapshot.current_page,
+            &snapshot.selection,
+        )
+        .map_err(|(error, _)| error)?;
+        Ok(())
+    }
+
     /// Replaces the current selection.
     pub(crate) fn select_nodes(&mut self, ids: &[NodeId]) -> Result<(), ToolError> {
         if ids.is_empty() {
@@ -792,12 +831,12 @@ impl ToolContext {
     }
 }
 
-fn build_editor(
+fn build_editor_checked(
     document: Document,
     current_page: Option<NodeId>,
     selection: &[NodeId],
-) -> Result<Editor, ToolError> {
-    let mut editor = Editor::with_document(document)?;
+) -> Result<Editor, (ToolError, Box<Document>)> {
+    let mut editor = Editor::from_validated_document(document);
     let default_page = editor.current_page().ok();
     if let Some(page) = current_page
         && editor.document().is_page(page)
@@ -808,7 +847,9 @@ fn build_editor(
             .and_then(|children| children.first())
             .copied()
     {
-        editor.select_single(child)?;
+        if let Err(error) = editor.select_single(child) {
+            return Err((error.into(), Box::new(editor.into_document())));
+        }
         editor.select_none();
     }
     let valid: Vec<NodeId> = selection
@@ -816,8 +857,10 @@ fn build_editor(
         .copied()
         .filter(|id| editor.document().contains(*id) && !editor.document().is_page(*id))
         .collect();
-    if !valid.is_empty() {
-        editor.select(&valid)?;
+    if !valid.is_empty()
+        && let Err(error) = editor.select(&valid)
+    {
+        return Err((error.into(), Box::new(editor.into_document())));
     }
     Ok(editor)
 }
@@ -857,6 +900,7 @@ pub(crate) fn resolve_supported_format(
             "svg" => DocumentFormat::Svg,
             "html" => DocumentFormat::Html,
             "jsx" => DocumentFormat::Jsx,
+            "psd" | "psb" => DocumentFormat::Psd,
             other => {
                 return Err(ToolError::InvalidInput(format!(
                     "unsupported document format: {other}"

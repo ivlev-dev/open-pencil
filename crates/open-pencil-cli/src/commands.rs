@@ -1,15 +1,16 @@
 //! Command implementations.
 
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use open_pencil_graph::{Color, DataValue, Document, DocumentKind, NodeId, NodeKind};
 use open_pencil_io::{
     DocumentFormat, IoError, IoLimits, IoRegistry, PdfExportOptions, PdfPageSelector,
-    SPEC_BUNDLE_FORMAT, SvgExportOptions, SvgPageSelector, export_css, export_jsx, export_pdf,
-    export_spec_bundle, export_spec_bundle_json, export_svg_with_limits, export_tailwind,
-    export_tailwind_jsx, read_document_with_format_and_limits, read_spec_bundle_archive,
+    PsdExportOptions, SPEC_BUNDLE_FORMAT, SvgExportOptions, SvgPageSelector, export_css,
+    export_jsx, export_pdf, export_psd_with_limits, export_spec_bundle, export_spec_bundle_json,
+    export_svg_with_limits, export_tailwind, export_tailwind_jsx,
+    read_document_with_format_and_limits, read_spec_bundle_archive,
     spec_bundle_to_document_with_limits,
 };
 use open_pencil_mcp::{McpConfig, McpServer};
@@ -39,21 +40,22 @@ pub fn info(args: &InfoArgs) -> Result<(), CliError> {
         "protocol_version": open_pencil_protocol::PROTOCOL_VERSION,
         "mcp_protocol_version": open_pencil_protocol::MCP_PROTOCOL_VERSION,
         "document_formats": [
-            "fig", "jam", "deck", "svg", "html", "jsx", "pen", "sketch", "drawio", "mermaid",
-            "markdown", "design-tokens", "lottie", "dotlottie", "spec-bundle",
-            "pdf", "pptx"
+            "fig", "jam", "deck", "svg", "psd", "psb", "html", "jsx", "pen", "sketch",
+            "drawio", "mermaid", "markdown", "design-tokens", "lottie", "dotlottie",
+            "spec-bundle", "pdf", "pptx"
         ],
         "vector_format": "svg",
         "raster_format": "png",
     });
     if args.json {
-        print_line(
-            &serde_json::to_string_pretty(&info)
-                .map_err(|error| CliError::Serialization(error.to_string()))?,
-        )
+        let stdout = std::io::stdout();
+        let mut out = BufWriter::new(stdout.lock());
+        write_json_pretty(&mut out, &info)?;
+        out.flush()
+            .map_err(|error| CliError::io("flush stdout", &error))
     } else {
         let stdout = std::io::stdout();
-        let mut out = stdout.lock();
+        let mut out = BufWriter::new(stdout.lock());
         writeln!(out, "open-pencil {}", env!("CARGO_PKG_VERSION"))
             .map_err(|error| CliError::io("write stdout", &error))?;
         writeln!(
@@ -68,13 +70,15 @@ pub fn info(args: &InfoArgs) -> Result<(), CliError> {
             open_pencil_protocol::MCP_PROTOCOL_VERSION
         )
         .map_err(|error| CliError::io("write stdout", &error))?;
-        Ok(())
+        out.flush()
+            .map_err(|error| CliError::io("flush stdout", &error))
     }
 }
 
 /// Runs `tree`.
 pub fn tree(args: &TreeArgs) -> Result<(), CliError> {
-    let document = read_document_input(&args.input)?;
+    let registry = IoRegistry::new();
+    let document = read_document_input(&args.input, &registry)?;
     let mut context = ToolContext::from_document(document)?;
     let registry = ToolRegistry::builtin();
     let mut tool_args = Map::new();
@@ -85,24 +89,22 @@ pub fn tree(args: &TreeArgs) -> Result<(), CliError> {
         tool_args.insert("depth".to_owned(), Value::from(depth));
     }
     let result = registry.execute(&mut context, "get_tree", Value::Object(tool_args))?;
+    drop(context);
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
     if args.json {
-        print_line(
-            &serde_json::to_string_pretty(&result)
-                .map_err(|error| CliError::Serialization(error.to_string()))?,
-        )
-    } else {
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
-        if let Some(tree) = result.get("tree") {
-            write_tree(&mut out, tree, 0)?;
-        }
-        Ok(())
+        write_json_pretty(&mut out, &result)?;
+    } else if let Some(tree) = result.get("tree") {
+        write_tree(&mut out, tree, 0)?;
     }
+    out.flush()
+        .map_err(|error| CliError::io("flush stdout", &error))
 }
 
 /// Runs `node`.
 pub fn node(args: &NodeArgs) -> Result<(), CliError> {
-    let document = read_document_input(&args.input)?;
+    let registry = IoRegistry::new();
+    let document = read_document_input(&args.input, &registry)?;
     let mut context = ToolContext::from_document(document)?;
     let registry = ToolRegistry::builtin();
     let result = registry
@@ -148,15 +150,41 @@ pub(crate) fn write_tree<W: Write>(
     let name = value.get("name").and_then(Value::as_str).unwrap_or("?");
     let kind = value.get("kind").and_then(Value::as_str).unwrap_or("?");
     let id = value.get("id").and_then(Value::as_str).unwrap_or("?");
-    let indent = "  ".repeat(depth);
-    writeln!(out, "{indent}{name} [{kind}] {id}")
-        .map_err(|error| CliError::io("write stdout", &error))?;
+    write_indent(out, depth)?;
+    writeln!(out, "{name} [{kind}] {id}").map_err(|error| CliError::io("write stdout", &error))?;
     if let Some(children) = value.get("children").and_then(Value::as_array) {
         for child in children {
             write_tree(out, child, depth.saturating_add(1))?;
         }
     }
     Ok(())
+}
+
+fn write_indent<W: Write>(out: &mut W, depth: usize) -> Result<(), CliError> {
+    const INDENT: &[u8] = b"                                                                ";
+    let mut remaining = depth;
+    while remaining > 0 {
+        let levels = remaining.min(INDENT.len() / 2);
+        out.write_all(&INDENT[..levels * 2])
+            .map_err(|error| CliError::io("write stdout", &error))?;
+        remaining -= levels;
+    }
+    Ok(())
+}
+
+fn write_json_pretty<W: Write, T: Serialize>(out: &mut W, value: &T) -> Result<(), CliError> {
+    serde_json::to_writer_pretty(&mut *out, value).map_err(|error| {
+        if error.is_io() {
+            CliError::Io {
+                operation: "write stdout",
+                message: error.to_string(),
+            }
+        } else {
+            CliError::Serialization(error.to_string())
+        }
+    })?;
+    out.write_all(b"\n")
+        .map_err(|error| CliError::io("write stdout", &error))
 }
 
 /// Runs `export`.
@@ -176,8 +204,9 @@ pub fn export(args: &ExportArgs) -> Result<(), CliError> {
         title: args.title.as_deref(),
     };
     validate_write_options(format, &options)?;
-    let document = read_input_document(&args.input)?;
-    write_formatted(&document, &args.output, format, &options)
+    let registry = IoRegistry::new();
+    let document = read_document_input(&args.input, &registry)?;
+    write_formatted(document, &args.output, format, &options, &registry)
 }
 
 /// Runs `render`.
@@ -200,8 +229,10 @@ fn render_to_png(
     scale: f32,
     background: Option<&str>,
 ) -> Result<(), CliError> {
-    let document = read_document_input(input)?;
+    let registry = IoRegistry::new();
+    let document = read_document_input(input, &registry)?;
     let png = render_png_bytes(&document, page_spec, node_spec, scale, background)?;
+    drop(document);
     write_output_bytes(output, &png)
 }
 
@@ -237,6 +268,7 @@ fn export_svg_bytes(
     page_spec: Option<&str>,
     padding: f32,
     background: Option<&str>,
+    registry: &IoRegistry,
 ) -> Result<Vec<u8>, CliError> {
     let page = match page_spec {
         Some(raw) => Some(SvgPageSelector::Id(resolve_page_arg(
@@ -256,8 +288,20 @@ fn export_svg_bytes(
         padding,
         background,
     };
-    let markup = export_svg_with_limits(document, &options, &IoLimits::default())?;
+    let markup = export_svg_with_limits(document, &options, registry.limits())?;
     Ok(markup.into_bytes())
+}
+
+fn export_psb_bytes(document: &Document, registry: &IoRegistry) -> Result<Vec<u8>, CliError> {
+    let options = PsdExportOptions {
+        psb: true,
+        ..PsdExportOptions::default()
+    };
+    Ok(export_psd_with_limits(
+        document,
+        &options,
+        registry.limits(),
+    )?)
 }
 
 fn export_pdf_bytes(document: &Document, options: &WriteOptions<'_>) -> Result<Vec<u8>, CliError> {
@@ -320,41 +364,67 @@ pub fn convert(args: &ConvertArgs) -> Result<(), CliError> {
         title: args.title.as_deref(),
     };
     validate_write_options(format, &options)?;
-    let document = read_input_document(&args.input)?;
-    write_formatted(&document, &args.output, format, &options)
+    let registry = IoRegistry::new();
+    let document = read_document_input(&args.input, &registry)?;
+    write_formatted(document, &args.output, format, &options, &registry)
+}
+
+#[derive(Serialize)]
+struct ToolsOutput<'a> {
+    count: usize,
+    tools: Vec<ToolOutput<'a>>,
+}
+
+#[derive(Serialize)]
+struct ToolOutput<'a> {
+    category: &'static str,
+    description: &'static str,
+    input_schema: &'a Value,
+    name: &'static str,
+    output_schema: &'a Value,
+    policy: ToolPolicyOutput,
+}
+
+#[derive(Serialize)]
+struct ToolPolicyOutput {
+    access: &'static str,
+    file_access: &'static str,
+    network: bool,
 }
 
 /// Runs `tools`.
 pub fn tools(args: &ToolsArgs) -> Result<(), CliError> {
     let registry = ToolRegistry::builtin();
+    let stdout = std::io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
     if args.json {
-        let tools: Vec<Value> = registry
-            .definitions()
-            .into_iter()
-            .map(|info| {
-                json!({
-                    "name": info.name,
-                    "description": info.description,
-                    "category": info.category.as_str(),
-                    "policy": {
-                        "access": info.policy.access.as_str(),
-                        "file_access": info.policy.file_access.as_str(),
-                        "network": info.policy.network,
+        let tools: Vec<ToolOutput<'_>> = registry
+            .tools()
+            .iter()
+            .map(|def| {
+                let info = &def.info;
+                ToolOutput {
+                    category: info.category.as_str(),
+                    description: info.description,
+                    input_schema: &info.input_schema,
+                    name: info.name,
+                    output_schema: &info.output_schema,
+                    policy: ToolPolicyOutput {
+                        access: info.policy.access.as_str(),
+                        file_access: info.policy.file_access.as_str(),
+                        network: info.policy.network,
                     },
-                    "input_schema": info.input_schema,
-                    "output_schema": info.output_schema,
-                })
+                }
             })
             .collect();
-        let payload = json!({"count": tools.len(), "tools": tools});
-        print_line(
-            &serde_json::to_string_pretty(&payload)
-                .map_err(|error| CliError::Serialization(error.to_string()))?,
-        )
+        let payload = ToolsOutput {
+            count: tools.len(),
+            tools,
+        };
+        write_json_pretty(&mut out, &payload)?;
     } else {
-        let stdout = std::io::stdout();
-        let mut out = stdout.lock();
-        for info in registry.definitions() {
+        for def in registry.tools() {
+            let info = &def.info;
             writeln!(
                 out,
                 "{}\t{}\t{}\t{}",
@@ -365,8 +435,9 @@ pub fn tools(args: &ToolsArgs) -> Result<(), CliError> {
             )
             .map_err(|error| CliError::io("write stdout", &error))?;
         }
-        Ok(())
     }
+    out.flush()
+        .map_err(|error| CliError::io("flush stdout", &error))
 }
 
 /// Runs `tool`.
@@ -384,7 +455,8 @@ pub fn tool(args: &ToolArgs) -> Result<(), CliError> {
     }
     let mut context = match &args.input {
         Some(input) => {
-            let document = read_document_input(input)?;
+            let input_registry = IoRegistry::new();
+            let document = read_document_input(input, &input_registry)?;
             ToolContext::from_document(document)?
         }
         None => ToolContext::new(DocumentKind::Design),
@@ -426,7 +498,8 @@ pub fn find(args: &FindArgs) -> Result<(), CliError> {
     }
     let mut context = match &args.input {
         Some(input) => {
-            let document = read_document_input(input)?;
+            let input_registry = IoRegistry::new();
+            let document = read_document_input(input, &input_registry)?;
             ToolContext::from_document(document)?
         }
         None => ToolContext::new(DocumentKind::Design),
@@ -499,6 +572,8 @@ enum OutputFormat {
     Jam,
     Deck,
     Svg,
+    Psd,
+    Psb,
     Pdf,
     Pptx,
     Lottie,
@@ -522,6 +597,8 @@ impl DocumentFormatArg {
             Self::Jam => OutputFormat::Jam,
             Self::Deck => OutputFormat::Deck,
             Self::Svg => OutputFormat::Svg,
+            Self::Psd => OutputFormat::Psd,
+            Self::Psb => OutputFormat::Psb,
             Self::Pdf => OutputFormat::Pdf,
             Self::Pptx => OutputFormat::Pptx,
             Self::Lottie => OutputFormat::Lottie,
@@ -573,47 +650,61 @@ fn validate_write_options(
 }
 
 fn write_formatted(
-    document: &Document,
+    document: Document,
     output: &str,
     format: OutputFormat,
     options: &WriteOptions<'_>,
+    registry: &IoRegistry,
 ) -> Result<(), CliError> {
-    let registry = IoRegistry::new();
     let bytes = match format {
         OutputFormat::Png => render_png_bytes(
-            document,
+            &document,
             options.page,
             options.node,
             options.scale,
             options.background,
         )?,
-        OutputFormat::Svg => {
-            export_svg_bytes(document, options.page, options.padding, options.background)?
-        }
-        OutputFormat::Pdf => export_pdf_bytes(document, options)?,
-        OutputFormat::SpecBundle => export_spec_bundle(document)?,
-        OutputFormat::SpecBundleJson => export_spec_bundle_json(document)?.into_bytes(),
-        OutputFormat::Fig => write_fig_family(document, DocumentFormat::Fig)?,
-        OutputFormat::Jam => write_fig_family(document, DocumentFormat::Jam)?,
-        OutputFormat::Deck => write_fig_family(document, DocumentFormat::Deck)?,
-        OutputFormat::Pptx => registry.write_document_as(document, DocumentFormat::Pptx)?,
-        OutputFormat::Lottie => registry.write_document_as(document, DocumentFormat::Lottie)?,
+        OutputFormat::Svg => export_svg_bytes(
+            &document,
+            options.page,
+            options.padding,
+            options.background,
+            registry,
+        )?,
+        OutputFormat::Pdf => export_pdf_bytes(&document, options)?,
+        OutputFormat::SpecBundle => export_spec_bundle(&document)?,
+        OutputFormat::SpecBundleJson => export_spec_bundle_json(&document)?.into_bytes(),
+        OutputFormat::Fig => write_fig_family(&document, DocumentFormat::Fig, registry)?,
+        OutputFormat::Jam => write_fig_family(&document, DocumentFormat::Jam, registry)?,
+        OutputFormat::Deck => write_fig_family(&document, DocumentFormat::Deck, registry)?,
+        OutputFormat::Psd => registry.write_document_as(&document, DocumentFormat::Psd)?,
+        OutputFormat::Psb => export_psb_bytes(&document, registry)?,
+        OutputFormat::Pptx => registry.write_document_as(&document, DocumentFormat::Pptx)?,
+        OutputFormat::Lottie => registry.write_document_as(&document, DocumentFormat::Lottie)?,
         OutputFormat::DotLottie => {
-            registry.write_document_as(document, DocumentFormat::DotLottie)?
+            registry.write_document_as(&document, DocumentFormat::DotLottie)?
         }
-        OutputFormat::Markdown => registry.write_document_as(document, DocumentFormat::Markdown)?,
-        OutputFormat::Dtcg => registry.write_document_as(document, DocumentFormat::DesignTokens)?,
-        OutputFormat::Html => registry.write_document_as(document, DocumentFormat::Html)?,
-        OutputFormat::Css => export_css(document)?.into_bytes(),
-        OutputFormat::Tailwind => export_tailwind(document)?.into_bytes(),
-        OutputFormat::Jsx => export_jsx(document)?.into_bytes(),
-        OutputFormat::TailwindJsx => export_tailwind_jsx(document)?.into_bytes(),
+        OutputFormat::Markdown => {
+            registry.write_document_as(&document, DocumentFormat::Markdown)?
+        }
+        OutputFormat::Dtcg => {
+            registry.write_document_as(&document, DocumentFormat::DesignTokens)?
+        }
+        OutputFormat::Html => registry.write_document_as(&document, DocumentFormat::Html)?,
+        OutputFormat::Css => export_css(&document)?.into_bytes(),
+        OutputFormat::Tailwind => export_tailwind(&document)?.into_bytes(),
+        OutputFormat::Jsx => export_jsx(&document)?.into_bytes(),
+        OutputFormat::TailwindJsx => export_tailwind_jsx(&document)?.into_bytes(),
     };
+    drop(document);
     write_output_bytes(output, &bytes)
 }
 
-fn write_fig_family(document: &Document, format: DocumentFormat) -> Result<Vec<u8>, CliError> {
-    let registry = IoRegistry::new();
+fn write_fig_family(
+    document: &Document,
+    format: DocumentFormat,
+    registry: &IoRegistry,
+) -> Result<Vec<u8>, CliError> {
     let sanitized = sanitize_fig_plugin_data(document)?;
     let target = sanitized.as_ref().unwrap_or(document);
     Ok(registry.write_document_as(target, format)?)
@@ -672,6 +763,8 @@ fn infer_output_format(output: &str) -> Result<OutputFormat, CliError> {
         Some("jam") => Ok(OutputFormat::Jam),
         Some("deck") => Ok(OutputFormat::Deck),
         Some("svg") => Ok(OutputFormat::Svg),
+        Some("psd") => Ok(OutputFormat::Psd),
+        Some("psb") => Ok(OutputFormat::Psb),
         Some("pdf") => Ok(OutputFormat::Pdf),
         Some("pptx") => Ok(OutputFormat::Pptx),
         Some("lottie") => Ok(OutputFormat::DotLottie),
@@ -800,72 +893,70 @@ fn detect_input_format(input: &str, bytes: &[u8]) -> Result<InputKind, CliError>
     detect_bytes_input(bytes)
 }
 
-fn read_input_bytes(input: &str) -> Result<Vec<u8>, CliError> {
-    let limits = IoLimits::default();
-    let read_limit = limits.max_input_bytes.saturating_add(1);
-    let mut bytes = Vec::new();
-    if input == "-" {
+fn read_input_bytes(input: &str, registry: &IoRegistry) -> Result<Vec<u8>, CliError> {
+    let limit = registry.limits().max_input_bytes;
+    let read_limit = limit.saturating_add(1);
+    let bytes = if input == "-" {
         let stdin = std::io::stdin();
-        let mut reader = stdin.lock().take(read_limit);
+        let reader = stdin.lock();
+        let capacity = usize::try_from(read_limit).unwrap_or(0).min(64 * 1024);
+        let mut bytes = Vec::with_capacity(capacity);
         reader
+            .take(read_limit)
             .read_to_end(&mut bytes)
             .map_err(|error| CliError::io("read stdin", &error))?;
+        bytes
     } else {
         let file = File::open(input).map_err(|error| CliError::io("open input", &error))?;
-        let mut reader = BufReader::new(file).take(read_limit);
-        reader
+        let metadata = file
+            .metadata()
+            .map_err(|error| CliError::io("open input", &error))?;
+        let expected = metadata.len();
+        if metadata.is_file() && expected > limit {
+            return Err(IoError::InputTooLarge {
+                actual: expected,
+                limit,
+            }
+            .into());
+        }
+        let capacity = usize::try_from(expected.min(limit)).unwrap_or(0);
+        let mut bytes = Vec::with_capacity(capacity);
+        let mut limited = file.take(read_limit);
+        limited
             .read_to_end(&mut bytes)
             .map_err(|error| CliError::io("read input", &error))?;
+        bytes
+    };
+    let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if actual > limit {
+        return Err(IoError::InputTooLarge { actual, limit }.into());
     }
     if bytes.is_empty() {
-        return Err(CliError::IoFormat(IoError::EmptyInput));
-    }
-    let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    if actual > limits.max_input_bytes {
-        return Err(CliError::IoFormat(IoError::InputTooLarge {
-            actual,
-            limit: limits.max_input_bytes,
-        }));
+        return Err(IoError::EmptyInput.into());
     }
     Ok(bytes)
 }
 
-fn read_input_document(input: &str) -> Result<Document, CliError> {
-    let bytes = read_input_bytes(input)?;
-    let limits = IoLimits::default();
+fn read_document_input(input: &str, registry: &IoRegistry) -> Result<Document, CliError> {
+    let bytes = read_input_bytes(input, registry)?;
+    let limits = registry.limits();
     match detect_input_format(input, &bytes)? {
         InputKind::SpecBundle => {
-            let archive = read_spec_bundle_archive(&bytes, &limits)?;
+            let archive = read_spec_bundle_archive(&bytes, limits)?;
             Ok(spec_bundle_to_document_with_limits(
                 &archive.bundle,
-                &limits,
+                limits,
             )?)
         }
         InputKind::Document(format) => Ok(read_document_with_format_and_limits(
-            &bytes, format, &limits,
+            &bytes, format, limits,
         )?),
     }
 }
 
-fn read_document_input(input: &str) -> Result<Document, CliError> {
-    let registry = IoRegistry::new();
-    if input == "-" {
-        let stdin = std::io::stdin();
-        let mut reader = stdin.lock();
-        registry
-            .read_reader(&mut reader, None)
-            .map_err(CliError::from)
-    } else {
-        let file = File::open(input).map_err(|error| CliError::io("open input", &error))?;
-        let mut reader = BufReader::new(file);
-        registry
-            .read_reader(&mut reader, None)
-            .map_err(CliError::from)
-    }
-}
-
 pub(crate) fn read_document_input_strict(input: &str) -> Result<Document, CliError> {
-    read_document_input(input).map_err(|error| CliError::Input(error.to_string()))
+    let registry = IoRegistry::new();
+    read_document_input(input, &registry).map_err(|error| CliError::Input(error.to_string()))
 }
 
 pub(crate) fn resolve_page_filter(

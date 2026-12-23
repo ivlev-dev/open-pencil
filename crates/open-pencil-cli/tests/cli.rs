@@ -4,8 +4,8 @@ mod tests {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
 
-    use open_pencil_graph::DocumentKind;
-    use open_pencil_io::read_document;
+    use open_pencil_graph::{Color, Document, DocumentKind, NodeKind, Paint, Transform};
+    use open_pencil_io::{DocumentFormat, read_document, write_document_as};
     use serde_json::Value;
 
     const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -47,6 +47,30 @@ mod tests {
         (width, height)
     }
 
+    fn psd_bytes() -> Vec<u8> {
+        let mut document = Document::new_named(DocumentKind::Design, "PSD CLI test");
+        let page = document.default_page().unwrap();
+        let frame = document
+            .create_node(Some(page), NodeKind::Frame, "Canvas")
+            .unwrap()
+            .0;
+        document
+            .set_transform(frame, Transform::new(0.0, 0.0, 64.0, 48.0))
+            .unwrap();
+        document.set_clip_content(frame, true).unwrap();
+        let card = document
+            .create_node(Some(frame), NodeKind::Rectangle, "Card")
+            .unwrap()
+            .0;
+        document
+            .set_transform(card, Transform::new(8.0, 8.0, 32.0, 24.0))
+            .unwrap();
+        document
+            .set_fills(card, vec![Paint::solid(Color::from_rgb8(30, 80, 200))])
+            .unwrap();
+        write_document_as(&document, DocumentFormat::Psd).unwrap()
+    }
+
     #[test]
     fn version_and_info_commands() {
         let version = run(&["--version"]);
@@ -75,6 +99,7 @@ mod tests {
         assert!(stdout_text(&info).contains("protocol_version"));
         let formats = value["document_formats"].as_array().unwrap();
         assert!(formats.iter().any(|format| format == "svg"));
+        assert!(formats.iter().any(|format| format == "psd"));
     }
 
     #[test]
@@ -93,6 +118,24 @@ mod tests {
         let text = stdout_text(&human);
         assert!(text.contains("[canvas]"));
         assert!(!text.trim().is_empty());
+    }
+
+    #[test]
+    fn tree_reads_document_from_stdin() {
+        let bytes = std::fs::read(fixture("slots.fig")).unwrap();
+        let mut child = Command::new(bin())
+            .args(["tree", "-", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn tree");
+        child.stdin.take().unwrap().write_all(&bytes).unwrap();
+        let output = child.wait_with_output().expect("tree exits");
+        assert!(output.status.success(), "stderr: {}", stderr_text(&output));
+        let value: Value = serde_json::from_str(&stdout_text(&output)).unwrap();
+        assert!(value["node_count"].as_u64().unwrap() > 1);
+        assert_eq!(value["tree"]["kind"], "canvas");
     }
 
     #[test]
@@ -301,6 +344,148 @@ mod tests {
         assert!(export.status.success(), "stderr: {}", stderr_text(&export));
         let deck_doc = read_document(&std::fs::read(&deck).unwrap()).unwrap();
         assert_eq!(deck_doc.kind(), DocumentKind::Slides);
+    }
+
+    #[test]
+    fn psd_convert_export_tree_and_format_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = psd_bytes();
+        assert!(bytes.starts_with(b"8BPS"));
+        let psd_input = dir.path().join("input.psd");
+        std::fs::write(&psd_input, &bytes).unwrap();
+        let psd_input_str = psd_input.to_string_lossy().into_owned();
+
+        let tree = run(&["tree", &psd_input_str, "--json"]);
+        assert!(tree.status.success(), "stderr: {}", stderr_text(&tree));
+        let tree_value: Value = serde_json::from_str(&stdout_text(&tree)).unwrap();
+        assert!(tree_value["node_count"].as_u64().unwrap() > 1);
+        assert_eq!(tree_value["tree"]["kind"], "canvas");
+        assert!(stdout_text(&tree).contains("Card"));
+
+        let fig_out = dir.path().join("from-psd.fig");
+        let converted_fig = run(&[
+            "convert",
+            &psd_input_str,
+            "--output",
+            fig_out.to_str().unwrap(),
+        ]);
+        assert!(
+            converted_fig.status.success(),
+            "stderr: {}",
+            stderr_text(&converted_fig)
+        );
+        let fig_doc = read_document(&std::fs::read(&fig_out).unwrap()).unwrap();
+        assert_eq!(fig_doc.kind(), DocumentKind::Design);
+        assert!(fig_doc.node_count() > 1);
+        assert!(fig_doc.nodes().any(|node| node.name.as_str() == "Card"));
+
+        let svg_out = dir.path().join("from-psd.svg");
+        let converted_svg = run(&[
+            "convert",
+            &psd_input_str,
+            "--output",
+            svg_out.to_str().unwrap(),
+        ]);
+        assert!(
+            converted_svg.status.success(),
+            "stderr: {}",
+            stderr_text(&converted_svg)
+        );
+        let svg_bytes = std::fs::read(&svg_out).unwrap();
+        assert!(
+            String::from_utf8(svg_bytes.clone())
+                .unwrap()
+                .starts_with("<?xml")
+        );
+        assert!(read_document(&svg_bytes).unwrap().node_count() > 1);
+
+        let psd_out = dir.path().join("converted.psd");
+        let converted_psd = run(&[
+            "convert",
+            &psd_input_str,
+            "--output",
+            psd_out.to_str().unwrap(),
+        ]);
+        assert!(
+            converted_psd.status.success(),
+            "stderr: {}",
+            stderr_text(&converted_psd)
+        );
+        let psd_bytes_out = std::fs::read(&psd_out).unwrap();
+        assert!(psd_bytes_out.starts_with(b"8BPS"));
+        let reread_psd = read_document(&psd_bytes_out).unwrap();
+        assert_eq!(reread_psd.kind(), DocumentKind::Design);
+        assert!(reread_psd.nodes().any(|node| node.name.as_str() == "Card"));
+
+        let psb_out = dir.path().join("converted.psb");
+        let converted_psb = run(&[
+            "convert",
+            &psd_input_str,
+            "--output",
+            psb_out.to_str().unwrap(),
+        ]);
+        assert!(
+            converted_psb.status.success(),
+            "stderr: {}",
+            stderr_text(&converted_psb)
+        );
+        assert!(std::fs::read(&psb_out).unwrap().starts_with(b"8BPS"));
+
+        let psb_input = dir.path().join("input.psb");
+        std::fs::write(&psb_input, &bytes).unwrap();
+        let from_psb = dir.path().join("from-psb.fig");
+        let converted_from_psb = run(&[
+            "convert",
+            psb_input.to_str().unwrap(),
+            "--output",
+            from_psb.to_str().unwrap(),
+        ]);
+        assert!(
+            converted_from_psb.status.success(),
+            "stderr: {}",
+            stderr_text(&converted_from_psb)
+        );
+        let from_psb_doc = read_document(&std::fs::read(&from_psb).unwrap()).unwrap();
+        assert_eq!(from_psb_doc.kind(), DocumentKind::Design);
+        assert!(from_psb_doc.node_count() > 1);
+
+        let exported_psd = dir.path().join("exported.psd");
+        let exported = run(&[
+            "export",
+            &psd_input_str,
+            "--output",
+            exported_psd.to_str().unwrap(),
+        ]);
+        assert!(
+            exported.status.success(),
+            "stderr: {}",
+            stderr_text(&exported)
+        );
+        assert!(std::fs::read(&exported_psd).unwrap().starts_with(b"8BPS"));
+
+        let explicit_psd = dir.path().join("explicit.bin");
+        let explicit = run(&[
+            "export",
+            &psd_input_str,
+            "--format",
+            "psd",
+            "--output",
+            explicit_psd.to_str().unwrap(),
+        ]);
+        assert!(
+            explicit.status.success(),
+            "stderr: {}",
+            stderr_text(&explicit)
+        );
+        assert!(std::fs::read(&explicit_psd).unwrap().starts_with(b"8BPS"));
+
+        let stdout_psd = run(&["export", &psd_input_str, "--format", "psd", "--output", "-"]);
+        assert!(
+            stdout_psd.status.success(),
+            "stderr: {}",
+            stderr_text(&stdout_psd)
+        );
+        assert!(stdout_psd.stdout.starts_with(b"8BPS"));
     }
 
     #[test]

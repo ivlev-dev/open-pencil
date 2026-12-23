@@ -10,6 +10,9 @@ pub enum RenderError {
     /// The requested page does not exist in the document or is not a page root.
     #[error("page {0} not found")]
     PageNotFound(NodeId),
+    /// The requested node does not exist in the document or is not on the requested page.
+    #[error("node {0} not found")]
+    NodeNotFound(NodeId),
     /// The viewport dimensions, scale, or origin are invalid or exceed render limits.
     #[error("invalid viewport: {0}")]
     InvalidViewport(&'static str),

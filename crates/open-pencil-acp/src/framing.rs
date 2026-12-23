@@ -33,6 +33,7 @@ impl From<LineError> for AcpError {
 pub(crate) struct LineReader<R> {
     reader: R,
     buffer: Vec<u8>,
+    consumed: usize,
     max_bytes: usize,
     failed: bool,
 }
@@ -41,38 +42,55 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
     pub(crate) fn new(reader: R, max_bytes: usize) -> Self {
         Self {
             reader,
-            buffer: Vec::new(),
+            buffer: Vec::with_capacity(max_bytes.min(8192)),
+            consumed: 0,
             max_bytes,
             failed: false,
         }
     }
 
-    pub(crate) async fn next_line(&mut self) -> Result<Option<String>, LineError> {
+    fn compact(&mut self) {
+        if self.consumed > 0 {
+            let remaining = self.buffer.len().saturating_sub(self.consumed);
+            self.buffer.copy_within(self.consumed.., 0);
+            self.buffer.truncate(remaining);
+            self.consumed = 0;
+        }
+    }
+
+    fn fail(&mut self, error: LineError) -> Result<Option<&str>, LineError> {
+        self.failed = true;
+        self.buffer.clear();
+        self.consumed = 0;
+        Err(error)
+    }
+
+    pub(crate) async fn next_line(&mut self) -> Result<Option<&str>, LineError> {
         if self.failed {
             return Err(LineError::Io("reader is closed".to_owned()));
         }
+        self.compact();
         loop {
             if let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
-                let mut line: Vec<u8> = self.buffer.drain(..=position).collect();
-                line.pop();
-                if line.last() == Some(&b'\r') {
-                    line.pop();
+                if position > self.max_bytes {
+                    return self.fail(LineError::TooLarge);
                 }
-                if line.len() > self.max_bytes {
-                    self.failed = true;
-                    self.buffer.clear();
-                    return Err(LineError::TooLarge);
+                let end = if position > 0 && self.buffer[position - 1] == b'\r' {
+                    position - 1
+                } else {
+                    position
+                };
+                self.consumed = position + 1;
+                if std::str::from_utf8(&self.buffer[..end]).is_err() {
+                    return self.fail(LineError::InvalidUtf8);
                 }
-                let text = String::from_utf8(line).map_err(|_| {
-                    self.failed = true;
-                    LineError::InvalidUtf8
-                })?;
-                return Ok(Some(text));
+                return Ok(Some(match std::str::from_utf8(&self.buffer[..end]) {
+                    Ok(line) => line,
+                    Err(_) => return Err(LineError::InvalidUtf8),
+                }));
             }
             if self.buffer.len() > self.max_bytes {
-                self.failed = true;
-                self.buffer.clear();
-                return Err(LineError::TooLarge);
+                return self.fail(LineError::TooLarge);
             }
             let mut chunk = [0u8; 8192];
             let read = self
@@ -84,21 +102,15 @@ impl<R: AsyncRead + Unpin> LineReader<R> {
                 if self.buffer.is_empty() {
                     return Ok(None);
                 }
-                self.failed = true;
-                self.buffer.clear();
-                return Err(LineError::IncompleteLine);
+                return self.fail(LineError::IncompleteLine);
             }
             self.buffer.extend_from_slice(&chunk[..read]);
             if let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
                 if position > self.max_bytes {
-                    self.failed = true;
-                    self.buffer.clear();
-                    return Err(LineError::TooLarge);
+                    return self.fail(LineError::TooLarge);
                 }
             } else if self.buffer.len() > self.max_bytes {
-                self.failed = true;
-                self.buffer.clear();
-                return Err(LineError::TooLarge);
+                return self.fail(LineError::TooLarge);
             }
         }
     }
@@ -117,11 +129,8 @@ mod tests {
             use tokio::io::AsyncWriteExt;
             writer.write_all(b"12345678\nok\r\n").await.unwrap();
         });
-        assert_eq!(
-            lines.next_line().await.unwrap().as_deref(),
-            Some("12345678")
-        );
-        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("ok"));
+        assert_eq!(lines.next_line().await.unwrap(), Some("12345678"));
+        assert_eq!(lines.next_line().await.unwrap(), Some("ok"));
         assert!(matches!(lines.next_line().await, Ok(None)));
 
         let (mut writer, reader) = duplex(32);
@@ -131,5 +140,23 @@ mod tests {
             writer.write_all(b"123456789\n").await.unwrap();
         });
         assert!(matches!(lines.next_line().await, Err(LineError::TooLarge)));
+    }
+
+    #[tokio::test]
+    async fn compacts_consumed_prefix_and_keeps_limits() {
+        let (mut writer, reader) = duplex(64);
+        let mut lines = LineReader::new(reader, 8);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            writer
+                .write_all(b"12345678\nok\r\n\n123456789\n")
+                .await
+                .unwrap();
+        });
+        assert_eq!(lines.next_line().await.unwrap(), Some("12345678"));
+        assert_eq!(lines.next_line().await.unwrap(), Some("ok"));
+        assert_eq!(lines.next_line().await.unwrap(), Some(""));
+        assert!(matches!(lines.next_line().await, Err(LineError::TooLarge)));
+        assert!(matches!(lines.next_line().await, Err(LineError::Io(_))));
     }
 }

@@ -12,18 +12,22 @@
 //! image textures, and P3/linear color management are deferred to the planned vector-path (Vello)
 //! and effect passes.
 
+use std::collections::HashMap;
 use std::future::Future;
+use std::num::NonZeroU64;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 
 use open_pencil_graph::Color;
-use wgpu::util::DeviceExt as _;
 
 use crate::builder::sanitize_color;
 use crate::error::RenderError;
-use crate::gpu_scene::{GpuInstance, compile_scene};
+use crate::gpu_atlas::{GlyphAtlas, GlyphAtlasCache};
+use crate::gpu_scene::{
+    BatchSampler, BatchTexture, GpuBatch, GpuGlobals, GpuInstance, compile_scene,
+};
 use crate::image::{RgbaImage, validate_dimensions};
 use crate::scene::FrameScene;
 
@@ -172,6 +176,11 @@ impl GpuSurface {
     }
 }
 
+struct RetainedBuffer {
+    buffer: wgpu::Buffer,
+    size: u64,
+}
+
 /// wgpu 30 renderer for [`FrameScene`] display lists.
 pub struct GpuRenderer {
     device: wgpu::Device,
@@ -179,6 +188,18 @@ pub struct GpuRenderer {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    repeat_sampler: wgpu::Sampler,
+    image_textures: HashMap<String, GpuImageTexture>,
+    glyph_atlas: GlyphAtlasCache,
+    atlas_texture: Option<AtlasTexture>,
+    atlas_bind_group: Option<wgpu::BindGroup>,
+    globals_buffer: Option<RetainedBuffer>,
+    globals_binding_size: NonZeroU64,
+    globals_stride: u32,
+    globals_scratch: Vec<u8>,
+    instance_buffer: Option<RetainedBuffer>,
+    readback_surface: Option<GpuSurface>,
+    readback_staging: Option<RetainedBuffer>,
     instance: Option<wgpu::Instance>,
 }
 
@@ -202,6 +223,19 @@ impl GpuRenderer {
             label: Some("open-pencil-shape-shader"),
             source: wgpu::ShaderSource::Wgsl(SHADER_SOURCE.into()),
         });
+        let globals_size = std::mem::size_of::<GpuGlobals>();
+        let globals_size_u64 = u64::try_from(globals_size)
+            .map_err(|_| RenderError::GpuResource("globals size overflow"))?;
+        let Some(globals_binding_size) = NonZeroU64::new(globals_size_u64) else {
+            return Err(RenderError::GpuResource("globals size must be non-zero"));
+        };
+        let alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
+        let stride_u64 = globals_size_u64
+            .checked_add(alignment - 1)
+            .map(|value| value / alignment * alignment)
+            .ok_or(RenderError::GpuResource("globals stride overflow"))?;
+        let globals_stride = u32::try_from(stride_u64)
+            .map_err(|_| RenderError::GpuResource("globals stride exceeds u32"))?;
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("open-pencil-bind-group-layout"),
             entries: &[
@@ -210,8 +244,8 @@ impl GpuRenderer {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                        has_dynamic_offset: true,
+                        min_binding_size: Some(globals_binding_size),
                     },
                     count: None,
                 },
@@ -273,6 +307,16 @@ impl GpuRenderer {
             label: Some("open-pencil-sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let repeat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("open-pencil-repeat-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
             ..Default::default()
         });
         let error = block_on(scope.pop());
@@ -285,6 +329,18 @@ impl GpuRenderer {
             pipeline,
             bind_group_layout,
             sampler,
+            repeat_sampler,
+            image_textures: HashMap::new(),
+            glyph_atlas: GlyphAtlasCache::default(),
+            atlas_texture: None,
+            atlas_bind_group: None,
+            globals_buffer: None,
+            globals_binding_size,
+            globals_stride,
+            globals_scratch: Vec::new(),
+            instance_buffer: None,
+            readback_surface: None,
+            readback_staging: None,
             instance: None,
         })
     }
@@ -364,51 +420,72 @@ impl GpuRenderer {
                 actual_height: height,
             });
         }
-        let frame = compile_scene(scene)?;
-        let instance_buffer = if frame.instances.is_empty() {
-            None
-        } else {
-            let bytes = bytemuck::cast_slice(frame.instances.as_slice());
-            let buffer = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("open-pencil-instances"),
-                    contents: bytes,
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-            Some(buffer)
-        };
-        let atlas = create_atlas_texture(&self.device, &self.queue, &frame.atlas);
-        let mut uniform_buffers = Vec::with_capacity(frame.batches.len());
-        let mut bind_groups = Vec::with_capacity(frame.batches.len());
-        for batch in &frame.batches {
-            let buffer = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("open-pencil-globals"),
-                    contents: bytemuck::bytes_of(&batch.globals),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("open-pencil-bind-group"),
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&atlas.view),
-                    },
-                ],
-            });
-            uniform_buffers.push(buffer);
-            bind_groups.push(bind_group);
+        let max_texture_dimension = self.device.limits().max_texture_dimension_2d;
+        let atlas_rebuilt = self.glyph_atlas.prepare(scene);
+        if atlas_rebuilt {
+            self.atlas_texture = None;
+            self.atlas_bind_group = None;
+        }
+        let frame = compile_scene(scene, max_texture_dimension, self.glyph_atlas.atlas())?;
+        self.image_textures
+            .retain(|key, _| scene.images.contains_key(key));
+        if !frame.batches.is_empty() {
+            self.write_globals(&frame.batches)?;
+            if self.atlas_texture.is_none() {
+                let atlas =
+                    create_atlas_texture(&self.device, &self.queue, self.glyph_atlas.atlas());
+                let (Some(globals), Some(globals_size)) = (
+                    self.globals_buffer.as_ref().map(|buffer| &buffer.buffer),
+                    Some(self.globals_binding_size),
+                ) else {
+                    return Err(RenderError::GpuResource("missing globals buffer"));
+                };
+                let view = &atlas.view;
+                let bind_group = create_texture_bind_group(
+                    &self.device,
+                    &self.bind_group_layout,
+                    globals,
+                    globals_size,
+                    &self.sampler,
+                    view,
+                );
+                self.atlas_bind_group = Some(bind_group);
+                self.atlas_texture = Some(atlas);
+            }
+            for batch in &frame.batches {
+                let BatchTexture::Image(key) = &batch.texture else {
+                    continue;
+                };
+                if self.image_textures.contains_key(key) {
+                    continue;
+                }
+                let Some(image) = scene.images.get(key) else {
+                    continue;
+                };
+                let (Some(globals), Some(globals_size)) = (
+                    self.globals_buffer.as_ref().map(|buffer| &buffer.buffer),
+                    Some(self.globals_binding_size),
+                ) else {
+                    return Err(RenderError::GpuResource("missing globals buffer"));
+                };
+                if let Some(texture) = create_image_texture(
+                    &self.device,
+                    &self.queue,
+                    &self.bind_group_layout,
+                    globals,
+                    globals_size,
+                    &self.sampler,
+                    &self.repeat_sampler,
+                    image,
+                    max_texture_dimension,
+                ) {
+                    self.image_textures.insert(key.clone(), texture);
+                }
+            }
+            if !frame.instances.is_empty() {
+                let bytes = bytemuck::cast_slice(frame.instances.as_slice());
+                self.write_instances(bytes)?;
+            }
         }
         let clear = clear_color(scene.background);
         let mut encoder = self
@@ -430,11 +507,35 @@ impl GpuRenderer {
                 })],
                 ..Default::default()
             });
-            if let Some(instance_buffer) = &instance_buffer {
+            if let Some(instance_buffer) = self
+                .instance_buffer
+                .as_ref()
+                .map(|instance_buffer| &instance_buffer.buffer)
+            {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_vertex_buffer(0, instance_buffer.slice(..));
-                for (batch, bind_group) in frame.batches.iter().zip(bind_groups.iter()) {
-                    pass.set_bind_group(0, bind_group, &[]);
+                for (index, batch) in frame.batches.iter().enumerate() {
+                    let bind_group = match &batch.texture {
+                        BatchTexture::Atlas => self.atlas_bind_group.as_ref(),
+                        BatchTexture::Image(key) => {
+                            self.image_textures
+                                .get(key)
+                                .map(|texture| match batch.sampler {
+                                    BatchSampler::Clamp => &texture.bind_group_clamp,
+                                    BatchSampler::Repeat => &texture.bind_group_repeat,
+                                })
+                        }
+                    };
+                    let Some(bind_group) = bind_group else {
+                        continue;
+                    };
+                    let Ok(index_u32) = u32::try_from(index) else {
+                        continue;
+                    };
+                    let Some(offset) = index_u32.checked_mul(self.globals_stride) else {
+                        continue;
+                    };
+                    pass.set_bind_group(0, bind_group, &[offset]);
                     pass.set_scissor_rect(
                         batch.scissor.x,
                         batch.scissor.y,
@@ -450,9 +551,79 @@ impl GpuRenderer {
             }
         }
         self.queue.submit(Some(encoder.finish()));
-        drop(uniform_buffers);
-        drop(bind_groups);
-        drop(atlas);
+        Ok(())
+    }
+
+    fn write_globals(&mut self, batches: &[GpuBatch]) -> Result<(), RenderError> {
+        let stride = u64::from(self.globals_stride);
+        let total = u64::try_from(batches.len())
+            .ok()
+            .and_then(|count| count.checked_mul(stride))
+            .ok_or(RenderError::GpuResource("globals buffer size overflow"))?;
+        let needs_new = self
+            .globals_buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size < total);
+        if needs_new {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("open-pencil-globals"),
+                size: total,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.globals_buffer = Some(RetainedBuffer {
+                buffer,
+                size: total,
+            });
+        }
+        let total_usize = usize::try_from(total)
+            .map_err(|_| RenderError::GpuResource("globals buffer size exceeds usize"))?;
+        self.globals_scratch.resize(total_usize, 0);
+        self.globals_scratch[..total_usize].fill(0);
+        let stride_usize = usize::try_from(self.globals_stride)
+            .map_err(|_| RenderError::GpuResource("globals stride exceeds usize"))?;
+        for (index, batch) in batches.iter().enumerate() {
+            let offset = index
+                .checked_mul(stride_usize)
+                .ok_or(RenderError::GpuResource("globals offset overflow"))?;
+            let bytes = bytemuck::bytes_of(&batch.globals);
+            let target = self
+                .globals_scratch
+                .get_mut(offset..offset.saturating_add(bytes.len()))
+                .ok_or(RenderError::GpuResource("globals scratch out of bounds"))?;
+            target.copy_from_slice(bytes);
+        }
+        let Some(buffer) = self.globals_buffer.as_ref() else {
+            return Err(RenderError::GpuResource("missing globals buffer"));
+        };
+        self.queue
+            .write_buffer(&buffer.buffer, 0, &self.globals_scratch[..total_usize]);
+        Ok(())
+    }
+
+    fn write_instances(&mut self, bytes: &[u8]) -> Result<(), RenderError> {
+        let required = u64::try_from(bytes.len())
+            .map_err(|_| RenderError::GpuResource("instance buffer size overflow"))?;
+        let needs_new = self
+            .instance_buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size < required);
+        if needs_new {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("open-pencil-instances"),
+                size: required,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.instance_buffer = Some(RetainedBuffer {
+                buffer,
+                size: required,
+            });
+        }
+        let Some(buffer) = self.instance_buffer.as_ref() else {
+            return Err(RenderError::GpuResource("missing instance buffer"));
+        };
+        self.queue.write_buffer(&buffer.buffer, 0, bytes);
         Ok(())
     }
 
@@ -462,8 +633,23 @@ impl GpuRenderer {
     /// headless rendering, not on the interactive UI path.
     pub fn render_to_rgba(&mut self, scene: &FrameScene) -> Result<RgbaImage, RenderError> {
         let (width, height) = scene.pixel_size()?;
-        let surface = GpuSurface::new(&self.device, width, height)?;
-        self.render_to_surface(scene, &surface)?;
+        let mut surface = match self.readback_surface.take() {
+            Some(surface) => surface,
+            None => GpuSurface::new(&self.device, width, height)?,
+        };
+        if surface.size() != (width, height) {
+            surface.resize(&self.device, width, height)?;
+        }
+        let render_result = self.render_to_surface(scene, &surface);
+        let texture = render_result
+            .as_ref()
+            .ok()
+            .map(|()| surface.clone_texture());
+        self.readback_surface = Some(surface);
+        render_result?;
+        let texture = texture.ok_or(RenderError::GpuResource(
+            "readback texture was not rendered",
+        ))?;
         let row_bytes = usize::try_from(width)
             .ok()
             .and_then(|width| width.checked_mul(4))
@@ -480,12 +666,21 @@ impl GpuRenderer {
             .checked_mul(height_usize)
             .and_then(|size| u64::try_from(size).ok())
             .ok_or(RenderError::GpuResource("staging buffer size overflow"))?;
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("open-pencil-readback"),
-            size: buffer_size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let (staging, staging_size) = match self.readback_staging.take() {
+            Some(staging) if staging.size >= buffer_size => {
+                let size = staging.size;
+                (staging.buffer, size)
+            }
+            _ => {
+                let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("open-pencil-readback"),
+                    size: buffer_size,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (buffer, buffer_size)
+            }
+        };
         let padded_u32 = u32::try_from(padded_row_bytes)
             .map_err(|_| RenderError::GpuResource("padded row exceeds u32"))?;
         let mut encoder = self
@@ -494,7 +689,7 @@ impl GpuRenderer {
                 label: Some("open-pencil-readback"),
             });
         encoder.copy_texture_to_buffer(
-            surface.texture().as_image_copy(),
+            texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
                 buffer: &staging,
                 layout: wgpu::TexelCopyBufferLayout {
@@ -521,28 +716,34 @@ impl GpuRenderer {
             .recv()
             .map_err(|error| RenderError::Readback(error.to_string()))?
             .map_err(|error| RenderError::Readback(error.to_string()))?;
-        let mapped = staging
-            .slice(..)
-            .get_mapped_range()
-            .map_err(|error| RenderError::Readback(error.to_string()))?;
-        let mut pixels = vec![0_u8; row_bytes.saturating_mul(height_usize)];
-        for y in 0..height_usize {
-            let source_start = y
-                .checked_mul(padded_row_bytes)
-                .ok_or(RenderError::GpuResource("readback row offset overflow"))?;
-            let target_start = y
-                .checked_mul(row_bytes)
-                .ok_or(RenderError::GpuResource("readback pixel offset overflow"))?;
-            let source = mapped
-                .get(source_start..source_start.saturating_add(row_bytes))
-                .ok_or(RenderError::GpuResource("readback out of bounds"))?;
-            let target = pixels
-                .get_mut(target_start..target_start.saturating_add(row_bytes))
-                .ok_or(RenderError::GpuResource("readback out of bounds"))?;
-            target.copy_from_slice(source);
-        }
-        drop(mapped);
+        let pixels = {
+            let mapped = staging
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|error| RenderError::Readback(error.to_string()))?;
+            let mut pixels = vec![0_u8; row_bytes.saturating_mul(height_usize)];
+            for y in 0..height_usize {
+                let source_start = y
+                    .checked_mul(padded_row_bytes)
+                    .ok_or(RenderError::GpuResource("readback row offset overflow"))?;
+                let target_start = y
+                    .checked_mul(row_bytes)
+                    .ok_or(RenderError::GpuResource("readback pixel offset overflow"))?;
+                let source = mapped
+                    .get(source_start..source_start.saturating_add(row_bytes))
+                    .ok_or(RenderError::GpuResource("readback out of bounds"))?;
+                let target = pixels
+                    .get_mut(target_start..target_start.saturating_add(row_bytes))
+                    .ok_or(RenderError::GpuResource("readback out of bounds"))?;
+                target.copy_from_slice(source);
+            }
+            pixels
+        };
         staging.unmap();
+        self.readback_staging = Some(RetainedBuffer {
+            buffer: staging,
+            size: staging_size,
+        });
         RgbaImage::from_pixels(width, height, pixels)
     }
 }
@@ -561,10 +762,113 @@ struct AtlasTexture {
     _texture: wgpu::Texture,
 }
 
+struct GpuImageTexture {
+    _texture: wgpu::Texture,
+    bind_group_clamp: wgpu::BindGroup,
+    bind_group_repeat: wgpu::BindGroup,
+}
+
+fn create_texture_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    globals_size: NonZeroU64,
+    sampler: &wgpu::Sampler,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("open-pencil-bind-group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: globals,
+                    offset: 0,
+                    size: Some(globals_size),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(view),
+            },
+        ],
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "image texture creation takes the device, layout, globals buffer, and samplers"
+)]
+fn create_image_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    globals_size: NonZeroU64,
+    sampler: &wgpu::Sampler,
+    repeat_sampler: &wgpu::Sampler,
+    image: &RgbaImage,
+    max_texture_dimension: u32,
+) -> Option<GpuImageTexture> {
+    let width = image.width();
+    let height = image.height();
+    if width == 0
+        || height == 0
+        || width > max_texture_dimension
+        || height > max_texture_dimension
+        || validate_dimensions(width, height).is_err()
+    {
+        return None;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("open-pencil-image"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        image.pixels(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width.saturating_mul(4)),
+            rows_per_image: Some(height),
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let bind_group_clamp =
+        create_texture_bind_group(device, layout, globals, globals_size, sampler, &view);
+    let bind_group_repeat =
+        create_texture_bind_group(device, layout, globals, globals_size, repeat_sampler, &view);
+    Some(GpuImageTexture {
+        _texture: texture,
+        bind_group_clamp,
+        bind_group_repeat,
+    })
+}
+
 fn create_atlas_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    atlas: &crate::gpu_atlas::GlyphAtlas,
+    atlas: &GlyphAtlas,
 ) -> AtlasTexture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("open-pencil-glyph-atlas"),

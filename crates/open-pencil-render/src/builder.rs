@@ -22,7 +22,7 @@ use open_pencil_text::{
 use crate::error::RenderError;
 use crate::geometry::{Affine2D, Viewport, intersect_rects, transformed_bounds};
 use crate::glyph::font_key_from_resource;
-use crate::image::{DecodedImage, decode_image_bytes, decode_image_path, decode_image_reference};
+use crate::image::{RgbaImage, decode_image_bytes, decode_image_path, decode_image_reference};
 use crate::path::{MAX_PATH_SEGMENTS, parse_svg_path};
 use crate::scene::{
     ClipPolygon, DrawOp, FillRule, FontKey, FrameScene, GlyphPlacement, GroupDraw, MaskDraw,
@@ -49,7 +49,11 @@ pub const DEFAULT_STAR_INNER_RATIO: f32 = 0.382;
 #[derive(Debug, Default)]
 pub struct SceneBuilder {
     font_cache: HashMap<FontKey, Arc<[u8]>>,
-    image_cache: HashMap<String, Option<Arc<DecodedImage>>>,
+    image_cache: HashMap<String, Option<Arc<RgbaImage>>>,
+    ops_capacity: usize,
+    fonts_capacity: usize,
+    images_capacity: usize,
+    visited_capacity: usize,
 }
 
 impl SceneBuilder {
@@ -66,8 +70,8 @@ impl SceneBuilder {
         bytes: &[u8],
     ) -> Result<(), RenderError> {
         let decoded = decode_image_bytes(bytes)?;
-        let image = Arc::new(DecodedImage::from_rgba(&decoded)?);
-        self.image_cache.insert(reference.into(), Some(image));
+        self.image_cache
+            .insert(reference.into(), Some(Arc::new(decoded)));
         Ok(())
     }
 
@@ -78,8 +82,8 @@ impl SceneBuilder {
         path: impl AsRef<Path>,
     ) -> Result<(), RenderError> {
         let decoded = decode_image_path(path)?;
-        let image = Arc::new(DecodedImage::from_rgba(&decoded)?);
-        self.image_cache.insert(reference.into(), Some(image));
+        self.image_cache
+            .insert(reference.into(), Some(Arc::new(decoded)));
         Ok(())
     }
 
@@ -102,11 +106,15 @@ impl SceneBuilder {
             .get(page)
             .filter(|node| document.is_page(page) && node.kind.is_page())
             .ok_or(RenderError::PageNotFound(page))?;
-        let mut scene = FrameScene::new(viewport, sanitize_color(background));
+        let ops_capacity = self.ops_capacity;
+        let fonts_capacity = self.fonts_capacity;
+        let images_capacity = self.images_capacity;
+        let visited_capacity = self.visited_capacity;
         let document_assets = collect_document_image_assets(document, page);
         let Self {
             font_cache,
             image_cache,
+            ..
         } = self;
         let mut walker = Walker {
             document,
@@ -114,15 +122,99 @@ impl SceneBuilder {
             font_cache,
             image_cache,
             document_assets: &document_assets,
-            used_fonts: HashMap::new(),
-            used_images: HashMap::new(),
-            visited: HashSet::new(),
+            used_fonts: HashMap::with_capacity(fonts_capacity),
+            used_images: HashMap::with_capacity(images_capacity),
+            visited: HashSet::with_capacity(visited_capacity),
+            ignore_root_visibility: false,
         };
-        let mut ops = Vec::new();
+        let mut ops = Vec::with_capacity(ops_capacity);
         walker.visit_children(page, Affine2D::IDENTITY, None, &[], 1.0, 0.0, 0, &mut ops);
+        let Walker {
+            used_fonts,
+            used_images,
+            visited,
+            ..
+        } = walker;
+        self.ops_capacity = ops.capacity();
+        self.fonts_capacity = used_fonts.capacity();
+        self.images_capacity = used_images.capacity();
+        self.visited_capacity = visited.capacity();
+        let mut scene = FrameScene::new(viewport, sanitize_color(background));
         scene.ops = ops;
-        scene.fonts = walker.used_fonts;
-        scene.images = walker.used_images;
+        scene.fonts = used_fonts;
+        scene.images = used_images;
+        Ok(scene)
+    }
+
+    /// Builds a frame for one node and its subtree at its absolute document position.
+    pub fn build_node(
+        &mut self,
+        document: &Document,
+        page: NodeId,
+        node: NodeId,
+        viewport: Viewport,
+        background: Color,
+        text_engine: &mut TextEngine,
+    ) -> Result<FrameScene, RenderError> {
+        viewport.pixel_size()?;
+        document
+            .get(page)
+            .filter(|node| document.is_page(page) && node.kind.is_page())
+            .ok_or(RenderError::PageNotFound(page))?;
+        if document.get(node).is_none() || document.page_of(node) != Some(page) {
+            return Err(RenderError::NodeNotFound(node));
+        }
+        let absolute = document
+            .absolute_transform(node)
+            .ok_or(RenderError::NodeNotFound(node))?;
+        let ops_capacity = self.ops_capacity;
+        let fonts_capacity = self.fonts_capacity;
+        let images_capacity = self.images_capacity;
+        let visited_capacity = self.visited_capacity;
+        let document_assets = collect_document_image_assets(document, page);
+        let Self {
+            font_cache,
+            image_cache,
+            ..
+        } = self;
+        let mut walker = Walker {
+            document,
+            text_engine,
+            font_cache,
+            image_cache,
+            document_assets: &document_assets,
+            used_fonts: HashMap::with_capacity(fonts_capacity),
+            used_images: HashMap::with_capacity(images_capacity),
+            visited: HashSet::with_capacity(visited_capacity),
+            ignore_root_visibility: true,
+        };
+        let mut ops = Vec::with_capacity(ops_capacity);
+        walker.visit_node(
+            node,
+            Affine2D::IDENTITY,
+            None,
+            &[],
+            1.0,
+            0.0,
+            0,
+            Some(absolute),
+            None,
+            &mut ops,
+        );
+        let Walker {
+            used_fonts,
+            used_images,
+            visited,
+            ..
+        } = walker;
+        self.ops_capacity = ops.capacity();
+        self.fonts_capacity = used_fonts.capacity();
+        self.images_capacity = used_images.capacity();
+        self.visited_capacity = visited.capacity();
+        let mut scene = FrameScene::new(viewport, sanitize_color(background));
+        scene.ops = ops;
+        scene.fonts = used_fonts;
+        scene.images = used_images;
         Ok(scene)
     }
 }
@@ -131,11 +223,12 @@ struct Walker<'a> {
     document: &'a Document,
     text_engine: &'a mut TextEngine,
     font_cache: &'a mut HashMap<FontKey, Arc<[u8]>>,
-    image_cache: &'a mut HashMap<String, Option<Arc<DecodedImage>>>,
+    image_cache: &'a mut HashMap<String, Option<Arc<RgbaImage>>>,
     document_assets: &'a HashMap<String, String>,
     used_fonts: HashMap<FontKey, Arc<[u8]>>,
-    used_images: HashMap<String, Arc<DecodedImage>>,
+    used_images: HashMap<String, Arc<RgbaImage>>,
     visited: HashSet<NodeId>,
+    ignore_root_visibility: bool,
 }
 
 impl Walker<'_> {
@@ -175,6 +268,7 @@ impl Walker<'_> {
                     parent_layer_blur,
                     depth,
                     None,
+                    None,
                     out,
                 );
                 index += 1;
@@ -208,6 +302,7 @@ impl Walker<'_> {
                     parent_opacity,
                     parent_layer_blur,
                     depth,
+                    None,
                     Some(mode),
                     &mut masks,
                 );
@@ -222,6 +317,7 @@ impl Walker<'_> {
                     parent_opacity,
                     parent_layer_blur,
                     depth,
+                    None,
                     None,
                     &mut masked,
                 );
@@ -252,6 +348,7 @@ impl Walker<'_> {
         parent_opacity: f32,
         parent_layer_blur: f32,
         depth: u32,
+        transform_override: Option<open_pencil_graph::Transform>,
         mask_mode: Option<MaskType>,
         out: &mut Vec<DrawOp>,
     ) {
@@ -261,10 +358,10 @@ impl Walker<'_> {
         let Some(node) = self.document.get(id) else {
             return;
         };
-        if !node.visible {
+        if !(node.visible || (self.ignore_root_visibility && depth == 0)) {
             return;
         }
-        let transform = &node.transform;
+        let transform = &transform_override.as_ref().unwrap_or(&node.transform);
         if !transform.is_valid() {
             return;
         }
@@ -532,16 +629,20 @@ impl Walker<'_> {
         let decoded = if let Some(cached) = self.image_cache.get(reference) {
             cached.clone()
         } else {
-            let decoded = decode_image_reference(reference, self.document_assets)
-                .ok()
-                .and_then(|image| DecodedImage::from_rgba(&image).ok())
-                .map(Arc::new);
+            let decoded = self.load_image(reference).map(Arc::new);
             self.image_cache.insert(reference.clone(), decoded.clone());
             decoded
         };
         if let Some(image) = decoded {
             self.used_images.insert(reference.clone(), image);
         }
+    }
+
+    fn load_image(&self, reference: &str) -> Option<RgbaImage> {
+        if let Some(bytes) = self.document.image(reference) {
+            return decode_image_bytes(bytes).ok();
+        }
+        decode_image_reference(reference, self.document_assets).ok()
     }
 
     #[expect(
@@ -655,7 +756,7 @@ impl Walker<'_> {
             VerticalAlign::Center => (height - layout.height) * 0.5,
             VerticalAlign::Bottom => height - layout.height,
         };
-        let mut runs = Vec::new();
+        let mut runs = Vec::with_capacity(layout.line_count().max(1));
         for run in layout.glyph_runs() {
             if run.glyphs.is_empty() && !run.underline && !run.strikethrough {
                 continue;

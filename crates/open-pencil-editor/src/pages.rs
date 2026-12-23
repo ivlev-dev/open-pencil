@@ -74,7 +74,7 @@ impl Editor {
         {
             self.state.current_page = self.document.default_page();
         }
-        let selection = self.state.selection.clone();
+        let selection = std::mem::take(&mut self.state.selection);
         self.state.selection = self.sanitize_selection(selection);
         self.finish_edit(&before, changes, "Delete page", None);
         Ok(deleted)

@@ -366,6 +366,14 @@ impl LibraryCore {
         ))
     }
 
+    /// Serializes a document for export in an explicit format.
+    pub fn export_document_data(
+        document: &Document,
+        format: DocumentFormat,
+    ) -> Result<Vec<u8>, AppError> {
+        Ok(IoRegistry::new().write_document_as(document, format)?)
+    }
+
     /// Serializes a document in the format matching the design kind and stores it atomically.
     pub fn save_document_data(
         &mut self,
@@ -382,7 +390,7 @@ impl LibraryCore {
         Ok(self.store.save_document(id, &bytes)?)
     }
 
-    /// Imports a `.fig`/`.jam`/`.deck` file into the selected (or default) project.
+    /// Imports a `.fig`/`.jam`/`.deck`/`.svg`/`.psd`/`.psb` file into the selected (or default) project.
     ///
     /// The file is bounded by the IO limits, parsed before any catalog record is created, and
     /// written back in canonical form through the store. A failed store write rolls back the
@@ -392,7 +400,7 @@ impl LibraryCore {
             AppError::Message(
                 i18n::t(
                     self.locale,
-                    "Unsupported file type. Choose a .fig, .jam, or .deck design file.",
+                    "Unsupported file type. Choose a .fig, .jam, .deck, .svg, or .psd design file.",
                 )
                 .to_owned(),
             )
@@ -401,7 +409,7 @@ impl LibraryCore {
             let extension = format.extension().to_owned();
             return Err(AppError::Message(i18n::format(
                 self.locale,
-                "Unsupported file type .{0}. Choose a .fig, .jam, or .deck design file.",
+                "Unsupported file type .{0}. Choose a .fig, .jam, .deck, .svg, or .psd design file.",
                 &[&extension],
             )));
         }
@@ -427,17 +435,12 @@ impl LibraryCore {
             .map(str::trim)
             .filter(|stem| !stem.is_empty())
             .unwrap_or_else(|| i18n::t(self.locale, "Imported design"));
-        let name: String = raw_name.chars().take(255).collect();
+        let mut name = String::with_capacity(raw_name.len().min(255));
+        name.extend(raw_name.chars().take(255));
         let target = self.resolve_design_target()?;
-        let design = self.store.catalog().create_design(target, &name, kind)?;
         let target_format = DocumentFormat::from_document_kind(document.kind());
-        let canonical = match registry.write_document_as(&document, target_format) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                drop_result(self.store.catalog().delete_design(design.id));
-                return Err(error.into());
-            }
-        };
+        let canonical = registry.write_document_as(&document, target_format)?;
+        let design = self.store.catalog().create_design(target, &name, kind)?;
         match self.store.save_document(design.id, &canonical) {
             Ok(saved) => Ok(saved),
             Err(error) => {
@@ -537,30 +540,44 @@ impl LibraryCore {
 
     /// Builds the presentation snapshot for the current state.
     pub fn snapshot(&self) -> Result<LibrarySnapshot, AppError> {
+        struct ProjectMeta<'a> {
+            name: &'a str,
+            count: usize,
+        }
+
         let now = model::now_millis();
         let catalog = self.store.catalog();
         let all_projects = catalog.list_projects_sorted(ProjectSort::Name, false)?;
 
-        let mut counts: HashMap<ProjectId, usize> = HashMap::new();
-        let mut project_names: HashMap<ProjectId, String> = HashMap::new();
+        let mut meta: HashMap<ProjectId, ProjectMeta<'_>> =
+            HashMap::with_capacity(all_projects.len());
         for project in &all_projects {
-            project_names.insert(project.id, project.name.clone());
-            counts.insert(project.id, catalog.list_designs(project.id)?.len());
+            let count = catalog.list_designs(project.id)?.len();
+            meta.insert(
+                project.id,
+                ProjectMeta {
+                    name: project.name.as_str(),
+                    count,
+                },
+            );
         }
 
-        let effective_section = self.section.filter(|id| project_names.contains_key(id));
-        let needle = self.search.trim().to_owned();
-        let search_active = !needle.is_empty();
+        let effective_section = self.section.filter(|id| meta.contains_key(id));
+        let needle = self.search.trim();
+        let search_lower = (!needle.is_empty()).then(|| needle.to_lowercase());
+        let search_active = search_lower.is_some();
 
         let projects = all_projects
             .iter()
             .filter(|project| {
-                !search_active || project.name.to_lowercase().contains(&needle.to_lowercase())
+                search_lower
+                    .as_deref()
+                    .is_none_or(|lower| name_matches_lowercase(&project.name, lower))
             })
             .map(|project| ProjectRow {
                 id: project.id,
                 name: project.name.clone(),
-                count: counts.get(&project.id).copied().unwrap_or_default(),
+                count: meta.get(&project.id).map_or(0, |meta| meta.count),
                 updated_label: model::format_relative_time(self.locale, project.updated_at, now),
                 active: effective_section == Some(project.id),
             })
@@ -571,7 +588,7 @@ impl LibraryCore {
             .map(|project| ProjectRow {
                 id: project.id,
                 name: project.name.clone(),
-                count: counts.get(&project.id).copied().unwrap_or_default(),
+                count: meta.get(&project.id).map_or(0, |meta| meta.count),
                 updated_label: model::format_relative_time(self.locale, project.updated_at, now),
                 active: false,
             })
@@ -585,7 +602,7 @@ impl LibraryCore {
             },
             kind: self.kind_filter.kind(),
             search: if search_active {
-                Some(needle.clone())
+                Some(needle.to_owned())
             } else {
                 None
             },
@@ -605,10 +622,10 @@ impl LibraryCore {
                 name: design.name,
                 kind: design.kind,
                 project_id: design.project_id,
-                project_name: project_names
-                    .get(&design.project_id)
-                    .cloned()
-                    .unwrap_or_else(|| i18n::t(self.locale, "Unknown project").to_owned()),
+                project_name: meta.get(&design.project_id).map_or_else(
+                    || i18n::t(self.locale, "Unknown project").to_owned(),
+                    |meta| meta.name.to_owned(),
+                ),
                 updated_label: model::format_relative_time(self.locale, design.updated_at, now),
                 size_label: model::format_size(design.size),
                 active: self.editor_design == Some(design.id),
@@ -621,10 +638,10 @@ impl LibraryCore {
                 project_id: design.project_id,
                 name: design.name,
                 kind: design.kind,
-                project_name: project_names
-                    .get(&design.project_id)
-                    .cloned()
-                    .unwrap_or_else(|| i18n::t(self.locale, "Unknown project").to_owned()),
+                project_name: meta.get(&design.project_id).map_or_else(
+                    || i18n::t(self.locale, "Unknown project").to_owned(),
+                    |meta| meta.name.to_owned(),
+                ),
             }),
             None => None,
         };
@@ -633,15 +650,15 @@ impl LibraryCore {
         let count = design_rows.len().to_string();
         let sort_label = model::sort_label(locale, self.sort);
         let selected_project_name =
-            effective_section.and_then(|id| project_names.get(&id).cloned());
+            effective_section.and_then(|id| meta.get(&id).map(|meta| meta.name.to_owned()));
         let (section_title, section_subtitle) = if search_active {
             (
                 i18n::t(locale, "Search results").to_owned(),
-                i18n::format(locale, "{0} matching “{1}”", &[&count, &needle]),
+                i18n::format(locale, "{0} matching “{1}”", &[&count, needle]),
             )
-        } else if let Some(name) = &selected_project_name {
+        } else if let Some(name) = selected_project_name {
             (
-                name.clone(),
+                name,
                 if design_rows.is_empty() {
                     i18n::t(locale, "No designs in this project yet").to_owned()
                 } else {
@@ -699,6 +716,20 @@ impl LibraryCore {
         let _removed = self.store.catalog().remove_setting(key)?;
         Ok(())
     }
+}
+
+fn name_matches_lowercase(name: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if lower_needle.is_ascii() && name.is_ascii() {
+        let haystack = name.as_bytes();
+        let needle = lower_needle.as_bytes();
+        return haystack
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle));
+    }
+    name.to_lowercase().contains(lower_needle)
 }
 
 /// Maps a catalog design kind to the graph document kind.
@@ -989,6 +1020,84 @@ mod tests {
     }
 
     #[test]
+    fn import_psd_creates_design_with_image_assets_and_exports_psd() {
+        use open_pencil_graph::{Color, NodeKind, Paint, Transform};
+
+        let (_library_dir, mut core) = open_core();
+        let input_dir = tempfile::tempdir().unwrap();
+        let mut document = Document::new_named(GraphDocumentKind::Design, "PSD source");
+        let page = document.default_page().unwrap();
+        let frame = document
+            .create_node(Some(page), NodeKind::Frame, "Canvas")
+            .unwrap()
+            .0;
+        document
+            .set_transform(frame, Transform::new(0.0, 0.0, 64.0, 48.0))
+            .unwrap();
+        document.set_clip_content(frame, true).unwrap();
+        let card = document
+            .create_node(Some(frame), NodeKind::Rectangle, "Card")
+            .unwrap()
+            .0;
+        document
+            .set_transform(card, Transform::new(8.0, 8.0, 32.0, 24.0))
+            .unwrap();
+        document
+            .set_fills(card, vec![Paint::solid(Color::from_rgb8(30, 80, 200))])
+            .unwrap();
+
+        let psd = LibraryCore::export_document_data(&document, DocumentFormat::Psd).unwrap();
+        assert!(psd.starts_with(b"8BPS"));
+        let psd_document = open_pencil_io::read_document(&psd).unwrap();
+        assert_eq!(psd_document.kind(), GraphDocumentKind::Design);
+        assert!(psd_document.images().next().is_some());
+
+        let psd_path = input_dir.path().join("sample.psd");
+        std::fs::write(&psd_path, &psd).unwrap();
+        let design = core.import_document(&psd_path).unwrap();
+        assert_eq!(design.name, "sample");
+        assert_eq!(design.kind, DesignKind::Design);
+        let snapshot = core.snapshot().unwrap();
+        assert_eq!(snapshot.designs.len(), 1);
+        assert_eq!(snapshot.designs[0].id, design.id);
+
+        let loaded = core.load_document_for_editor(design.id).unwrap();
+        assert_eq!(loaded.kind(), GraphDocumentKind::Design);
+        assert!(loaded.node_count() > 1);
+        assert!(loaded.nodes().any(|node| node.name.as_str() == "Card"));
+        assert!(loaded.images().next().is_some());
+
+        let stored = core.store().load_document(design.id).unwrap();
+        assert_eq!(DocumentFormat::detect(&stored), DocumentFormat::Fig);
+        let reread = open_pencil_io::read_document(&stored).unwrap();
+        assert_eq!(
+            reread
+                .images()
+                .map(|(key, bytes)| (key.to_owned(), bytes.to_vec()))
+                .collect::<Vec<_>>(),
+            loaded
+                .images()
+                .map(|(key, bytes)| (key.to_owned(), bytes.to_vec()))
+                .collect::<Vec<_>>()
+        );
+        let stored_card = reread
+            .nodes()
+            .find(|node| node.name.as_str() == "Card")
+            .expect("Card layer survives");
+        assert!(stored_card.fills.iter().any(|paint| matches!(
+            &paint.kind,
+            open_pencil_graph::PaintKind::Image(image)
+                if reread.image(image.image_ref.as_str()).is_some()
+        )));
+
+        let psb_path = input_dir.path().join("other.psb");
+        std::fs::write(&psb_path, &psd).unwrap();
+        let psb_design = core.import_document(&psb_path).unwrap();
+        assert_eq!(psb_design.name, "other");
+        assert_eq!(psb_design.kind, DesignKind::Design);
+    }
+
+    #[test]
     fn save_reload_and_import_errors_are_user_facing() {
         let (_dir, mut core) = open_core();
         let project = core.create_project("Errors").unwrap();
@@ -1010,6 +1119,16 @@ mod tests {
             .import_document(Path::new("/definitely/missing/file.fig"))
             .unwrap_err();
         assert!(err.user_message().contains("Could not open"));
+    }
+
+    #[test]
+    fn project_name_matching_preserves_case_insensitive_search() {
+        assert!(name_matches_lowercase("Product Design", "design"));
+        assert!(name_matches_lowercase("PRODUCT", "product"));
+        assert!(!name_matches_lowercase("Product", "board"));
+        assert!(name_matches_lowercase("Über", "über"));
+        assert!(name_matches_lowercase("\u{212A}elvin", "kelvin"));
+        assert!(name_matches_lowercase("Product", ""));
     }
 
     #[test]

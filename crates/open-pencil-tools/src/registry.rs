@@ -402,12 +402,13 @@ pub(crate) fn parse_args<T: DeserializeOwned>(
     tool: &str,
     arguments: &Value,
 ) -> Result<T, ToolError> {
-    let owned = if arguments.is_null() {
-        Value::Object(Map::new())
+    let result = if arguments.is_null() {
+        let empty = Value::Object(Map::new());
+        T::deserialize(&empty)
     } else {
-        arguments.clone()
+        T::deserialize(arguments)
     };
-    serde_json::from_value(owned).map_err(|error| ToolError::InvalidArguments {
+    result.map_err(|error| ToolError::InvalidArguments {
         tool: tool.to_owned(),
         message: error.to_string(),
     })

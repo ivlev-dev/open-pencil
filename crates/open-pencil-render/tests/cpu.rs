@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Instant;
 
     use base64::Engine as _;
@@ -14,7 +15,7 @@ mod tests {
     use open_pencil_render::{
         CpuRenderer, MAX_IMAGE_BYTES, RenderError, RgbaImage, SceneBuilder, Viewport,
         decode_image_bytes, decode_image_data_url, decode_image_ref, render_cpu,
-        render_cpu_with_engine, render_scene_cpu,
+        render_cpu_with_engine, render_node_cpu, render_scene_cpu,
     };
 
     const INTER: &[u8] = include_bytes!("../../../packages/core/assets/Inter-SemiBold.ttf");
@@ -75,6 +76,16 @@ mod tests {
 
     fn assert_pixel(image: &RgbaImage, x: u32, y: u32, expected: [u8; 4]) {
         assert_pixel_near(image, x, y, expected, 0);
+    }
+
+    fn checker_png() -> Vec<u8> {
+        let pixels = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ];
+        RgbaImage::from_pixels(2, 2, pixels)
+            .unwrap()
+            .to_png()
+            .unwrap()
     }
 
     #[expect(
@@ -886,6 +897,266 @@ mod tests {
             WHITE,
         );
         assert!(matches!(huge, Err(RenderError::InvalidViewport(_))));
+    }
+
+    #[test]
+    fn renders_image_fill_fit_tile_and_opacity() {
+        let (mut doc, page) = document();
+        doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+
+        add_image_rect(
+            &mut doc,
+            page,
+            10.0,
+            10.0,
+            42.0,
+            42.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        let fill = render_cpu(&doc, page, Viewport::from_origin(60.0, 60.0, 1.0), WHITE).unwrap();
+        assert_pixel_near(&fill, 20, 20, [255, 0, 0, 255], 4);
+        assert_pixel_near(&fill, 41, 20, [0, 255, 0, 255], 4);
+        assert_pixel_near(&fill, 20, 41, [0, 0, 255, 255], 4);
+        assert_pixel_near(&fill, 41, 41, [255, 255, 0, 255], 4);
+        assert_pixel(&fill, 5, 5, [255, 255, 255, 255]);
+        assert_pixel(&fill, 55, 55, [255, 255, 255, 255]);
+
+        let (mut fit_doc, fit_page) = document();
+        fit_doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_image_rect(
+            &mut fit_doc,
+            fit_page,
+            10.0,
+            10.0,
+            82.0,
+            42.0,
+            "checker",
+            ImageScaleMode::Fit,
+        );
+        let fit = render_cpu(
+            &fit_doc,
+            fit_page,
+            Viewport::from_origin(100.0, 60.0, 1.0),
+            WHITE,
+        )
+        .unwrap();
+        assert_pixel(&fit, 20, 20, [255, 255, 255, 255]);
+        assert_pixel(&fit, 80, 20, [255, 255, 255, 255]);
+        assert_pixel_near(&fit, 40, 20, [255, 0, 0, 255], 4);
+        assert_pixel_near(&fit, 61, 20, [0, 255, 0, 255], 4);
+        assert_pixel_near(&fit, 40, 41, [0, 0, 255, 255], 4);
+        assert_pixel_near(&fit, 61, 41, [255, 255, 0, 255], 4);
+
+        let (mut tile_doc, tile_page) = document();
+        tile_doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_image_rect(
+            &mut tile_doc,
+            tile_page,
+            10.0,
+            10.0,
+            8.0,
+            8.0,
+            "checker",
+            ImageScaleMode::Tile,
+        );
+        let tile = render_cpu(
+            &tile_doc,
+            tile_page,
+            Viewport::from_origin(30.0, 30.0, 1.0),
+            WHITE,
+        )
+        .unwrap();
+        assert_pixel(&tile, 10, 10, [255, 0, 0, 255]);
+        assert_pixel(&tile, 11, 10, [0, 255, 0, 255]);
+        assert_pixel(&tile, 12, 10, [255, 0, 0, 255]);
+        assert_pixel(&tile, 10, 11, [0, 0, 255, 255]);
+        assert_pixel(&tile, 11, 11, [255, 255, 0, 255]);
+
+        let (mut crop_doc, crop_page) = document();
+        crop_doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_image_rect(
+            &mut crop_doc,
+            crop_page,
+            10.0,
+            10.0,
+            82.0,
+            18.0,
+            "checker",
+            ImageScaleMode::Crop,
+        );
+        let crop = render_cpu(
+            &crop_doc,
+            crop_page,
+            Viewport::from_origin(100.0, 40.0, 1.0),
+            WHITE,
+        )
+        .unwrap();
+        assert_pixel_near(&crop, 30, 14, [255, 0, 0, 255], 4);
+        assert_pixel_near(&crop, 71, 14, [0, 255, 0, 255], 4);
+        assert_pixel_near(&crop, 30, 23, [0, 0, 255, 255], 4);
+        assert_pixel_near(&crop, 71, 23, [255, 255, 0, 255], 4);
+
+        let (mut opacity_doc, opacity_page) = document();
+        opacity_doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        let faded = add_image_rect(
+            &mut opacity_doc,
+            opacity_page,
+            10.0,
+            10.0,
+            42.0,
+            42.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        opacity_doc.set_opacity(faded, 0.5).unwrap();
+        let faded_image = render_cpu(
+            &opacity_doc,
+            opacity_page,
+            Viewport::from_origin(60.0, 60.0, 1.0),
+            WHITE,
+        )
+        .unwrap();
+        assert_pixel_near(&faded_image, 20, 20, [255, 128, 128, 255], 4);
+    }
+
+    #[test]
+    fn document_missing_and_broken_images_render_placeholder() {
+        let (mut doc, page) = document();
+        add_image_rect(
+            &mut doc,
+            page,
+            10.0,
+            10.0,
+            20.0,
+            20.0,
+            "missing",
+            ImageScaleMode::Fill,
+        );
+        doc.insert_image("broken", Arc::<[u8]>::from(b"not a png".as_slice()));
+        add_image_rect(
+            &mut doc,
+            page,
+            40.0,
+            10.0,
+            20.0,
+            20.0,
+            "broken",
+            ImageScaleMode::Fill,
+        );
+        let image = render_cpu(&doc, page, Viewport::from_origin(80.0, 50.0, 1.0), WHITE).unwrap();
+        assert_pixel_near(&image, 20, 20, [209, 209, 209, 255], 2);
+        assert_pixel_near(&image, 50, 20, [209, 209, 209, 255], 2);
+        let mut renderer = CpuRenderer::new_without_system_fonts();
+        let scene = renderer
+            .build_scene(&doc, page, Viewport::from_origin(80.0, 50.0, 1.0), WHITE)
+            .unwrap();
+        assert!(scene.images.is_empty());
+    }
+
+    #[test]
+    fn renders_single_image_node_in_isolation() {
+        let (mut doc, page) = document();
+        doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_rect(&mut doc, page, 0.0, 0.0, 20.0, 20.0, RED);
+        let image_node = add_image_rect(
+            &mut doc,
+            page,
+            20.0,
+            0.0,
+            22.0,
+            22.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        let image = render_node_cpu(
+            &doc,
+            page,
+            image_node,
+            Viewport::from_origin(42.0, 22.0, 1.0),
+            WHITE,
+        )
+        .unwrap();
+        assert_pixel(&image, 5, 5, [255, 255, 255, 255]);
+        assert_pixel_near(&image, 25, 5, [255, 0, 0, 255], 4);
+        assert_pixel_near(&image, 36, 5, [0, 255, 0, 255], 4);
+        assert_pixel_near(&image, 25, 16, [0, 0, 255, 255], 4);
+        assert_pixel_near(&image, 36, 16, [255, 255, 0, 255], 4);
+    }
+
+    #[test]
+    fn reusable_renderer_caches_across_frames_without_changing_pixels() {
+        let mut renderer = CpuRenderer::new_without_system_fonts();
+        let families = renderer
+            .text_engine_mut()
+            .register_font_bytes(INTER, None)
+            .unwrap();
+        let family = families
+            .iter()
+            .find(|family| !family.name.is_empty())
+            .map(|family| family.name.clone())
+            .unwrap();
+        let (mut doc, page) = document();
+        doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        let frame = add_node(
+            &mut doc,
+            page,
+            NodeKind::Frame,
+            "Clip",
+            Transform::new(4.0, 4.0, 120.0, 90.0),
+        );
+        doc.set_clip_content(frame, true).unwrap();
+        add_image_rect(
+            &mut doc,
+            frame,
+            0.0,
+            0.0,
+            80.0,
+            80.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        add_rect(&mut doc, frame, 10.0, 10.0, 30.0, 20.0, RED);
+        let text = add_node(
+            &mut doc,
+            page,
+            NodeKind::Text,
+            "Label",
+            Transform::new(12.0, 12.0, 180.0, 30.0),
+        );
+        doc.set_text(
+            text,
+            TextPayload {
+                content: "Cached Glyphs".into(),
+                font_family: family.into(),
+                font_size: 18.0,
+                font_weight: 400,
+                ..TextPayload::default()
+            },
+        )
+        .unwrap();
+        doc.set_fills(text, vec![Paint::solid(BLACK)]).unwrap();
+        let viewport = Viewport::from_origin(160.0, 110.0, 1.0);
+        let scene = renderer.build_scene(&doc, page, viewport, WHITE).unwrap();
+        let first = renderer.render_scene(&scene).unwrap();
+        let second = renderer.render_scene(&scene).unwrap();
+        assert_eq!(first, second);
+        let fresh = render_scene_cpu(&scene).unwrap();
+        assert_eq!(first, fresh);
+
+        let other_scene = renderer
+            .build_scene(
+                &doc,
+                page,
+                Viewport::from_origin(160.0, 110.0, 2.0),
+                Color::new(0.2, 0.4, 0.6, 1.0),
+            )
+            .unwrap();
+        let cached_other = renderer.render_scene(&other_scene).unwrap();
+        let fresh_other = render_scene_cpu(&other_scene).unwrap();
+        assert_eq!(cached_other, fresh_other);
+        let cached_back = renderer.render_scene(&scene).unwrap();
+        assert_eq!(first, cached_back);
     }
 
     #[test]

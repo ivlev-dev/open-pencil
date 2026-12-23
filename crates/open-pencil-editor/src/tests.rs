@@ -335,6 +335,48 @@ fn selection_commands() {
 }
 
 #[test]
+fn selection_sanitizes_duplicates_and_tracks_top_level_nodes() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let frame = editor.create_node(NodeKind::Frame).unwrap();
+    let child = editor
+        .create_node_in(frame, NodeKind::Rectangle, "Child")
+        .unwrap();
+    let standalone = editor.create_node(NodeKind::Ellipse).unwrap();
+    let sibling = editor
+        .create_node_in(frame, NodeKind::Rectangle, "Sibling")
+        .unwrap();
+
+    editor.select(&[frame, child, frame, child]).unwrap();
+    assert_eq!(editor.selection(), &[frame, child]);
+
+    let page = page(&editor);
+    let missing = NodeId::new(999, 1);
+    assert!(editor.select(&[child, missing]).is_err());
+    assert_eq!(editor.selection(), &[frame, child]);
+
+    editor.select(&[frame, child, sibling, standalone]).unwrap();
+    editor.move_selection_by(5.0, 7.0).unwrap();
+    assert_eq!(editor.document().get(frame).unwrap().transform.x, 5.0);
+    assert_eq!(editor.document().get(standalone).unwrap().transform.x, 5.0);
+    assert_eq!(editor.document().get(child).unwrap().transform.x, 0.0);
+    assert_eq!(editor.document().get(sibling).unwrap().transform.x, 0.0);
+    editor.undo().unwrap();
+
+    editor.select(&[frame, child, sibling]).unwrap();
+    let deleted = editor.delete_selection().unwrap();
+    assert_eq!(deleted, 3);
+    assert!(editor.selection().is_empty());
+    assert!(!editor.document().contains(frame));
+    assert!(editor.document().contains(standalone));
+    editor.undo().unwrap();
+    assert!(editor.document().contains(frame));
+    assert!(editor.document().contains(child));
+    assert_eq!(editor.document().parent(child), Some(frame));
+    assert_eq!(editor.document().children(page).unwrap().len(), 2);
+    editor.document().validate().unwrap();
+}
+
+#[test]
 fn group_and_ungroup_preserve_geometry_and_undo() {
     let mut editor = Editor::new(DocumentKind::Design);
     let a = editor.create_node(NodeKind::Rectangle).unwrap();
@@ -664,6 +706,7 @@ fn editor_snapshot_round_trip_json_and_postcard() {
 
     let snapshot = editor.snapshot();
     let json = editor.to_json().unwrap();
+    assert_eq!(json, serde_json::to_string(&snapshot).unwrap());
     let restored = Editor::from_json(&json).unwrap();
     assert_eq!(restored.snapshot(), snapshot);
     assert_eq!(restored.selection(), &[frame, rect]);
@@ -674,6 +717,7 @@ fn editor_snapshot_round_trip_json_and_postcard() {
     restored.document().validate().unwrap();
 
     let bytes = editor.to_postcard().unwrap();
+    assert_eq!(bytes, postcard::to_allocvec(&snapshot).unwrap());
     let restored = Editor::from_postcard(&bytes).unwrap();
     assert_eq!(restored.snapshot(), snapshot);
     restored.document().validate().unwrap();

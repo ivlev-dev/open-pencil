@@ -42,8 +42,7 @@ impl Actor {
             .await;
             return;
         }
-        let encoded_len = serde_json::to_vec(&params).map_or(usize::MAX, |bytes| bytes.len());
-        if encoded_len > MAX_ELICITATION_REQUEST_BYTES {
+        if json_exceeds_limit(&params, MAX_ELICITATION_REQUEST_BYTES) {
             self.reject_elicitation(
                 &rpc_id,
                 INVALID_PARAMS,
@@ -95,7 +94,7 @@ impl Actor {
             .await;
             return;
         }
-        let Some(session_id) = session_hint.clone() else {
+        let Some(session_id) = session_hint else {
             self.reject_elicitation(
                 &rpc_id,
                 INVALID_PARAMS,
@@ -378,8 +377,7 @@ impl Actor {
             .await;
             return;
         }
-        let encoded_len = serde_json::to_vec(&params).map_or(usize::MAX, |bytes| bytes.len());
-        if encoded_len > self.config.max_message_bytes {
+        if json_exceeds_limit(&params, self.config.max_message_bytes) {
             self.reject_permission(
                 &rpc_id,
                 INVALID_PARAMS,
@@ -405,7 +403,7 @@ impl Actor {
             .await;
             return;
         };
-        let Some(session_id) = session_hint.clone() else {
+        let Some(session_id) = session_hint else {
             self.reject_permission(
                 &rpc_id,
                 INVALID_PARAMS,
@@ -472,7 +470,7 @@ impl Actor {
             .await;
             return;
         };
-        let tool_call_id = match tool_hint.clone() {
+        let tool_call_id = match tool_hint {
             Some(id) => id,
             None => {
                 self.reject_permission(

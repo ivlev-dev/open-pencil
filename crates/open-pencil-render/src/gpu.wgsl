@@ -168,7 +168,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
   }
 
   var color = in.color0;
-  if shape_kind != 2 && paint_kind == 1 {
+  if shape_kind != 2 && paint_kind == 3 {
+    let norm = in.local_pos / max(in.half * 2.0, vec2<f32>(0.0001)) + vec2<f32>(0.5);
+    let uv = in.uv_rect.xy + norm * in.uv_rect.zw;
+    let sampled = textureSample(atlas_texture, atlas_sampler, uv);
+    if option == 1 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+      color = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    } else {
+      color = sampled;
+    }
+  } else if shape_kind != 2 && paint_kind == 1 {
     let delta = in.grad.zw;
     let denominator = max(dot(delta, delta), 0.000001);
     let t = clamp(dot(in.local_pos - in.grad.xy, delta) / denominator, 0.0, 1.0);

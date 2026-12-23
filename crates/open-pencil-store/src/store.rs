@@ -125,7 +125,7 @@ impl Store {
         let pending = PendingWrite {
             design_id,
             project_id: design.project_id,
-            temp_path: temp_relative.clone(),
+            temp_path: temp_relative,
             final_path: design.file_path.clone(),
             new_hash: new_hash.clone(),
             new_size,
@@ -135,28 +135,31 @@ impl Store {
         };
         self.catalog.put_pending_write(&pending)?;
 
-        let staged = match self.files.write_staged_at(&temp_relative, bytes) {
+        let staged = match self
+            .files
+            .write_staged_at_with_hash(&pending.temp_path, bytes, new_hash)
+        {
             Ok(staged) => staged,
             Err(err) => {
                 ignore_cleanup(self.catalog.clear_pending_write(design_id));
                 return Err(err);
             }
         };
-        let fingerprint = match self.files.promote_staged(&staged, &design.file_path) {
+        let fingerprint = match self.files.promote_staged(&staged, &pending.final_path) {
             Ok(fingerprint) => fingerprint,
             Err(err) => {
                 let final_matches = self
                     .files
-                    .exists(&design.file_path)
+                    .exists(&pending.final_path)
                     .and_then(|exists| {
                         if exists {
-                            self.files.hash_file(&design.file_path)
+                            self.files.hash_file(&pending.final_path)
                         } else {
                             Ok(String::new())
                         }
                     })
-                    .is_ok_and(|hash| hash == new_hash);
-                ignore_cleanup(self.files.discard_staged(&temp_relative));
+                    .is_ok_and(|hash| hash == staged.fingerprint.content_hash);
+                ignore_cleanup(self.files.discard_staged(&pending.temp_path));
                 if !final_matches {
                     ignore_cleanup(self.catalog.clear_pending_write(design_id));
                 }

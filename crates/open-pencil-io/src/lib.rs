@@ -2,10 +2,10 @@
 //!
 //! Supports the `.fig`, `.jam`, and `.deck` archive family over `open-pencil-graph::Document`,
 //! the `open-pencil-fig` Kiwi/archive codec, `.pen` JSON import, `.sketch` archive import,
-//! HTML/CSS/Tailwind/JSX import and export, SVG import and export, draw.io
-//! `.drawio`/`.dio`/`.drawio.png`/`.drawio.svg` import and export, and Mermaid `.mmd`/`.mermaid`
-//! flowchart and sequence diagram import. Every other format is recognized by extension or magic
-//! and rejected with [`IoError::UnsupportedFormat`].
+//! HTML/CSS/Tailwind/JSX import and export, SVG import and export, PSD/PSB import and export,
+//! draw.io `.drawio`/`.dio`/`.drawio.png`/`.drawio.svg` import and export, and Mermaid
+//! `.mmd`/`.mermaid` flowchart and sequence diagram import. Every other format is recognized by
+//! extension or magic and rejected with [`IoError::UnsupportedFormat`].
 //!
 //! The public surface is built around [`IORegistry`] plus free functions for the common cases:
 //!
@@ -31,6 +31,7 @@ mod mermaid;
 mod pdf;
 mod pen;
 mod pptx;
+mod psd;
 mod sketch;
 mod spec;
 mod svg;
@@ -74,6 +75,9 @@ pub use lottie::{
 };
 pub use pdf::{PdfExportOptions, PdfPageSelector, export_pdf, export_pdf_with_limits};
 pub use pptx::{export_pptx, export_pptx_with_limits};
+pub use psd::{
+    PsdCompression, PsdExportOptions, PsdPageSelector, export_psd, export_psd_with_limits,
+};
 pub use spec::{
     DesignMarkdown, DesignTokenSections, MarkdownBlock, SPEC_BUNDLE_ARCHIVE_FORMAT,
     SPEC_BUNDLE_FORMAT, SpecBundle, SpecBundleArchive, SpecBundleRow, SpecBundleTable,
@@ -334,6 +338,9 @@ pub fn write_document_as_with_limits(
     if format == DocumentFormat::Pptx {
         return pptx::export_pptx_with_limits(document, limits);
     }
+    if format == DocumentFormat::Psd {
+        return psd::export_psd_with_limits(document, &PsdExportOptions::default(), limits);
+    }
     if format == DocumentFormat::Lottie {
         return lottie::write_lottie(document, limits);
     }
@@ -510,6 +517,9 @@ fn read_archive_bytes(
 ) -> Result<Document, IoError> {
     if format == DocumentFormat::Svg {
         return svg::read_svg(bytes, limits);
+    }
+    if format == DocumentFormat::Psd {
+        return psd::read_psd(bytes, limits);
     }
     if format == DocumentFormat::Pen {
         return pen::read_pen(bytes, limits);

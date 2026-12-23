@@ -1,8 +1,10 @@
 //! UI-facing view models produced from the store and formatted for presentation.
 
+use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, UnixMillis};
+use slint::SharedString;
 
 use crate::i18n::{self, Locale};
 
@@ -183,6 +185,89 @@ pub fn now_millis() -> UnixMillis {
         })
 }
 
+struct StackString {
+    bytes: [u8; 128],
+    len: usize,
+}
+
+impl StackString {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; 128],
+            len: 0,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len]).unwrap_or_default()
+    }
+}
+
+impl fmt::Write for StackString {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self
+            .len
+            .checked_add(text.len())
+            .filter(|end| *end <= self.bytes.len())
+            .ok_or(fmt::Error)?;
+        self.bytes[self.len..end].copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+pub(crate) fn shared_fmt(
+    mut write: impl FnMut(&mut dyn fmt::Write) -> fmt::Result,
+) -> SharedString {
+    let mut buffer = StackString::new();
+    if write(&mut buffer).is_ok() {
+        return SharedString::from(buffer.as_str());
+    }
+    let mut fallback = String::new();
+    let _ = write(&mut fallback);
+    SharedString::from(fallback.as_str())
+}
+
+pub(crate) fn shared_display(value: impl fmt::Display) -> SharedString {
+    shared_fmt(|out| write!(out, "{value}"))
+}
+
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut digits = [0_u8; 20];
+    let mut index = digits.len();
+    loop {
+        index -= 1;
+        digits[index] = u8::try_from(value % 10).map_or(b'0', |digit| b'0' + digit);
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    if let Ok(text) = std::str::from_utf8(&digits[index..]) {
+        out.push_str(text);
+    }
+}
+
+fn push_padded_u64(out: &mut String, value: u64, width: usize) {
+    let mut digits = [0_u8; 20];
+    let mut index = digits.len();
+    let mut remaining = value;
+    loop {
+        index -= 1;
+        digits[index] = u8::try_from(remaining % 10).map_or(b'0', |digit| b'0' + digit);
+        remaining /= 10;
+        if remaining == 0 {
+            break;
+        }
+    }
+    for _ in 0..width.saturating_sub(digits.len() - index) {
+        out.push('0');
+    }
+    if let Ok(text) = std::str::from_utf8(&digits[index..]) {
+        out.push_str(text);
+    }
+}
+
 /// Formats a timestamp relative to `now` for recent dates, or as `YYYY-MM-DD` otherwise.
 pub fn format_relative_time(locale: Locale, timestamp: UnixMillis, now: UnixMillis) -> String {
     let elapsed = now.saturating_sub(timestamp);
@@ -210,7 +295,13 @@ pub fn format_date_utc(timestamp: UnixMillis) -> String {
     let seconds = timestamp / 1000;
     let days = i64::try_from(seconds / 86_400).unwrap_or(0);
     let (year, month, day) = civil_from_days(days);
-    format!("{year:04}-{month:02}-{day:02}")
+    let mut out = String::with_capacity(10);
+    push_padded_u64(&mut out, u64::try_from(year).unwrap_or(0), 4);
+    out.push('-');
+    push_padded_u64(&mut out, u64::from(month), 2);
+    out.push('-');
+    push_padded_u64(&mut out, u64::from(day), 2);
+    out
 }
 
 /// Converts days since the Unix epoch to a proleptic Gregorian `(year, month, day)`.
@@ -234,7 +325,10 @@ pub fn format_size(bytes: u64) -> String {
     const GIB: u64 = MIB * KIB;
 
     if bytes < KIB {
-        return format!("{bytes} B");
+        let mut out = String::with_capacity(16);
+        push_u64(&mut out, bytes);
+        out.push_str(" B");
+        return out;
     }
     let (divisor, unit) = if bytes < MIB {
         (KIB, "KB")
@@ -245,11 +339,17 @@ pub fn format_size(bytes: u64) -> String {
     };
     let whole = bytes / divisor;
     let fraction = (bytes % divisor) * 10 / divisor;
-    if fraction == 0 {
-        format!("{whole} {unit}")
-    } else {
-        format!("{whole}.{fraction} {unit}")
+    let mut out = String::with_capacity(16);
+    push_u64(&mut out, whole);
+    if fraction != 0 {
+        out.push('.');
+        out.push(char::from(
+            u8::try_from(fraction).map_or(b'0', |digit| b'0' + digit),
+        ));
     }
+    out.push(' ');
+    out.push_str(unit);
+    out
 }
 
 #[cfg(test)]
@@ -311,6 +411,18 @@ mod tests {
         assert_eq!(format_size(12_700), "12.4 KB");
         assert_eq!(format_size(5 * 1024 * 1024), "5 MB");
         assert_eq!(format_size(3 * 1024 * 1024 * 1024), "3 GB");
+    }
+
+    #[test]
+    fn shared_formatting_matches_string_outputs() {
+        assert_eq!(shared_display(42_u32).as_str(), "42");
+        assert_eq!(
+            shared_display(format_args!("{:.0}%", 125.0_f32)).as_str(),
+            "125%"
+        );
+        let long = "x".repeat(200);
+        let formatted = shared_fmt(|out| out.write_str(&long));
+        assert_eq!(formatted.as_str(), long);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Document archive import and export tools.
 
-use open_pencil_io::IoRegistry;
+use open_pencil_io::{IoRegistry, PsdExportOptions, export_psd_with_limits};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use crate::{ToolContext, ToolError};
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ImportDocumentArgs {
-    /// Input document path (`.fig`, `.jam`, `.deck`, or `.svg`).
+    /// Input document path (`.fig`, `.jam`, `.deck`, `.svg`, or `.psd`).
     pub path: String,
 }
 
@@ -26,7 +26,7 @@ pub struct ImportDocumentArgs {
 pub struct ExportDocumentArgs {
     /// Output document path.
     pub path: String,
-    /// Optional explicit format (`fig`, `jam`, `deck`, or `svg`); inferred from the path
+    /// Optional explicit format (`fig`, `jam`, `deck`, `svg`, or `psd`); inferred from the path
     /// otherwise.
     pub format: Option<String>,
 }
@@ -37,7 +37,7 @@ pub fn import_document_tool() -> ToolDef {
     ToolDef {
         info: make_info::<ImportDocumentArgs>(
             "import_document",
-            "Read a .fig/.jam/.deck/.svg document from an allowed path and replace the current document.",
+            "Read a .fig/.jam/.deck/.svg/.psd document from an allowed path and replace the current document.",
             ToolCategory::File,
             ToolPolicy::mutating().with_file_access(FileAccess::Read),
             output_object(
@@ -76,7 +76,7 @@ pub fn export_document_tool() -> ToolDef {
     ToolDef {
         info: make_info::<ExportDocumentArgs>(
             "export_document",
-            "Serialize the current document as .fig/.jam/.deck/.svg and write it to an allowed path.",
+            "Serialize the current document as .fig/.jam/.deck/.svg/.psd and write it to an allowed path.",
             ToolCategory::File,
             ToolPolicy::mutating().with_file_access(FileAccess::Write),
             output_object(
@@ -100,9 +100,25 @@ fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value
     let resolved = context.path_policy().resolve_write(&args.path)?;
     let limits = context.limits().io_limits.clone();
     let max_output_bytes = limits.max_output_bytes;
-    let registry = IoRegistry::with_limits(limits);
+    let psb = args
+        .format
+        .as_deref()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("psb"))
+        || path_ends_with_psb(&args.path);
     context.check_budget()?;
-    let bytes = registry.write_document_as(context.document(), format)?;
+    let bytes = if format == open_pencil_io::DocumentFormat::Psd && psb {
+        export_psd_with_limits(
+            context.document(),
+            &PsdExportOptions {
+                psb: true,
+                ..PsdExportOptions::default()
+            },
+            &limits,
+        )?
+    } else {
+        let registry = IoRegistry::with_limits(limits);
+        registry.write_document_as(context.document(), format)?
+    };
     context.check_budget()?;
     let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if actual > max_output_bytes {
@@ -122,4 +138,9 @@ fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value
         "kind": kind,
         "bytes": bytes.len(),
     }))
+}
+
+fn path_ends_with_psb(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".psb")
 }

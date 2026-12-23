@@ -206,8 +206,8 @@ impl Actor {
         let _ = reply.send(Ok(parsed));
     }
 
-    pub(super) async fn handle_session_update(&mut self, params: &Value) {
-        let (session_id, update) = match parse_session_notification(params) {
+    pub(super) async fn handle_session_update(&mut self, params: Value) {
+        let (session_id, update, tool_meta) = match parse_session_notification(params) {
             Ok(parsed) => parsed,
             Err(_) => {
                 self.emit_error("invalid session update".to_owned()).await;
@@ -239,11 +239,10 @@ impl Actor {
             self.child_sessions
                 .insert(child_id.clone(), session_id.clone());
         }
-        let raw_update = params.get("update").and_then(Value::as_object);
         match update {
             AcpUpdate::ToolCall { tool_call } => {
                 let finished = self
-                    .track_tool_call(&session_id, raw_update, &tool_call)
+                    .track_tool_call(&session_id, tool_meta.as_ref(), &tool_call)
                     .await;
                 self.emit(AcpEvent::Update {
                     session_id: session_id.clone(),
@@ -261,7 +260,7 @@ impl Actor {
             }
             AcpUpdate::ToolCallUpdate { tool_call } => {
                 let finished = self
-                    .track_tool_call(&session_id, raw_update, &tool_call)
+                    .track_tool_call(&session_id, tool_meta.as_ref(), &tool_call)
                     .await;
                 self.emit(AcpEvent::Update {
                     session_id: session_id.clone(),
@@ -330,20 +329,12 @@ impl Actor {
     pub(super) async fn track_tool_call(
         &mut self,
         session_id: &str,
-        raw_update: Option<&Map<String, Value>>,
+        raw_update: Option<&crate::update::ToolUpdateMeta>,
         tool_call: &ToolCallInfo,
     ) -> Option<String> {
-        let raw_name = raw_update
-            .and_then(|update| update.get("name"))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        let raw_title = raw_update
-            .and_then(|update| update.get("title"))
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        let status = raw_update
-            .and_then(|update| update.get("status"))
-            .and_then(Value::as_str);
+        let raw_name = raw_update.and_then(|update| update.name.as_deref());
+        let raw_title = raw_update.and_then(|update| update.title.as_deref());
+        let status = raw_update.and_then(|update| update.status.as_deref());
         let finished = matches!(status, Some("completed" | "failed"));
         let session = self.sessions.get_mut(session_id)?;
         let existing = session.active_tools.get(&tool_call.tool_call_id);

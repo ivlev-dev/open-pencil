@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Instant;
 
     use open_pencil_graph::{
-        Color, CornerRadii, DataValue, Document, DocumentKind, GradientStop, NodeId, NodeKind,
-        Paint, PaintKind, Point, TextPayload, Transform,
+        Color, CornerRadii, DataValue, Document, DocumentKind, GradientStop, ImageAdjustments,
+        ImagePaint, ImageScaleMode, NodeId, NodeKind, Paint, PaintKind, Point, TextPayload,
+        Transform,
     };
     use open_pencil_render::{
         CpuRenderer, GpuRenderer, GpuSurface, RenderError, RgbaImage, Viewport,
@@ -340,6 +342,53 @@ mod tests {
         );
     }
 
+    fn checker_png() -> Vec<u8> {
+        let pixels = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+        ];
+        RgbaImage::from_pixels(2, 2, pixels)
+            .unwrap()
+            .to_png()
+            .unwrap()
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "image test helper takes explicit rectangle geometry"
+    )]
+    fn add_image_rect(
+        doc: &mut Document,
+        parent: NodeId,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        reference: &str,
+        scale_mode: ImageScaleMode,
+    ) -> NodeId {
+        let id = add_node(
+            doc,
+            parent,
+            NodeKind::Rectangle,
+            "Image",
+            Transform::new(x, y, width, height),
+        );
+        doc.set_fills(
+            id,
+            vec![Paint {
+                kind: PaintKind::Image(ImagePaint {
+                    image_ref: reference.into(),
+                    scale_mode,
+                    adjustments: ImageAdjustments::IDENTITY,
+                }),
+                opacity: 1.0,
+                visible: true,
+            }],
+        )
+        .unwrap();
+        id
+    }
+
     fn build_scene(
         doc: &mut Document,
         page: NodeId,
@@ -504,5 +553,168 @@ mod tests {
         assert_eq!((scaled.width(), scaled.height()), (200, 200));
         pixel_near(&scaled, 100, 50, [255, 0, 0, 255], 6);
         pixel_near(&scaled, 60, 80, [255, 255, 255, 255], 4);
+    }
+
+    #[test]
+    fn gpu_reuses_atlas_textures_and_buffers_across_frames() {
+        let Some(mut renderer) =
+            headless_renderer("gpu_reuses_atlas_textures_and_buffers_across_frames")
+        else {
+            return;
+        };
+        let mut cpu = CpuRenderer::new_without_system_fonts();
+        let families = cpu
+            .text_engine_mut()
+            .register_font_bytes(INTER, None)
+            .unwrap();
+        let family = families
+            .iter()
+            .find(|family| !family.name.is_empty())
+            .map(|family| family.name.clone())
+            .unwrap();
+        let (mut doc, page) = document();
+        doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_image_rect(
+            &mut doc,
+            page,
+            0.0,
+            0.0,
+            40.0,
+            40.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        let text = add_node(
+            &mut doc,
+            page,
+            NodeKind::Text,
+            "Label",
+            Transform::new(4.0, 48.0, 120.0, 30.0),
+        );
+        doc.set_text(
+            text,
+            TextPayload {
+                content: "Hi".into(),
+                font_family: family.clone().into(),
+                font_size: 24.0,
+                font_weight: 400,
+                ..TextPayload::default()
+            },
+        )
+        .unwrap();
+        doc.set_fills(text, vec![Paint::solid(BLACK)]).unwrap();
+        let viewport = Viewport::from_origin(128.0, 88.0, 1.0);
+        let scene = build_scene_with_font(&mut doc, page, viewport, &family);
+        let first = renderer.render_to_rgba(&scene).unwrap();
+        let second = renderer.render_to_rgba(&scene).unwrap();
+        assert_eq!(first, second);
+
+        doc.set_text_content(text, "Hello world").unwrap();
+        let changed_scene = build_scene_with_font(&mut doc, page, viewport, &family);
+        let changed = renderer.render_to_rgba(&changed_scene).unwrap();
+        assert_ne!(first, changed);
+        let changed_again = renderer.render_to_rgba(&changed_scene).unwrap();
+        assert_eq!(changed, changed_again);
+        let changed_back = renderer.render_to_rgba(&scene).unwrap();
+        assert_eq!(first, changed_back);
+    }
+
+    #[test]
+    fn gpu_renders_image_paint_modes() {
+        let Some(mut renderer) = headless_renderer("gpu_renders_image_paint_modes") else {
+            return;
+        };
+        let (mut doc, page) = document();
+        doc.insert_image("checker", Arc::<[u8]>::from(checker_png()));
+        add_image_rect(
+            &mut doc,
+            page,
+            0.0,
+            0.0,
+            42.0,
+            42.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        add_image_rect(
+            &mut doc,
+            page,
+            50.0,
+            0.0,
+            82.0,
+            42.0,
+            "checker",
+            ImageScaleMode::Fit,
+        );
+        add_image_rect(
+            &mut doc,
+            page,
+            0.0,
+            50.0,
+            82.0,
+            18.0,
+            "checker",
+            ImageScaleMode::Crop,
+        );
+        add_image_rect(
+            &mut doc,
+            page,
+            10.0,
+            90.0,
+            8.0,
+            8.0,
+            "checker",
+            ImageScaleMode::Tile,
+        );
+        let faded = add_image_rect(
+            &mut doc,
+            page,
+            90.0,
+            50.0,
+            22.0,
+            22.0,
+            "checker",
+            ImageScaleMode::Fill,
+        );
+        doc.set_opacity(faded, 0.5).unwrap();
+        add_image_rect(
+            &mut doc,
+            page,
+            30.0,
+            90.0,
+            10.0,
+            10.0,
+            "missing",
+            ImageScaleMode::Fill,
+        );
+        let viewport = Viewport::from_origin(140.0, 110.0, 1.0);
+        let scene = build_scene(&mut doc, page, viewport);
+        let image = renderer.render_to_rgba(&scene).unwrap();
+
+        pixel_near(&image, 10, 10, [255, 0, 0, 255], 8);
+        pixel_near(&image, 31, 10, [0, 255, 0, 255], 8);
+        pixel_near(&image, 10, 31, [0, 0, 255, 255], 8);
+        pixel_near(&image, 31, 31, [255, 255, 0, 255], 8);
+
+        pixel_near(&image, 60, 20, [255, 255, 255, 255], 4);
+        pixel_near(&image, 120, 20, [255, 255, 255, 255], 4);
+        pixel_near(&image, 80, 10, [255, 0, 0, 255], 8);
+        pixel_near(&image, 101, 10, [0, 255, 0, 255], 8);
+        pixel_near(&image, 80, 31, [0, 0, 255, 255], 8);
+        pixel_near(&image, 101, 31, [255, 255, 0, 255], 8);
+
+        pixel_near(&image, 20, 54, [255, 0, 0, 255], 8);
+        pixel_near(&image, 61, 54, [0, 255, 0, 255], 8);
+        pixel_near(&image, 20, 63, [0, 0, 255, 255], 8);
+        pixel_near(&image, 61, 63, [255, 255, 0, 255], 8);
+
+        pixel_near(&image, 10, 90, [255, 0, 0, 255], 8);
+        pixel_near(&image, 11, 90, [0, 255, 0, 255], 8);
+        pixel_near(&image, 12, 90, [255, 0, 0, 255], 8);
+        pixel_near(&image, 10, 91, [0, 0, 255, 255], 8);
+        pixel_near(&image, 11, 91, [255, 255, 0, 255], 8);
+
+        pixel_near(&image, 95, 55, [255, 128, 128, 255], 8);
+        pixel_near(&image, 35, 95, [255, 255, 255, 255], 4);
     }
 }

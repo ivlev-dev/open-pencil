@@ -40,6 +40,27 @@ pub struct LayerEntry {
     pub slot: bool,
 }
 
+pub(crate) struct LayerRow<'a> {
+    pub(crate) id: NodeId,
+    pub(crate) name: &'a str,
+    pub(crate) depth: usize,
+    pub(crate) kind: NodeKind,
+    pub(crate) selected: bool,
+    pub(crate) visible: bool,
+    pub(crate) locked: bool,
+    pub(crate) page: bool,
+    pub(crate) has_children: bool,
+    pub(crate) expanded: bool,
+    pub(crate) component: bool,
+    pub(crate) slot: bool,
+}
+
+pub(crate) struct PageRow<'a> {
+    pub(crate) id: NodeId,
+    pub(crate) name: &'a str,
+    pub(crate) active: bool,
+}
+
 /// Editor session owned by the UI thread.
 pub struct ActiveEditor {
     /// Open design identifier.
@@ -99,18 +120,38 @@ impl ActiveEditor {
     /// Collects the layer tree for the current page in pre-order.
     #[must_use]
     pub fn layers(&self) -> Vec<LayerEntry> {
+        let mut rows = Vec::with_capacity(self.editor.document().node_count());
+        self.for_each_layer(|row| {
+            rows.push(LayerEntry {
+                id: row.id.to_string(),
+                name: row.name.to_owned(),
+                depth: row.depth,
+                kind: row.kind,
+                selected: row.selected,
+                visible: row.visible,
+                locked: row.locked,
+                page: row.page,
+                has_children: row.has_children,
+                expanded: row.expanded,
+                component: row.component,
+                slot: row.slot,
+            });
+        });
+        rows
+    }
+
+    pub(crate) fn for_each_layer(&self, mut visit: impl FnMut(LayerRow<'_>)) {
         let Some(page) = self.editor.state().current_page else {
-            return Vec::new();
+            return;
         };
         let document = self.editor.document();
         let selection = self.editor.selection();
-        let mut rows = Vec::new();
         let Some(page_node) = document.get(page) else {
-            return rows;
+            return;
         };
-        rows.push(LayerEntry {
-            id: page.to_string(),
-            name: page_node.name.to_string(),
+        visit(LayerRow {
+            id: page,
+            name: page_node.name.as_str(),
             depth: 0,
             kind: page_node.kind,
             selected: false,
@@ -123,24 +164,32 @@ impl ActiveEditor {
             slot: false,
         });
         for child in &page_node.children {
-            collect_layer(document, *child, 0, selection, &mut rows);
+            collect_layer(document, *child, 0, selection, &mut visit);
         }
-        rows
     }
 
     /// Page rows for the Pages section.
     #[must_use]
     pub fn pages(&self) -> Vec<(String, String, bool)> {
+        let mut pages = Vec::with_capacity(self.editor.document().pages().len());
+        self.for_each_page(|row| {
+            pages.push((row.id.to_string(), row.name.to_owned(), row.active));
+        });
+        pages
+    }
+
+    pub(crate) fn for_each_page(&self, mut visit: impl FnMut(PageRow<'_>)) {
         let document = self.editor.document();
         let current = self.editor.state().current_page;
-        document
-            .pages()
-            .iter()
-            .filter_map(|id| {
-                let node = document.get(*id)?;
-                Some((id.to_string(), node.name.to_string(), Some(*id) == current))
-            })
-            .collect()
+        for id in document.pages() {
+            if let Some(node) = document.get(*id) {
+                visit(PageRow {
+                    id: *id,
+                    name: node.name.as_str(),
+                    active: Some(*id) == current,
+                });
+            }
+        }
     }
 }
 
@@ -149,14 +198,14 @@ fn collect_layer(
     id: NodeId,
     depth: usize,
     selection: &[NodeId],
-    rows: &mut Vec<LayerEntry>,
+    visit: &mut impl FnMut(LayerRow<'_>),
 ) {
     let Some(node) = document.get(id) else {
         return;
     };
-    rows.push(LayerEntry {
-        id: id.to_string(),
-        name: node.name.to_string(),
+    visit(LayerRow {
+        id,
+        name: node.name.as_str(),
         depth,
         kind: node.kind,
         selected: selection.contains(&id),
@@ -172,7 +221,7 @@ fn collect_layer(
         slot: false,
     });
     for child in &node.children {
-        collect_layer(document, *child, depth + 1, selection, rows);
+        collect_layer(document, *child, depth + 1, selection, visit);
     }
 }
 
@@ -351,6 +400,27 @@ mod tests {
         assert_eq!(layers[2].depth, 1);
         assert!(layers[2].selected);
         assert_eq!(session.pages().len(), 1);
+        let mut visited = Vec::new();
+        session.for_each_layer(|row| {
+            visited.push((
+                row.id,
+                row.name.to_owned(),
+                row.depth,
+                row.selected,
+                row.page,
+            ));
+        });
+        assert_eq!(visited.len(), layers.len());
+        for (row, expected) in visited.iter().zip(&layers) {
+            assert_eq!(row.0.to_string(), expected.id);
+            assert_eq!(row.1, expected.name);
+            assert_eq!(row.2, expected.depth);
+            assert_eq!(row.3, expected.selected);
+            assert_eq!(row.4, expected.page);
+        }
+        let mut pages_visited = Vec::new();
+        session.for_each_page(|row| pages_visited.push(row.id));
+        assert_eq!(pages_visited.len(), 1);
         assert_eq!(
             creation_kind_for_tool(Tool::Rectangle),
             Some(NodeKind::Rectangle)

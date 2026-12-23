@@ -7,7 +7,7 @@ use open_pencil_graph::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::registry::{ToolCategory, ToolDef, ToolPolicy, make_info, output_object, parse_args};
 use crate::tools::meta::EmptyArgs;
@@ -319,15 +319,13 @@ pub fn create_node_tool() -> ToolDef {
 
 fn create_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: CreateNodeArgs = parse_args("create_node", arguments)?;
-    let limits = context.limits().clone();
+    let max_name_bytes = context.limits().max_name_bytes;
+    let max_text_bytes = context.limits().max_text_bytes;
     let kind = args.kind.to_graph();
-    let name = args
-        .name
-        .clone()
-        .unwrap_or_else(|| kind.default_name().to_owned());
-    validate_string("name", &name, limits.max_name_bytes)?;
+    let name = args.name.unwrap_or_else(|| kind.default_name().to_owned());
+    validate_string("name", &name, max_name_bytes)?;
     if let Some(text) = &args.text {
-        validate_string("text", text, limits.max_text_bytes)?;
+        validate_string("text", text, max_text_bytes)?;
         if !kind.supports_text() {
             return Err(ToolError::InvalidInput(
                 "text can only be set on text-capable node kinds".to_owned(),
@@ -340,7 +338,7 @@ fn create_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
                 "style can only be set on text-capable node kinds".to_owned(),
             ));
         }
-        validate_text_style(style, limits.max_name_bytes)?;
+        validate_text_style(style, max_name_bytes)?;
     }
     if let Some(opacity) = args.opacity
         && (!opacity.is_finite() || !(0.0..=1.0).contains(&opacity))
@@ -467,7 +465,8 @@ pub fn update_node_tool() -> ToolDef {
 
 fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: UpdateNodeArgs = parse_args("update_node", arguments)?;
-    let limits = context.limits().clone();
+    let max_name_bytes = context.limits().max_name_bytes;
+    let max_text_bytes = context.limits().max_text_bytes;
     let has_change = args.name.is_some()
         || args.x.is_some()
         || args.y.is_some()
@@ -494,10 +493,10 @@ fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
         .ok_or_else(|| ToolError::NodeNotFound(args.id.clone()))?;
     let supports_text = node.kind.supports_text();
     if let Some(name) = &args.name {
-        validate_string("name", name, limits.max_name_bytes)?;
+        validate_string("name", name, max_name_bytes)?;
     }
     if let Some(text) = &args.text {
-        validate_string("text", text, limits.max_text_bytes)?;
+        validate_string("text", text, max_text_bytes)?;
         if !supports_text {
             return Err(ToolError::InvalidInput(
                 "text can only be set on text-capable node kinds".to_owned(),
@@ -510,7 +509,7 @@ fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
                 "style can only be set on text-capable node kinds".to_owned(),
             ));
         }
-        validate_text_style(style, limits.max_name_bytes)?;
+        validate_text_style(style, max_name_bytes)?;
     }
     let next_text = if supports_text && (args.text.is_some() || args.style.is_some()) {
         let mut payload = node.text.as_deref().cloned().unwrap_or_default();
@@ -666,9 +665,9 @@ pub fn duplicate_node_tool() -> ToolDef {
 
 fn duplicate_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: DuplicateNodeArgs = parse_args("duplicate_node", arguments)?;
-    let limits = context.limits().clone();
+    let max_name_bytes = context.limits().max_name_bytes;
     if let Some(name) = &args.name {
-        validate_string("name", name, limits.max_name_bytes)?;
+        validate_string("name", name, max_name_bytes)?;
     }
     let offset_x = args.offset_x.unwrap_or(10.0);
     let offset_y = args.offset_y.unwrap_or(10.0);
@@ -745,10 +744,10 @@ fn select_nodes(context: &mut ToolContext, arguments: &Value) -> Result<Value, T
     }
     context.select_nodes(&parsed)?;
     let document = context.document();
-    let ids: Vec<String> = context
+    let ids: Vec<Value> = context
         .selection()
         .iter()
-        .map(|id| format_node_id(*id))
+        .map(|id| Value::String(format_node_id(*id)))
         .collect();
     let nodes: Vec<Value> = context
         .selection()
@@ -756,7 +755,10 @@ fn select_nodes(context: &mut ToolContext, arguments: &Value) -> Result<Value, T
         .filter_map(|id| document.get(*id))
         .map(node_summary)
         .collect();
-    Ok(json!({"ids": ids, "nodes": nodes}))
+    let mut object = Map::with_capacity(2);
+    object.insert("ids".to_owned(), Value::Array(ids));
+    object.insert("nodes".to_owned(), Value::Array(nodes));
+    Ok(Value::Object(object))
 }
 
 /// Descriptor for the `undo` tool.
