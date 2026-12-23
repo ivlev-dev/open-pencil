@@ -3,6 +3,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::jsonrpc::RequestId;
+
+/// `MCP` server error code for a resource that does not exist.
+pub const RESOURCE_NOT_FOUND: i64 = -32002;
+
 /// Latest `MCP` protocol version emitted when the requested version is unknown.
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -194,6 +199,27 @@ pub struct ToolsCapability {
     pub list_changed: Option<bool>,
 }
 
+/// Capability declaration for `resources`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourcesCapability {
+    /// Whether clients may subscribe to resource updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscribe: Option<bool>,
+    /// Whether the server can notify about resource list changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_changed: Option<bool>,
+}
+
+/// Capability declaration for `prompts`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptsCapability {
+    /// Whether the server can notify about prompt list changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_changed: Option<bool>,
+}
+
 /// Server capabilities returned by initialize.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +227,191 @@ pub struct McpCapabilities {
     /// Tool support, when advertised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<ToolsCapability>,
+    /// Resource support, when advertised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourcesCapability>,
+    /// Prompt support, when advertised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<PromptsCapability>,
+}
+
+/// Resource entry returned by `resources/list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceDefinition {
+    /// Unique resource URI, for example `openpencil://document/info`.
+    pub uri: String,
+    /// Short resource name.
+    pub name: String,
+    /// Optional display title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional description shown to clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Optional media type of the resource contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+}
+
+/// `resources/list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListResourcesResult {
+    /// Available resources.
+    pub resources: Vec<ResourceDefinition>,
+    /// Opaque pagination cursor for the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// One content payload returned by `resources/read`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceContents {
+    /// URI of the resource that was read.
+    pub uri: String,
+    /// Optional media type of the contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// UTF-8 text contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Base64-encoded binary contents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
+}
+
+/// `resources/read` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadResourceResult {
+    /// Resource contents matching the requested URI.
+    pub contents: Vec<ResourceContents>,
+}
+
+/// One argument accepted by a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptArgument {
+    /// Argument name.
+    pub name: String,
+    /// Optional argument description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Whether the argument must be provided.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+}
+
+/// Prompt entry returned by `prompts/list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptDefinition {
+    /// Unique prompt name.
+    pub name: String,
+    /// Optional display title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Optional prompt description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Arguments the prompt accepts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arguments: Vec<PromptArgument>,
+}
+
+/// `prompts/list` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPromptsResult {
+    /// Available prompts.
+    pub prompts: Vec<PromptDefinition>,
+    /// Opaque pagination cursor for the next page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// Role of a message rendered by `prompts/get`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PromptRole {
+    /// User message.
+    User,
+    /// Assistant message.
+    Assistant,
+}
+
+/// Content of a prompt message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum PromptContent {
+    /// Plain text prompt content.
+    Text {
+        /// Text payload.
+        text: String,
+    },
+}
+
+/// One message returned by `prompts/get`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptMessage {
+    /// Message role.
+    pub role: PromptRole,
+    /// Message content.
+    pub content: PromptContent,
+}
+
+/// `prompts/get` result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GetPromptResult {
+    /// Optional prompt description.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Ordered messages composing the prompt.
+    pub messages: Vec<PromptMessage>,
+}
+
+/// Token correlating progress notifications with a request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ProgressToken {
+    /// Integer progress token.
+    Number(i64),
+    /// String progress token.
+    String(String),
+}
+
+impl ProgressToken {
+    /// Validates and converts a `progressToken` JSON value.
+    pub fn from_value(value: &Value) -> Result<Self, String> {
+        match value {
+            Value::String(text) if !text.is_empty() && text.len() <= 256 => {
+                Ok(Self::String(text.clone()))
+            }
+            Value::String(_) => Err("progressToken string must be 1..=256 bytes".to_owned()),
+            Value::Number(number) => number
+                .as_i64()
+                .map(Self::Number)
+                .ok_or_else(|| "progressToken number must be an integer".to_owned()),
+            _ => Err("progressToken must be a string or integer".to_owned()),
+        }
+    }
+}
+
+/// Parameters of a `notifications/cancelled` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelledNotificationParams {
+    /// Identifier of the request to cancel.
+    pub request_id: RequestId,
+    /// Optional reason for cancellation.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// Parameters of a `$/cancelRequest` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CancelRequestParams {
+    /// Identifier of the request to cancel.
+    pub id: RequestId,
 }
 
 /// Result of the `initialize` request.

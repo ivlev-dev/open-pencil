@@ -728,6 +728,39 @@ impl DocumentFiles {
         Ok(DocumentLock { file })
     }
 
+    /// Removes stale temporary thumbnail files under `thumbnails/`.
+    pub(crate) fn cleanup_stray_thumbnail_temps(&self) -> Result<Vec<String>, StoreError> {
+        let thumbnails_dir = self.root.join(THUMBNAILS_DIR);
+        let entries = match fs::read_dir(&thumbnails_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(StoreError::io(&thumbnails_dir, err)),
+        };
+        let mut removed = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|err| StoreError::io(&thumbnails_dir, err))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|err| StoreError::io(entry.path(), err))?;
+            if !file_type.is_file() || file_type.is_symlink() {
+                continue;
+            }
+            let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !file_name.contains(".tmp-") {
+                continue;
+            }
+            let path = entry.path();
+            match fs::remove_file(&path) {
+                Ok(()) => removed.push(format!("{THUMBNAILS_DIR}/{file_name}")),
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Err(err) => return Err(StoreError::io(&path, err)),
+            }
+        }
+        Ok(removed)
+    }
+
     /// Removes `*.tmp-*` files under `projects/*/designs` not referenced by the journal.
     pub(crate) fn cleanup_stray_temps(
         &self,

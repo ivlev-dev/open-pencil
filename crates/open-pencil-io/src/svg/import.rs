@@ -4,14 +4,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use open_pencil_graph::{
-    Color, CornerRadii, DataValue, Document, DocumentKind, GradientStop, NodeId, NodeKind, Paint,
-    PaintKind, Point, SourceMetadata, Stroke, StrokeAlign, TextAlign, TextPayload, Transform,
-    VerticalAlign,
+    Blur, BoxShadow, Color, CornerRadii, DataValue, Document, DocumentKind, Effect, GradientStop,
+    ImagePaint, ImageScaleMode, MaskType, NodeId, NodeKind, Paint, PaintKind, Point,
+    SourceMetadata, Stroke, StrokeAlign, TextAlign, TextPayload, TextRun, Transform, VerticalAlign,
 };
 use roxmltree::{Document as XmlDocument, Node as XmlNode, ParsingOptions};
 use smol_str::SmolStr;
 
-use super::color::parse_opacity;
+use super::color::{parse_color, parse_opacity};
+use super::css::{DeclarationSet, Stylesheet};
+use super::image::validate_data_url;
 use super::math::{
     Affine, parse_length, parse_number, parse_number_list, parse_transform, to_dimension, to_f32,
 };
@@ -19,7 +21,8 @@ use super::path::{
     PathError, Segment, parse_path, segments_bounds, segments_to_path, transform_segments,
     translate_segments,
 };
-use super::style::{self, PaintValue, Style, TextAnchor};
+use super::shapes::shape_segments;
+use super::style::{self, Baseline, PaintValue, Style, TextAnchor};
 use super::{SVG_FILL_RULE_KEY, SVG_PATH_KEY};
 use crate::{IoError, IoLimits};
 
@@ -123,16 +126,17 @@ pub(crate) fn read_svg(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoEr
         return Err(IoError::InvalidSvg("root element is not <svg>"));
     }
 
+    let stylesheet = Stylesheet::parse(root)?;
     let mut ids = HashMap::new();
     let mut gradients = HashMap::new();
-    validate_tree(root, limits, &mut ids, &mut gradients)?;
+    validate_tree(root, limits, &mut ids, &mut gradients, &stylesheet)?;
     let layout = parse_root_layout(root)?;
     let root_name = root
         .attribute("id")
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("SVG")
         .to_owned();
-    let root_decls = style::parse_declarations(root.attribute("style").unwrap_or(""));
+    let root_decls = stylesheet.declarations_for(root);
     if style::display_none(root, &root_decls) {
         return Err(IoError::InvalidSvg("the root SVG is hidden"));
     }
@@ -145,10 +149,13 @@ pub(crate) fn read_svg(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoEr
         xml: &xml,
         ids: &ids,
         gradients: &gradients,
+        stylesheet: &stylesheet,
         limits,
         viewport: (layout.width, layout.height),
         created: 1,
         uses: 0,
+        asset_count: 0,
+        total_asset_bytes: 0,
     };
     {
         let mut tx = document.transaction();
@@ -192,6 +199,7 @@ fn validate_tree(
     limits: &IoLimits,
     ids: &mut HashMap<String, roxmltree::NodeId>,
     gradients: &mut HashMap<String, GradientDef>,
+    stylesheet: &Stylesheet,
 ) -> Result<(), IoError> {
     let mut stack = vec![(root, 1usize)];
     let mut elements = 0usize;
@@ -227,6 +235,7 @@ fn validate_tree(
                 actual: attribute_count,
             });
         }
+        let tag = node.tag_name().name().to_ascii_lowercase();
         for attribute in node.attributes() {
             let name = attribute.name();
             let value = attribute.value();
@@ -247,22 +256,43 @@ fn validate_tree(
                     "event handler attributes are not allowed",
                 ));
             }
-            if name.eq_ignore_ascii_case("href") && !value.trim_start().starts_with('#') {
-                return Err(IoError::UnsafeSvg("external references are not allowed"));
+            if name.eq_ignore_ascii_case("href") {
+                let trimmed = value.trim();
+                if trimmed.starts_with('#') {
+                } else if tag == "image" && trimmed.starts_with("data:") {
+                    let info = validate_data_url(trimmed, limits)?;
+                    let pixel_bytes = u64::from(info.width)
+                        .saturating_mul(u64::from(info.height))
+                        .saturating_mul(4);
+                    let _ = pixel_bytes;
+                } else {
+                    return Err(IoError::UnsafeSvg("external references are not allowed"));
+                }
             }
             check_attribute_urls(value)?;
         }
-        let tag = node.tag_name().name().to_ascii_lowercase();
         if matches!(
             tag.as_str(),
             "script" | "foreignobject" | "iframe" | "object" | "embed" | "applet" | "canvas"
         ) {
             return Err(IoError::UnsafeSvg("active SVG content is not allowed"));
         }
+        if tag == "style"
+            && let Some(text) = node.text()
+        {
+            let length = u64::try_from(text.len()).unwrap_or(u64::MAX);
+            if length > max_string {
+                return Err(IoError::LimitExceeded {
+                    kind: "svg style bytes",
+                    limit: max_string,
+                    actual: length,
+                });
+            }
+        }
         if let Some(id) = node.attribute("id").filter(|value| !value.is_empty()) {
             ids.entry(id.to_owned()).or_insert_with(|| node.id());
             if matches!(tag.as_str(), "lineargradient" | "radialgradient")
-                && let Some(definition) = parse_gradient_def(node, &tag)
+                && let Some(definition) = parse_gradient_def(node, &tag, stylesheet)
             {
                 gradients.entry(id.to_owned()).or_insert(definition);
             }
@@ -312,11 +342,13 @@ fn check_attribute_urls(value: &str) -> Result<(), IoError> {
     Ok(())
 }
 
-fn parse_gradient_def(node: XmlNode<'_, '_>, tag: &str) -> Option<GradientDef> {
-    let declarations = style::parse_declarations(node.attribute("style").unwrap_or(""));
-    let value = |name: &str| -> Option<String> {
-        style::lookup(node, &declarations, name).map(str::to_owned)
-    };
+fn parse_gradient_def(
+    node: XmlNode<'_, '_>,
+    tag: &str,
+    stylesheet: &Stylesheet,
+) -> Option<GradientDef> {
+    let declarations = stylesheet.declarations_for(node);
+    let value = |name: &str| -> Option<String> { style::lookup(node, &declarations, name) };
     let attrs = GradientAttrs {
         x1: value("x1"),
         y1: value("y1"),
@@ -336,15 +368,18 @@ fn parse_gradient_def(node: XmlNode<'_, '_>, tag: &str) -> Option<GradientDef> {
         if !child.tag_name().name().eq_ignore_ascii_case("stop") {
             continue;
         }
-        let declarations = style::parse_declarations(child.attribute("style").unwrap_or(""));
+        let declarations = stylesheet.declarations_for(child);
         let offset = style::lookup(child, &declarations, "offset")
+            .as_deref()
             .and_then(parse_offset)
             .unwrap_or(0.0)
             .clamp(0.0, 1.0);
         let mut color = style::lookup(child, &declarations, "stop-color")
-            .and_then(super::color::parse_color)
+            .as_deref()
+            .and_then(parse_color)
             .unwrap_or(Color::BLACK);
         let stop_opacity = style::lookup(child, &declarations, "stop-opacity")
+            .as_deref()
             .and_then(parse_opacity)
             .unwrap_or(1.0);
         color.a = to_f32((f64::from(color.a) * f64::from(stop_opacity)).clamp(0.0, 1.0));
@@ -482,10 +517,13 @@ struct ImportContext<'a, 'input> {
     xml: &'a XmlDocument<'input>,
     ids: &'a HashMap<String, roxmltree::NodeId>,
     gradients: &'a HashMap<String, GradientDef>,
+    stylesheet: &'a Stylesheet,
     limits: &'a IoLimits,
     viewport: (f64, f64),
     created: usize,
     uses: usize,
+    asset_count: usize,
+    total_asset_bytes: u64,
 }
 
 impl ImportContext<'_, '_> {
@@ -572,12 +610,11 @@ impl ImportContext<'_, '_> {
                 | "animatetransform"
                 | "animatemotion"
                 | "set"
-                | "image"
                 | "tspan"
         ) {
             return Ok(());
         }
-        let declarations = style::parse_declarations(node.attribute("style").unwrap_or(""));
+        let declarations = self.stylesheet.declarations_for(node);
         if style::display_none(node, &declarations) {
             return Ok(());
         }
@@ -594,94 +631,68 @@ impl ImportContext<'_, '_> {
         let opacity = opacity.clamp(0.0, 1.0);
         let name = node
             .attribute("id")
+            .or_else(|| node.attribute("data-name"))
             .filter(|value| !value.trim().is_empty())
             .map_or_else(|| tag.clone(), str::to_owned);
 
-        match tag.as_str() {
-            "g" | "a" | "switch" | "svg" => {
-                let mut adjusted = world;
-                if tag == "svg" {
-                    let x = lookup_length(node, &declarations, "x", Some(self.viewport.0));
-                    let y = lookup_length(node, &declarations, "y", Some(self.viewport.1));
-                    adjusted = adjusted.concat(Affine::translate(x, y));
-                }
-                let has_children = node.children().any(|child| child.is_element());
-                if !has_children {
-                    return Ok(());
-                }
-                let group = self.create_node(tx, parent, NodeKind::Group, &name)?;
-                tx.set_transform(
-                    group,
-                    Transform::new(
-                        0.0,
-                        0.0,
-                        to_dimension(self.viewport.0),
-                        to_dimension(self.viewport.1),
-                    ),
+        let mut content_parent = parent;
+        let clip_id = lookup_url_id(node, &declarations, "clip-path");
+        let mask_id = lookup_url_id(node, &declarations, "mask");
+        if clip_id.is_some() || mask_id.is_some() {
+            let wrapper_name = if clip_id.is_some() {
+                format!("Clip {name}")
+            } else {
+                format!("Mask {name}")
+            };
+            let wrapper = self.create_world_group(tx, parent, &wrapper_name)?;
+            if let Some(clip_id) = clip_id.as_deref() {
+                self.create_clip_mask(
+                    tx,
+                    wrapper,
+                    clip_id,
+                    world,
+                    node,
+                    &declarations,
+                    depth,
+                    use_stack,
                 )?;
-                if opacity < 1.0 {
-                    tx.set_opacity(group, opacity)?;
-                }
-                self.set_source(tx, group, &tag, node.attribute("id"))?;
-                for child in node.children().filter(roxmltree::Node::is_element) {
-                    self.traverse(
-                        tx,
-                        group,
-                        child,
-                        adjusted,
-                        &resolved,
-                        depth.saturating_add(1),
-                        use_stack,
-                    )?;
-                }
-                Ok(())
             }
-            "use" => {
-                let Some(href) = get_href(node).and_then(parse_fragment_id) else {
-                    return Ok(());
-                };
-                if use_stack.len() >= MAX_USE_DEPTH || use_stack.iter().any(|entry| entry == href) {
-                    return Ok(());
-                }
-                let Some(target_id) = self.ids.get(href) else {
-                    return Ok(());
-                };
-                let Some(target) = self.xml.get_node(*target_id) else {
-                    return Ok(());
-                };
-                self.uses = self.uses.saturating_add(1);
-                if self.uses > self.limits.max_svg_elements {
-                    return Err(IoError::LimitExceeded {
-                        kind: "svg use expansions",
-                        limit: u64::try_from(self.limits.max_svg_elements).unwrap_or(u64::MAX),
-                        actual: u64::try_from(self.uses).unwrap_or(u64::MAX),
-                    });
-                }
-                let x = lookup_length(node, &declarations, "x", Some(self.viewport.0));
-                let y = lookup_length(node, &declarations, "y", Some(self.viewport.1));
-                let adjusted = world.concat(Affine::translate(x, y));
-                let has_target = !target.tag_name().name().eq_ignore_ascii_case("symbol")
-                    || target.children().any(|child| child.is_element());
-                if !has_target {
-                    return Ok(());
-                }
-                let group = self.create_node(tx, parent, NodeKind::Group, &name)?;
-                tx.set_transform(
-                    group,
-                    Transform::new(
-                        0.0,
-                        0.0,
-                        to_dimension(self.viewport.0),
-                        to_dimension(self.viewport.1),
-                    ),
-                )?;
-                if opacity < 1.0 {
-                    tx.set_opacity(group, opacity)?;
-                }
-                self.set_source(tx, group, "use", node.attribute("id"))?;
-                use_stack.push(href.to_owned());
-                let result = if target.tag_name().name().eq_ignore_ascii_case("symbol") {
-                    for child in target.children().filter(roxmltree::Node::is_element) {
+            if let Some(mask_id) = mask_id.as_deref() {
+                self.create_mask_node(tx, wrapper, mask_id, world, depth, use_stack)?;
+            }
+            content_parent = wrapper;
+        }
+        let filter_id = lookup_url_id(node, &declarations, "filter");
+        let parent = content_parent;
+
+        let node_id = (|| -> Result<Option<NodeId>, IoError> {
+            match tag.as_str() {
+                "g" | "a" | "switch" | "svg" => {
+                    let mut adjusted = world;
+                    if tag == "svg" {
+                        let x = lookup_length(node, &declarations, "x", Some(self.viewport.0));
+                        let y = lookup_length(node, &declarations, "y", Some(self.viewport.1));
+                        adjusted = adjusted.concat(Affine::translate(x, y));
+                    }
+                    let has_children = node.children().any(|child| child.is_element());
+                    if !has_children {
+                        return Ok(None);
+                    }
+                    let group = self.create_node(tx, parent, NodeKind::Group, &name)?;
+                    tx.set_transform(
+                        group,
+                        Transform::new(
+                            0.0,
+                            0.0,
+                            to_dimension(self.viewport.0),
+                            to_dimension(self.viewport.1),
+                        ),
+                    )?;
+                    if opacity < 1.0 {
+                        tx.set_opacity(group, opacity)?;
+                    }
+                    self.set_source(tx, group, &tag, node.attribute("id"))?;
+                    for child in node.children().filter(roxmltree::Node::is_element) {
                         self.traverse(
                             tx,
                             group,
@@ -692,92 +703,711 @@ impl ImportContext<'_, '_> {
                             use_stack,
                         )?;
                     }
-                    Ok(())
-                } else {
-                    self.traverse(
-                        tx,
+                    Ok(Some(group))
+                }
+                "use" => {
+                    let Some(href) = get_href(node).and_then(parse_fragment_id) else {
+                        return Ok(None);
+                    };
+                    if use_stack.len() >= MAX_USE_DEPTH
+                        || use_stack.iter().any(|entry| entry == href)
+                    {
+                        return Ok(None);
+                    }
+                    let Some(target_id) = self.ids.get(href) else {
+                        return Ok(None);
+                    };
+                    let Some(target) = self.xml.get_node(*target_id) else {
+                        return Ok(None);
+                    };
+                    self.uses = self.uses.saturating_add(1);
+                    if self.uses > self.limits.max_svg_elements {
+                        return Err(IoError::LimitExceeded {
+                            kind: "svg use expansions",
+                            limit: u64::try_from(self.limits.max_svg_elements).unwrap_or(u64::MAX),
+                            actual: u64::try_from(self.uses).unwrap_or(u64::MAX),
+                        });
+                    }
+                    let x = lookup_length(node, &declarations, "x", Some(self.viewport.0));
+                    let y = lookup_length(node, &declarations, "y", Some(self.viewport.1));
+                    let adjusted = world.concat(Affine::translate(x, y));
+                    let has_target = !target.tag_name().name().eq_ignore_ascii_case("symbol")
+                        || target.children().any(|child| child.is_element());
+                    if !has_target {
+                        return Ok(None);
+                    }
+                    let group = self.create_node(tx, parent, NodeKind::Group, &name)?;
+                    tx.set_transform(
                         group,
-                        target,
-                        adjusted,
-                        &resolved,
-                        depth.saturating_add(1),
-                        use_stack,
-                    )
-                };
-                use_stack.pop();
-                result
+                        Transform::new(
+                            0.0,
+                            0.0,
+                            to_dimension(self.viewport.0),
+                            to_dimension(self.viewport.1),
+                        ),
+                    )?;
+                    if opacity < 1.0 {
+                        tx.set_opacity(group, opacity)?;
+                    }
+                    self.set_source(tx, group, "use", node.attribute("id"))?;
+                    use_stack.push(href.to_owned());
+                    let result = if target.tag_name().name().eq_ignore_ascii_case("symbol") {
+                        for child in target.children().filter(roxmltree::Node::is_element) {
+                            self.traverse(
+                                tx,
+                                group,
+                                child,
+                                adjusted,
+                                &resolved,
+                                depth.saturating_add(1),
+                                use_stack,
+                            )?;
+                        }
+                        Ok(Some(group))
+                    } else {
+                        self.traverse(
+                            tx,
+                            group,
+                            target,
+                            adjusted,
+                            &resolved,
+                            depth.saturating_add(1),
+                            use_stack,
+                        )?;
+                        Ok(Some(group))
+                    };
+                    use_stack.pop();
+                    result
+                }
+                "rect" => self.import_rect(
+                    tx,
+                    parent,
+                    node,
+                    &declarations,
+                    world,
+                    &resolved,
+                    &name,
+                    opacity,
+                ),
+                "circle" => self.import_ellipse(
+                    tx,
+                    parent,
+                    node,
+                    &declarations,
+                    world,
+                    &resolved,
+                    &name,
+                    opacity,
+                    true,
+                ),
+                "ellipse" => self.import_ellipse(
+                    tx,
+                    parent,
+                    node,
+                    &declarations,
+                    world,
+                    &resolved,
+                    &name,
+                    opacity,
+                    false,
+                ),
+                "line" => self.import_line(
+                    tx,
+                    parent,
+                    node,
+                    &declarations,
+                    world,
+                    &resolved,
+                    &name,
+                    opacity,
+                ),
+                "polyline" => {
+                    self.import_points(tx, parent, node, world, &resolved, &name, opacity, false)
+                }
+                "polygon" => {
+                    self.import_points(tx, parent, node, world, &resolved, &name, opacity, true)
+                }
+                "path" => self.import_path(tx, parent, node, world, &resolved, &name, opacity),
+                "image" => {
+                    self.import_image(tx, parent, node, &declarations, world, &name, opacity)
+                }
+                "text" => self.import_text(
+                    tx,
+                    parent,
+                    node,
+                    &declarations,
+                    world,
+                    &resolved,
+                    &name,
+                    opacity,
+                ),
+                _ => Ok(None),
             }
-            "rect" => self.import_rect(
-                tx,
-                parent,
-                node,
-                &declarations,
-                world,
-                &resolved,
-                &name,
-                opacity,
-            ),
-            "circle" => self.import_ellipse(
-                tx,
-                parent,
-                node,
-                &declarations,
-                world,
-                &resolved,
-                &name,
-                opacity,
-                true,
-            ),
-            "ellipse" => self.import_ellipse(
-                tx,
-                parent,
-                node,
-                &declarations,
-                world,
-                &resolved,
-                &name,
-                opacity,
-                false,
-            ),
-            "line" => self.import_line(
-                tx,
-                parent,
-                node,
-                &declarations,
-                world,
-                &resolved,
-                &name,
-                opacity,
-            ),
-            "polyline" => {
-                self.import_points(tx, parent, node, world, &resolved, &name, opacity, false)
-            }
-            "polygon" => {
-                self.import_points(tx, parent, node, world, &resolved, &name, opacity, true)
-            }
-            "path" => self.import_path(tx, parent, node, world, &resolved, &name, opacity),
-            "text" => self.import_text(
-                tx,
-                parent,
-                node,
-                &declarations,
-                world,
-                &resolved,
-                &name,
-                opacity,
-            ),
-            _ => Ok(()),
+        })();
+        let node_id = node_id?;
+        if let Some(filter_id) = filter_id
+            && let Some(node_id) = node_id
+            && let effects = self.parse_filter_effects(&filter_id, world.average_scale())?
+            && !effects.is_empty()
+        {
+            tx.set_effects(node_id, effects)?;
         }
+        Ok(())
+    }
+}
+
+fn lookup_url_id(
+    node: XmlNode<'_, '_>,
+    declarations: &DeclarationSet,
+    name: &str,
+) -> Option<String> {
+    let value = style::lookup(node, declarations, name)?;
+    let lower = value.to_ascii_lowercase();
+    let start = lower.find("url(")?;
+    let inner = value
+        .get(start.saturating_add(4)..)?
+        .split(')')
+        .next()?
+        .trim()
+        .trim_matches(['\'', '"']);
+    let id = inner.strip_prefix('#')?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_owned())
+    }
+}
+
+impl<'a, 'input> ImportContext<'a, 'input> {
+    fn create_world_group(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        name: &str,
+    ) -> Result<NodeId, IoError> {
+        let group = self.create_node(tx, parent, NodeKind::Group, name)?;
+        tx.set_transform(
+            group,
+            Transform::new(
+                0.0,
+                0.0,
+                to_dimension(self.viewport.0),
+                to_dimension(self.viewport.1),
+            ),
+        )?;
+        Ok(group)
+    }
+
+    fn def_node(&self, id: &str, tag: &str) -> Option<XmlNode<'a, 'input>> {
+        let target_id = *self.ids.get(id)?;
+        let xml: &'a XmlDocument<'input> = self.xml;
+        let node = xml.get_node(target_id)?;
+        if node.tag_name().name().eq_ignore_ascii_case(tag) {
+            Some(node)
+        } else {
+            None
+        }
+    }
+
+    fn target_local_bounds(
+        &self,
+        node: XmlNode<'_, '_>,
+        declarations: &DeclarationSet,
+    ) -> Option<(f64, f64, f64, f64)> {
+        let tag = node.tag_name().name().to_ascii_lowercase();
+        if tag == "image" {
+            let x = lookup_length(node, declarations, "x", Some(self.viewport.0));
+            let y = lookup_length(node, declarations, "y", Some(self.viewport.1));
+            let width = lookup_length(node, declarations, "width", Some(self.viewport.0));
+            let height = lookup_length(node, declarations, "height", Some(self.viewport.1));
+            if width > 0.0 && height > 0.0 {
+                return Some((x, y, width, height));
+            }
+            return None;
+        }
+        let max_segments = self
+            .limits
+            .max_string_bytes
+            .saturating_div(2)
+            .clamp(64, MAX_PATH_SEGMENTS);
+        let segments = shape_segments(node, declarations, self.viewport, max_segments).ok()??;
+        let (min_x, min_y, max_x, max_y) = segments_bounds(&segments)?;
+        Some((min_x, min_y, max_x - min_x, max_y - min_y))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "clip mask creation takes the wrapper parent, target world matrix and target element"
+    )]
+    fn create_clip_mask(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        clip_id: &str,
+        world: Affine,
+        target: XmlNode<'_, '_>,
+        target_decls: &DeclarationSet,
+        depth: usize,
+        use_stack: &mut Vec<String>,
+    ) -> Result<(), IoError> {
+        let _ = (depth, use_stack);
+        let Some(clip_node) = self.def_node(clip_id, "clippath") else {
+            return Ok(());
+        };
+        let clip_decls = self.stylesheet.declarations_for(clip_node);
+        let units = style::lookup(clip_node, &clip_decls, "clipPathUnits")
+            .unwrap_or_else(|| String::from("userSpaceOnUse"));
+        let mut base = world;
+        if units.trim().eq_ignore_ascii_case("objectBoundingBox") {
+            let bounds = self.target_local_bounds(target, target_decls).unwrap_or((
+                0.0,
+                0.0,
+                self.viewport.0,
+                self.viewport.1,
+            ));
+            base = world.concat(
+                Affine::translate(bounds.0, bounds.1).concat(Affine::scale(bounds.2, bounds.3)),
+            );
+        }
+        if let Some(transform) = style::lookup(clip_node, &clip_decls, "transform")
+            && let Ok(parsed) = parse_transform(&transform)
+        {
+            base = base.concat(parsed);
+        }
+        let group = self.create_world_group(tx, parent, &format!("clip-{clip_id}"))?;
+        tx.set_is_mask(group, true)?;
+        tx.set_mask_type(group, MaskType::Vector)?;
+        let max_segments = self
+            .limits
+            .max_string_bytes
+            .saturating_div(2)
+            .clamp(64, MAX_PATH_SEGMENTS);
+        for child in clip_node.children().filter(roxmltree::Node::is_element) {
+            let child_decls = self.stylesheet.declarations_for(child);
+            if style::display_none(child, &child_decls) {
+                continue;
+            }
+            let Some(segments) = shape_segments(child, &child_decls, self.viewport, max_segments)?
+            else {
+                continue;
+            };
+            if segments.is_empty() {
+                continue;
+            }
+            let mut matrix = base;
+            if let Some(transform) = style::lookup(child, &child_decls, "transform")
+                && let Ok(parsed) = parse_transform(&transform)
+            {
+                matrix = matrix.concat(parsed);
+            }
+            let transformed = transform_segments(&segments, matrix);
+            let evenodd = style::lookup(child, &child_decls, "clip-rule")
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("evenodd"));
+            self.create_mask_vector(tx, group, &transformed, evenodd)?;
+        }
+        Ok(())
+    }
+
+    fn create_mask_vector(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        segments: &[Segment],
+        evenodd: bool,
+    ) -> Result<(), IoError> {
+        let Some((min_x, min_y, max_x, max_y)) = segments_bounds(segments) else {
+            return Ok(());
+        };
+        if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
+            return Ok(());
+        }
+        let width = (max_x - min_x).max(0.0);
+        let height = (max_y - min_y).max(0.0);
+        let local = translate_segments(segments, min_x, min_y);
+        let id = self.create_node(tx, parent, NodeKind::Vector, "mask-shape")?;
+        tx.set_transform(
+            id,
+            Transform::new(
+                to_f32(min_x),
+                to_f32(min_y),
+                to_dimension(width),
+                to_dimension(height),
+            ),
+        )?;
+        tx.set_fills(id, vec![Paint::solid(Color::WHITE)])?;
+        tx.set_plugin_value(
+            id,
+            SVG_PATH_KEY,
+            DataValue::String(segments_to_path(&local)),
+        )?;
+        if evenodd {
+            tx.set_plugin_value(
+                id,
+                SVG_FILL_RULE_KEY,
+                DataValue::String(String::from("evenodd")),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn create_mask_node(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        mask_id: &str,
+        world: Affine,
+        depth: usize,
+        use_stack: &mut Vec<String>,
+    ) -> Result<(), IoError> {
+        let Some(mask_node) = self.def_node(mask_id, "mask") else {
+            return Ok(());
+        };
+        let mask_decls = self.stylesheet.declarations_for(mask_node);
+        if style::display_none(mask_node, &mask_decls) {
+            return Ok(());
+        }
+        let mask_type_value = style::lookup(mask_node, &mask_decls, "mask-type")
+            .or_else(|| mask_node.attribute("mask-type").map(str::to_owned));
+        let mask_type = if mask_type_value
+            .as_deref()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("alpha"))
+        {
+            MaskType::Alpha
+        } else {
+            MaskType::Luminance
+        };
+        let group = self.create_world_group(tx, parent, &format!("mask-{mask_id}"))?;
+        tx.set_is_mask(group, true)?;
+        tx.set_mask_type(group, mask_type)?;
+        let mask_style =
+            style::resolve_style(mask_node, &mask_decls, &Style::default(), self.viewport)?;
+        for child in mask_node.children().filter(roxmltree::Node::is_element) {
+            self.traverse(
+                tx,
+                group,
+                child,
+                world,
+                &mask_style,
+                depth.saturating_add(1),
+                use_stack,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn parse_filter_effects(&self, filter_id: &str, scale: f64) -> Result<Vec<Effect>, IoError> {
+        let Some(filter_node) = self.def_node(filter_id, "filter") else {
+            return Ok(Vec::new());
+        };
+        let mut drop_shadow = false;
+        let mut shadow_color = Color::from_rgb8(0, 0, 0);
+        let mut shadow_opacity = 1.0f64;
+        let mut shadow_dx = 0.0f64;
+        let mut shadow_dy = 0.0f64;
+        let mut shadow_blur = 0.0f64;
+        let mut spread = 0.0f64;
+        let mut blur = 0.0f64;
+        let mut has_flood = false;
+        let mut has_offset = false;
+        let mut has_blur = false;
+        for child in filter_node.children().filter(roxmltree::Node::is_element) {
+            let tag = child.tag_name().name().to_ascii_lowercase();
+            let decls = self.stylesheet.declarations_for(child);
+            let value = |name: &str| style::lookup(child, &decls, name);
+            match tag.as_str() {
+                "fedropshadow" => {
+                    drop_shadow = true;
+                    shadow_dx = value("dx")
+                        .and_then(|text| parse_number(&text))
+                        .unwrap_or(0.0);
+                    shadow_dy = value("dy")
+                        .and_then(|text| parse_number(&text))
+                        .unwrap_or(0.0);
+                    shadow_blur = parse_std_deviation(&value("stdDeviation")).unwrap_or(0.0);
+                    if let Some(color) = value("flood-color").and_then(|text| parse_color(&text)) {
+                        shadow_color = color;
+                    }
+                    if let Some(opacity) =
+                        value("flood-opacity").and_then(|text| super::color::parse_opacity(&text))
+                    {
+                        shadow_opacity = f64::from(opacity);
+                    }
+                }
+                "fegaussianblur" => {
+                    let std = parse_std_deviation(&value("stdDeviation")).unwrap_or(0.0);
+                    if std.is_finite() && std > 0.0 {
+                        blur = blur.max(std);
+                        has_blur = true;
+                    }
+                }
+                "feoffset" => {
+                    shadow_dx = value("dx")
+                        .and_then(|text| parse_number(&text))
+                        .unwrap_or(0.0);
+                    shadow_dy = value("dy")
+                        .and_then(|text| parse_number(&text))
+                        .unwrap_or(0.0);
+                    has_offset = true;
+                }
+                "feflood" => {
+                    if let Some(color) = value("flood-color").and_then(|text| parse_color(&text)) {
+                        shadow_color = color;
+                        has_flood = true;
+                    }
+                    if let Some(opacity) =
+                        value("flood-opacity").and_then(|text| super::color::parse_opacity(&text))
+                    {
+                        shadow_opacity = f64::from(opacity);
+                    }
+                }
+                "femorphology" => {
+                    if let Some(radius) = value("radius").and_then(|text| parse_number(&text)) {
+                        spread = radius.abs();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !shadow_color.is_finite()
+            || !shadow_dx.is_finite()
+            || !shadow_dy.is_finite()
+            || !shadow_blur.is_finite()
+            || !spread.is_finite()
+            || !blur.is_finite()
+        {
+            return Ok(Vec::new());
+        }
+        let safe_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let mut effects = Vec::new();
+        if drop_shadow || (has_flood && (has_blur || has_offset)) {
+            let mut color = shadow_color;
+            color.a = to_f32((f64::from(color.a) * shadow_opacity).clamp(0.0, 1.0));
+            effects.push(Effect::DropShadow(BoxShadow {
+                color,
+                offset: Point::new(
+                    to_f32(shadow_dx * safe_scale),
+                    to_f32(shadow_dy * safe_scale),
+                ),
+                blur: to_f32(shadow_blur * 2.0 * safe_scale),
+                spread: to_f32(spread * safe_scale),
+                visible: true,
+            }));
+        } else if has_blur && blur > 0.0 {
+            effects.push(Effect::LayerBlur(Blur {
+                radius: to_f32(blur * 2.0 * safe_scale),
+                visible: true,
+            }));
+        }
+        Ok(effects)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "image import takes declarations, world matrix, name and opacity"
+    )]
+    fn import_image(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        node: XmlNode<'_, '_>,
+        declarations: &DeclarationSet,
+        world: Affine,
+        name: &str,
+        opacity: f32,
+    ) -> Result<Option<NodeId>, IoError> {
+        let Some(href) = get_href(node) else {
+            return Ok(None);
+        };
+        let href = href.trim();
+        if href.starts_with('#') || href.is_empty() {
+            return Ok(None);
+        }
+        let info = validate_data_url(href, self.limits)?;
+        self.claim_asset(href.len())?;
+        let x = lookup_length(node, declarations, "x", Some(self.viewport.0));
+        let y = lookup_length(node, declarations, "y", Some(self.viewport.1));
+        let attr_width = lookup_length(node, declarations, "width", Some(self.viewport.0));
+        let attr_height = lookup_length(node, declarations, "height", Some(self.viewport.1));
+        let width = if attr_width > 0.0 {
+            attr_width
+        } else {
+            f64::from(info.width)
+        };
+        let height = if attr_height > 0.0 {
+            attr_height
+        } else {
+            f64::from(info.height)
+        };
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+            return Ok(None);
+        }
+        let preserve = node
+            .attribute("preserveAspectRatio")
+            .unwrap_or("xMidYMid meet")
+            .trim();
+        let scale_mode = if preserve.eq_ignore_ascii_case("none") {
+            ImageScaleMode::Crop
+        } else if preserve
+            .split_whitespace()
+            .any(|token| token.eq_ignore_ascii_case("slice"))
+        {
+            ImageScaleMode::Fill
+        } else {
+            ImageScaleMode::Fit
+        };
+        let metrics = match world.similarity() {
+            Some(similarity) => {
+                let (cx, cy) = world.apply(x + width * 0.5, y + height * 0.5);
+                let scaled_width = width * similarity.scale;
+                let scaled_height = height * similarity.scale;
+                ShapeMetrics {
+                    x: cx - scaled_width * 0.5,
+                    y: cy - scaled_height * 0.5,
+                    width: scaled_width,
+                    height: scaled_height,
+                    rotation: normalize_degrees(similarity.rotation),
+                }
+            }
+            None => {
+                let bounds = transformed_rect_bounds(world, x, y, width, height);
+                ShapeMetrics {
+                    x: bounds.0,
+                    y: bounds.1,
+                    width: bounds.2,
+                    height: bounds.3,
+                    rotation: 0.0,
+                }
+            }
+        };
+        let id = self.create_node(tx, parent, NodeKind::Rectangle, name)?;
+        tx.set_transform(
+            id,
+            Transform::new(
+                to_f32(metrics.x),
+                to_f32(metrics.y),
+                to_dimension(metrics.width),
+                to_dimension(metrics.height),
+            )
+            .with_rotation(to_f32(metrics.rotation)),
+        )?;
+        if opacity < 1.0 {
+            tx.set_opacity(id, opacity)?;
+        }
+        tx.set_fills(
+            id,
+            vec![Paint {
+                kind: PaintKind::Image(ImagePaint {
+                    image_ref: SmolStr::new(href),
+                    scale_mode,
+                    adjustments: open_pencil_graph::ImageAdjustments::default(),
+                }),
+                opacity: 1.0,
+                visible: true,
+            }],
+        )?;
+        self.set_source(tx, id, "image", node.attribute("id"))?;
+        Ok(Some(id))
+    }
+
+    fn claim_asset(&mut self, bytes: usize) -> Result<(), IoError> {
+        let count = self.asset_count.saturating_add(1);
+        if count > self.limits.max_assets {
+            return Err(IoError::LimitExceeded {
+                kind: "assets",
+                limit: u64::try_from(self.limits.max_assets).unwrap_or(u64::MAX),
+                actual: u64::try_from(count).unwrap_or(u64::MAX),
+            });
+        }
+        let total = self
+            .total_asset_bytes
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        if total > self.limits.max_total_assets_bytes {
+            return Err(IoError::LimitExceeded {
+                kind: "total asset bytes",
+                limit: self.limits.max_total_assets_bytes,
+                actual: total,
+            });
+        }
+        self.asset_count = count;
+        self.total_asset_bytes = total;
+        Ok(())
+    }
+
+    fn pattern_paint(&mut self, id: &str, opacity: f32) -> Result<Option<Paint>, IoError> {
+        let Some(pattern_node) = self.def_node(id, "pattern") else {
+            return Ok(None);
+        };
+        for child in pattern_node.children().filter(roxmltree::Node::is_element) {
+            let tag = child.tag_name().name().to_ascii_lowercase();
+            if tag == "image" {
+                let Some(href) = get_href(child) else {
+                    continue;
+                };
+                let href = href.trim();
+                if !href.starts_with("data:") {
+                    continue;
+                }
+                validate_data_url(href, self.limits)?;
+                self.claim_asset(href.len())?;
+                return Ok(Some(Paint {
+                    kind: PaintKind::Image(ImagePaint {
+                        image_ref: SmolStr::new(href),
+                        scale_mode: ImageScaleMode::Tile,
+                        adjustments: open_pencil_graph::ImageAdjustments::default(),
+                    }),
+                    opacity: opacity.clamp(0.0, 1.0),
+                    visible: true,
+                }));
+            }
+        }
+        for child in pattern_node.children().filter(roxmltree::Node::is_element) {
+            let decls = self.stylesheet.declarations_for(child);
+            let resolved = style::resolve_style(child, &decls, &Style::default(), self.viewport)?;
+            match resolved.fill {
+                PaintValue::Solid(color) => {
+                    return Ok(Some(Paint {
+                        kind: PaintKind::Solid(color),
+                        opacity: opacity.clamp(0.0, 1.0),
+                        visible: true,
+                    }));
+                }
+                PaintValue::Reference(_) | PaintValue::None => {}
+            }
+            if let PaintValue::Solid(color) = resolved.stroke {
+                return Ok(Some(Paint {
+                    kind: PaintKind::Solid(color),
+                    opacity: opacity.clamp(0.0, 1.0),
+                    visible: true,
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn parse_std_deviation(value: &Option<String>) -> Option<f64> {
+    let text = value.as_deref()?;
+    let numbers = parse_number_list(text)?;
+    let first = *numbers.first()?;
+    if numbers.len() >= 2 {
+        Some((first + numbers[1]) * 0.5)
+    } else {
+        Some(first)
     }
 }
 
 fn element_transform(
     node: XmlNode<'_, '_>,
-    declarations: &[(&str, &str)],
+    declarations: &DeclarationSet,
 ) -> Result<Affine, IoError> {
     match style::lookup(node, declarations, "transform") {
+        Some(value) if value.trim().eq_ignore_ascii_case("none") => Ok(Affine::IDENTITY),
         Some(value) => {
-            parse_transform(value).map_err(|()| IoError::InvalidSvg("invalid transform"))
+            parse_transform(&value).map_err(|()| IoError::InvalidSvg("invalid transform"))
         }
         None => Ok(Affine::IDENTITY),
     }
@@ -785,12 +1415,12 @@ fn element_transform(
 
 fn lookup_length(
     node: XmlNode<'_, '_>,
-    declarations: &[(&str, &str)],
+    declarations: &DeclarationSet,
     name: &str,
     reference: Option<f64>,
 ) -> f64 {
     style::lookup(node, declarations, name)
-        .and_then(|value| parse_length(value, reference))
+        .and_then(|value| parse_length(&value, reference))
         .filter(|value| value.is_finite())
         .unwrap_or(0.0)
 }
@@ -818,14 +1448,14 @@ impl ImportContext<'_, '_> {
         tx: &mut open_pencil_graph::Transaction<'_>,
         parent: NodeId,
         node: XmlNode<'_, '_>,
-        declarations: &[(&str, &str)],
+        declarations: &DeclarationSet,
         world: Affine,
         style: &Style,
         name: &str,
         opacity: f32,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
         let x = lookup_length(node, declarations, "x", Some(self.viewport.0));
         let y = lookup_length(node, declarations, "y", Some(self.viewport.1));
@@ -838,12 +1468,12 @@ impl ImportContext<'_, '_> {
             || width <= 0.0
             || height <= 0.0
         {
-            return Ok(());
+            return Ok(None);
         }
         let rx = style::lookup(node, declarations, "rx")
-            .and_then(|value| parse_length(value, Some(self.viewport.0)));
+            .and_then(|value| parse_length(&value, Some(self.viewport.0)));
         let ry = style::lookup(node, declarations, "ry")
-            .and_then(|value| parse_length(value, Some(self.viewport.1)));
+            .and_then(|value| parse_length(&value, Some(self.viewport.1)));
         let radius_x = rx.unwrap_or_else(|| ry.unwrap_or(0.0)).max(0.0);
         let radius = radius_x.min(width * 0.5).min(height * 0.5);
         let (metrics, space, radius_scaled) = match world.similarity() {
@@ -891,7 +1521,7 @@ impl ImportContext<'_, '_> {
         };
         let paints = self.resolve_paints(style, &space, true, true)?;
         if paints.fills.is_empty() && paints.strokes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let id = self.create_node(tx, parent, NodeKind::Rectangle, name)?;
         tx.set_transform(
@@ -921,7 +1551,7 @@ impl ImportContext<'_, '_> {
             tx.set_strokes(id, paints.strokes)?;
         }
         self.set_source(tx, id, "rect", node.attribute("id"))?;
-        Ok(())
+        Ok(Some(id))
     }
 
     #[expect(
@@ -933,15 +1563,15 @@ impl ImportContext<'_, '_> {
         tx: &mut open_pencil_graph::Transaction<'_>,
         parent: NodeId,
         node: XmlNode<'_, '_>,
-        declarations: &[(&str, &str)],
+        declarations: &DeclarationSet,
         world: Affine,
         style: &Style,
         name: &str,
         opacity: f32,
         circle: bool,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
         let cx = lookup_length(node, declarations, "cx", Some(self.viewport.0));
         let cy = lookup_length(node, declarations, "cy", Some(self.viewport.1));
@@ -960,7 +1590,7 @@ impl ImportContext<'_, '_> {
             )
         };
         if !cx.is_finite() || !cy.is_finite() || rx <= 0.0 || ry <= 0.0 {
-            return Ok(());
+            return Ok(None);
         }
         let x = cx - rx;
         let y = cy - ry;
@@ -1008,7 +1638,7 @@ impl ImportContext<'_, '_> {
         };
         let paints = self.resolve_paints(style, &space, true, true)?;
         if paints.fills.is_empty() && paints.strokes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let id = self.create_node(tx, parent, NodeKind::Ellipse, name)?;
         tx.set_transform(
@@ -1036,7 +1666,7 @@ impl ImportContext<'_, '_> {
             if circle { "circle" } else { "ellipse" },
             node.attribute("id"),
         )?;
-        Ok(())
+        Ok(Some(id))
     }
 
     #[expect(
@@ -1048,14 +1678,14 @@ impl ImportContext<'_, '_> {
         tx: &mut open_pencil_graph::Transaction<'_>,
         parent: NodeId,
         node: XmlNode<'_, '_>,
-        declarations: &[(&str, &str)],
+        declarations: &DeclarationSet,
         world: Affine,
         style: &Style,
         name: &str,
         opacity: f32,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
         let x1 = lookup_length(node, declarations, "x1", Some(self.viewport.0));
         let y1 = lookup_length(node, declarations, "y1", Some(self.viewport.1));
@@ -1067,7 +1697,7 @@ impl ImportContext<'_, '_> {
         let dy = world_y2 - world_y1;
         let length = dx.hypot(dy);
         if !length.is_finite() || length <= 0.0 {
-            return Ok(());
+            return Ok(None);
         }
         let rotation = normalize_degrees(dy.atan2(dx).to_degrees());
         let mid_x = (world_x1 + world_x2) * 0.5;
@@ -1081,7 +1711,7 @@ impl ImportContext<'_, '_> {
         };
         let paints = self.resolve_paints(style, &space, false, true)?;
         if paints.strokes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let id = self.create_node(tx, parent, NodeKind::Line, name)?;
         tx.set_transform(
@@ -1099,7 +1729,12 @@ impl ImportContext<'_, '_> {
         }
         tx.set_strokes(id, paints.strokes)?;
         self.set_source(tx, id, "line", node.attribute("id"))?;
-        Ok(())
+        let markers = [
+            Segment::Move(world_x1, world_y1),
+            Segment::Line(world_x2, world_y2),
+        ];
+        self.emit_markers(tx, parent, &markers, style, world)?;
+        Ok(Some(id))
     }
 
     #[expect(
@@ -1116,18 +1751,18 @@ impl ImportContext<'_, '_> {
         name: &str,
         opacity: f32,
         closed: bool,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
         let Some(points_text) = node.attribute("points") else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(numbers) = parse_number_list(points_text) else {
-            return Ok(());
+            return Ok(None);
         };
         if numbers.len() < 4 || !numbers.len().is_multiple_of(2) {
-            return Ok(());
+            return Ok(None);
         }
         let mut transformed = Vec::with_capacity(numbers.len() / 2);
         for pair in numbers.as_chunks::<2>().0 {
@@ -1137,7 +1772,7 @@ impl ImportContext<'_, '_> {
             }
         }
         if transformed.len() < 2 {
-            return Ok(());
+            return Ok(None);
         }
         let mut segments = Vec::with_capacity(transformed.len().saturating_add(1));
         for (index, (x, y)) in transformed.iter().enumerate() {
@@ -1150,7 +1785,7 @@ impl ImportContext<'_, '_> {
         if closed {
             segments.push(Segment::Close);
         }
-        self.create_vector(
+        let created = self.create_vector(
             tx,
             parent,
             node,
@@ -1159,7 +1794,9 @@ impl ImportContext<'_, '_> {
             name,
             opacity,
             if closed { "polygon" } else { "polyline" },
-        )
+        )?;
+        self.emit_markers(tx, parent, &segments, style, world)?;
+        Ok(created)
     }
 
     #[expect(
@@ -1175,15 +1812,15 @@ impl ImportContext<'_, '_> {
         style: &Style,
         name: &str,
         opacity: f32,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
         let Some(data) = node.attribute("d") else {
-            return Ok(());
+            return Ok(None);
         };
         if data.trim().is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let max_segments = self
             .limits
@@ -1199,13 +1836,16 @@ impl ImportContext<'_, '_> {
                     actual: u64::try_from(max_segments.saturating_add(1)).unwrap_or(u64::MAX),
                 });
             }
-            Err(PathError::Invalid) => return Ok(()),
+            Err(PathError::Invalid) => return Ok(None),
         };
         if segments.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let transformed = transform_segments(&segments, world);
-        self.create_vector(tx, parent, node, &transformed, style, name, opacity, "path")
+        let created =
+            self.create_vector(tx, parent, node, &transformed, style, name, opacity, "path")?;
+        self.emit_markers(tx, parent, &transformed, style, world)?;
+        Ok(created)
     }
 
     #[expect(
@@ -1222,12 +1862,12 @@ impl ImportContext<'_, '_> {
         name: &str,
         opacity: f32,
         tag: &str,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         let Some((min_x, min_y, max_x, max_y)) = segments_bounds(segments) else {
-            return Ok(());
+            return Ok(None);
         };
         if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
-            return Ok(());
+            return Ok(None);
         }
         let width = (max_x - min_x).max(0.0);
         let height = (max_y - min_y).max(0.0);
@@ -1239,7 +1879,7 @@ impl ImportContext<'_, '_> {
         };
         let paints = self.resolve_paints(style, &space, true, true)?;
         if paints.fills.is_empty() && paints.strokes.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let local_segments = translate_segments(segments, min_x, min_y);
         let local_path = segments_to_path(&local_segments);
@@ -1271,7 +1911,7 @@ impl ImportContext<'_, '_> {
             )?;
         }
         self.set_source(tx, id, tag, node.attribute("id"))?;
-        Ok(())
+        Ok(Some(id))
     }
 
     #[expect(
@@ -1283,20 +1923,21 @@ impl ImportContext<'_, '_> {
         tx: &mut open_pencil_graph::Transaction<'_>,
         parent: NodeId,
         node: XmlNode<'_, '_>,
-        declarations: &[(&str, &str)],
+        declarations: &DeclarationSet,
         world: Affine,
         style: &Style,
         name: &str,
         opacity: f32,
-    ) -> Result<(), IoError> {
+    ) -> Result<Option<NodeId>, IoError> {
         if !style.visible {
-            return Ok(());
+            return Ok(None);
         }
-        let lines = collect_text_lines(node);
-        if lines.is_empty() {
-            return Ok(());
+        let mut pieces = Vec::new();
+        self.collect_text_pieces(node, style, &mut pieces)?;
+        let (content, run_ranges) = assemble_text(&pieces);
+        if content.is_empty() {
+            return Ok(None);
         }
-        let content = lines.join("\n");
         let content_length = u64::try_from(content.len()).unwrap_or(u64::MAX);
         let string_limit = u64::try_from(self.limits.max_string_bytes).unwrap_or(u64::MAX);
         if content_length > string_limit {
@@ -1314,24 +1955,23 @@ impl ImportContext<'_, '_> {
             |value| normalize_degrees(value.rotation),
         );
         let font_size = (f64::from(style.font_size) * scale).max(0.01);
-        let x = lookup_length(node, declarations, "x", Some(self.viewport.0));
-        let y = lookup_length(node, declarations, "y", Some(self.viewport.1));
+        let letter_spacing = f64::from(style.letter_spacing) * scale;
+        let x = lookup_length(node, declarations, "x", Some(self.viewport.0))
+            + lookup_length(node, declarations, "dx", Some(self.viewport.0));
+        let y = lookup_length(node, declarations, "y", Some(self.viewport.1))
+            + lookup_length(node, declarations, "dy", Some(self.viewport.1));
         let (anchor_x, anchor_y) = world.apply(x, y);
         let line_height = font_size * 1.2;
-        let max_chars = lines
-            .iter()
-            .map(|line| line.chars().count())
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let width = (max_chars as f64 * font_size * 0.6).max(font_size);
-        let height = line_height * lines.len().max(1) as f64;
+        let lines_count = content.split('\n').count().max(1);
+        let width = measure_text(&content, font_size, letter_spacing);
+        let height = line_height * lines_count as f64;
         let local_anchor_x = match style.text_anchor {
             TextAnchor::Start => 0.0,
             TextAnchor::Middle => width * 0.5,
             TextAnchor::End => width,
         };
-        let local_anchor_y = font_size;
+        let baseline = resolve_baseline(style);
+        let local_anchor_y = baseline_offset(baseline, font_size);
         let radians = rotation.to_radians();
         let (sin, cos) = radians.sin_cos();
         let offset_x = local_anchor_x - width * 0.5;
@@ -1367,6 +2007,15 @@ impl ImportContext<'_, '_> {
             TextAnchor::Middle => TextAlign::Center,
             TextAnchor::End => TextAlign::Right,
         };
+        let mut runs = Vec::new();
+        for (start, end, piece_style) in run_ranges {
+            if runs.len() >= open_pencil_graph::MAX_TEXT_RUNS {
+                break;
+            }
+            if let Some(run) = text_run_override(start, end, &piece_style, style, scale) {
+                runs.push(run);
+            }
+        }
         let payload = TextPayload {
             content: Arc::from(content.as_str()),
             font_family: SmolStr::new(if style.font_family.trim().is_empty() {
@@ -1377,20 +2026,256 @@ impl ImportContext<'_, '_> {
             font_size: to_f32(font_size),
             font_weight: style.font_weight.clamp(1, 1000),
             italic: style.font_italic,
-            letter_spacing: 0.0,
-            line_height: None,
+            letter_spacing: to_f32(letter_spacing),
+            line_height: Some(to_f32(line_height)),
             align,
             vertical_align: VerticalAlign::Top,
             wrap: open_pencil_graph::TextWrap::NoWrap,
             auto_resize: open_pencil_graph::TextAutoResize::WidthAndHeight,
+            runs,
+            ..TextPayload::default()
         };
         tx.set_text(id, payload)?;
         self.set_source(tx, id, "text", node.attribute("id"))?;
+        Ok(Some(id))
+    }
+
+    fn collect_text_pieces(
+        &self,
+        node: XmlNode<'_, '_>,
+        inherited: &Style,
+        pieces: &mut Vec<TextPiece>,
+    ) -> Result<(), IoError> {
+        for child in node.children() {
+            if child.is_text() {
+                if let Some(text) = child.text() {
+                    pieces.push(TextPiece {
+                        text: text.to_owned(),
+                        style: inherited.clone(),
+                        line_break: false,
+                    });
+                }
+                continue;
+            }
+            if !child.is_element() {
+                continue;
+            }
+            let tag = child.tag_name().name().to_ascii_lowercase();
+            if !matches!(tag.as_str(), "tspan" | "a" | "textpath") {
+                continue;
+            }
+            let decls = self.stylesheet.declarations_for(child);
+            if style::display_none(child, &decls) {
+                continue;
+            }
+            let child_style = style::resolve_style(child, &decls, inherited, self.viewport)?;
+            if !child_style.visible {
+                continue;
+            }
+            let new_line = tag == "tspan"
+                && (child.attribute("x").is_some()
+                    || child.attribute("y").is_some()
+                    || child.attribute("dy").is_some());
+            if new_line {
+                pieces.push(TextPiece {
+                    text: String::new(),
+                    style: child_style.clone(),
+                    line_break: true,
+                });
+            }
+            self.collect_text_pieces(child, &child_style, pieces)?;
+        }
+        Ok(())
+    }
+
+    fn emit_markers(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        segments: &[Segment],
+        style: &Style,
+        world: Affine,
+    ) -> Result<(), IoError> {
+        if style.marker_start.is_none() && style.marker_mid.is_none() && style.marker_end.is_none()
+        {
+            return Ok(());
+        }
+        for (slot, point, tangent) in marker_placements(segments) {
+            let marker_id = match slot {
+                MarkerSlot::Start => style.marker_start.as_deref(),
+                MarkerSlot::Mid => style.marker_mid.as_deref(),
+                MarkerSlot::End => style.marker_end.as_deref(),
+            };
+            let Some(marker_id) = marker_id else {
+                continue;
+            };
+            self.place_marker(tx, parent, marker_id, slot, point, tangent, style, world)?;
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "marker placement takes the marker reference, slot, anchor, tangent, stroke style and world matrix"
+    )]
+    fn place_marker(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        marker_id: &str,
+        slot: MarkerSlot,
+        point: (f64, f64),
+        tangent: (f64, f64),
+        style: &Style,
+        world: Affine,
+    ) -> Result<(), IoError> {
+        let Some(marker_node) = self.def_node(marker_id, "marker") else {
+            return Ok(());
+        };
+        let decls = self.stylesheet.declarations_for(marker_node);
+        let marker_style =
+            style::resolve_style(marker_node, &decls, &Style::default(), self.viewport)?;
+        let marker_width = style::lookup(marker_node, &decls, "markerWidth")
+            .and_then(|value| parse_length(&value, Some(self.viewport.0)))
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .unwrap_or(3.0);
+        let marker_height = style::lookup(marker_node, &decls, "markerHeight")
+            .and_then(|value| parse_length(&value, Some(self.viewport.1)))
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .unwrap_or(3.0);
+        let ref_x = style::lookup(marker_node, &decls, "refX")
+            .and_then(|value| parse_length(&value, Some(self.viewport.0)))
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0);
+        let ref_y = style::lookup(marker_node, &decls, "refY")
+            .and_then(|value| parse_length(&value, Some(self.viewport.1)))
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0);
+        let units = style::lookup(marker_node, &decls, "markerUnits")
+            .unwrap_or_else(|| String::from("strokeWidth"));
+        let scale = world.average_scale();
+        let unit_scale = if units.trim().eq_ignore_ascii_case("userSpaceOnUse") {
+            scale
+        } else {
+            (f64::from(style.stroke_width) * scale).max(1.0e-6)
+        };
+        let tangent_angle = if tangent.0.abs() < 1.0e-12 && tangent.1.abs() < 1.0e-12 {
+            0.0
+        } else {
+            tangent.1.atan2(tangent.0).to_degrees()
+        };
+        let world_rotation = if world.a.abs() < 1.0e-12 && world.b.abs() < 1.0e-12 {
+            0.0
+        } else {
+            world.b.atan2(world.a).to_degrees()
+        };
+        let orient =
+            style::lookup(marker_node, &decls, "orient").unwrap_or_else(|| String::from("0"));
+        let orient_trimmed = orient.trim();
+        let angle = if orient_trimmed.eq_ignore_ascii_case("auto") {
+            tangent_angle
+        } else if orient_trimmed.eq_ignore_ascii_case("auto-start-reverse") {
+            if slot == MarkerSlot::Start {
+                tangent_angle + 180.0
+            } else {
+                tangent_angle
+            }
+        } else {
+            parse_number(orient_trimmed).unwrap_or(0.0) + world_rotation
+        };
+        let viewbox = marker_node
+            .attribute("viewBox")
+            .and_then(parse_number_list)
+            .and_then(|numbers| match numbers.as_slice() {
+                [x, y, width, height] if *width > 0.0 && *height > 0.0 => {
+                    Some((*x, *y, *width, *height))
+                }
+                _ => None,
+            });
+        let viewbox_map = if let Some((vx, vy, vw, vh)) = viewbox {
+            let factor = (marker_width / vw).min(marker_height / vh);
+            let offset_x = (marker_width - vw * factor) * 0.5 - vx * factor;
+            let offset_y = (marker_height - vh * factor) * 0.5 - vy * factor;
+            Affine::translate(offset_x, offset_y).concat(Affine::scale(factor, factor))
+        } else {
+            Affine::IDENTITY
+        };
+        let matrix = Affine::translate(point.0, point.1)
+            .concat(Affine::rotate(angle))
+            .concat(Affine::scale(unit_scale, unit_scale))
+            .concat(Affine::translate(-ref_x, -ref_y))
+            .concat(viewbox_map);
+        if !matrix.is_finite() {
+            return Ok(());
+        }
+        self.import_marker_children(tx, parent, marker_node, &marker_style, matrix)?;
+        Ok(())
+    }
+
+    fn import_marker_children(
+        &mut self,
+        tx: &mut open_pencil_graph::Transaction<'_>,
+        parent: NodeId,
+        node: XmlNode<'_, '_>,
+        inherited: &Style,
+        matrix: Affine,
+    ) -> Result<(), IoError> {
+        let max_segments = self
+            .limits
+            .max_string_bytes
+            .saturating_div(2)
+            .clamp(64, MAX_PATH_SEGMENTS);
+        for child in node.children().filter(roxmltree::Node::is_element) {
+            let tag = child.tag_name().name().to_ascii_lowercase();
+            let decls = self.stylesheet.declarations_for(child);
+            if style::display_none(child, &decls) {
+                continue;
+            }
+            let child_style = style::resolve_style(child, &decls, inherited, self.viewport)?;
+            if !child_style.visible {
+                continue;
+            }
+            let opacity = style::element_opacity(child, &decls);
+            if !opacity.is_finite() || opacity <= 0.0 {
+                continue;
+            }
+            let opacity = opacity.clamp(0.0, 1.0);
+            let local = element_transform(child, &decls)?;
+            let combined = matrix.concat(local);
+            if !combined.is_finite() {
+                continue;
+            }
+            if matches!(tag.as_str(), "g" | "a" | "switch") {
+                self.import_marker_children(tx, parent, child, &child_style, combined)?;
+                continue;
+            }
+            let Some(segments) = shape_segments(child, &decls, self.viewport, max_segments)? else {
+                continue;
+            };
+            if segments.is_empty() {
+                continue;
+            }
+            let transformed = transform_segments(&segments, combined);
+            let name = child
+                .attribute("id")
+                .filter(|value| !value.trim().is_empty())
+                .map_or_else(|| format!("marker-{tag}"), str::to_owned);
+            let _ = self.create_vector(
+                tx,
+                parent,
+                child,
+                &transformed,
+                &child_style,
+                &name,
+                opacity,
+                &tag,
+            )?;
+        }
         Ok(())
     }
 
     fn resolve_paints(
-        &self,
+        &mut self,
         style: &Style,
         space: &PaintSpace,
         include_fill: bool,
@@ -1412,7 +2297,12 @@ impl ImportContext<'_, '_> {
                 }
                 PaintValue::Reference(id) => {
                     let opacity = style.fill_opacity.clamp(0.0, 1.0);
-                    if let Some(paint) = self.gradient_paint(id, space, opacity) {
+                    let paint = if let Some(paint) = self.gradient_paint(id, space, opacity) {
+                        Some(paint)
+                    } else {
+                        self.pattern_paint(id, opacity)?
+                    };
+                    if let Some(paint) = paint {
                         fills.push(paint);
                     }
                 }
@@ -1446,8 +2336,12 @@ impl ImportContext<'_, '_> {
                     }
                     PaintValue::Reference(id) => {
                         let opacity = style.stroke_opacity.clamp(0.0, 1.0);
-                        self.gradient_paint(id, space, opacity)
-                            .map(|paint| (paint, opacity))
+                        if let Some(paint) = self.gradient_paint(id, space, opacity) {
+                            Some((paint, opacity))
+                        } else {
+                            self.pattern_paint(id, opacity)?
+                                .map(|paint| (paint, opacity))
+                        }
                     }
                 };
                 if let Some((paint, _)) = paint {
@@ -1694,54 +2588,288 @@ fn transformed_rect_bounds(
     (min_x, min_y, max_x - min_x, max_y - min_y)
 }
 
-fn collect_text_lines(node: XmlNode<'_, '_>) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    collect_text(node, &mut lines, &mut current);
-    push_normalized(&mut lines, &mut current);
-    lines
+struct TextPiece {
+    text: String,
+    style: Style,
+    line_break: bool,
 }
 
-fn collect_text(node: XmlNode<'_, '_>, lines: &mut Vec<String>, current: &mut String) {
-    for child in node.children() {
-        if child.is_text() {
-            if let Some(text) = child.text() {
-                current.push_str(text);
+fn assemble_text(pieces: &[TextPiece]) -> (String, Vec<(usize, usize, Style)>) {
+    let mut content = String::new();
+    let mut ranges: Vec<(usize, usize, Style)> = Vec::new();
+    for piece in pieces {
+        if piece.line_break {
+            let trimmed = content.trim_end_matches(' ').len();
+            content.truncate(trimmed);
+            if let Some(last) = ranges.last_mut()
+                && last.1 > content.len()
+            {
+                last.1 = content.len();
             }
-        } else if child.is_element() {
-            let tag = child.tag_name().name().to_ascii_lowercase();
-            if tag == "tspan" {
-                let new_line = child.attribute("x").is_some()
-                    || child.attribute("y").is_some()
-                    || child.attribute("dy").is_some();
-                if new_line {
-                    push_normalized(lines, current);
+            ranges.retain(|range| range.0 < range.1);
+            if !content.is_empty() && !content.ends_with('\n') {
+                content.push('\n');
+            }
+            continue;
+        }
+        let mut at_line_start = content.is_empty() || content.ends_with('\n');
+        let start = content.len();
+        let mut previous_space = content.ends_with(' ');
+        for character in piece.text.chars() {
+            if character.is_whitespace() {
+                if !at_line_start && !previous_space {
+                    content.push(' ');
+                    previous_space = true;
                 }
-                collect_text(child, lines, current);
-            } else if tag == "textpath" || tag == "a" {
-                collect_text(child, lines, current);
+            } else {
+                content.push(character);
+                at_line_start = false;
+                previous_space = false;
             }
         }
+        let end = content.len();
+        if end > start {
+            ranges.push((start, end, piece.style.clone()));
+        }
+    }
+    let trimmed = content.trim_end_matches(' ').len();
+    content.truncate(trimmed);
+    if let Some(last) = ranges.last_mut()
+        && last.1 > content.len()
+    {
+        last.1 = content.len();
+    }
+    ranges.retain(|range| range.0 < range.1);
+    (content, ranges)
+}
+
+fn resolve_baseline(style: &Style) -> Baseline {
+    if style.dominant_baseline != Baseline::Auto {
+        style.dominant_baseline
+    } else {
+        style.alignment_baseline
     }
 }
 
-fn push_normalized(lines: &mut Vec<String>, current: &mut String) {
-    let mut normalized = String::new();
-    let mut previous_space = false;
-    for character in current.chars() {
-        if character.is_whitespace() {
-            if !previous_space && !normalized.is_empty() {
-                normalized.push(' ');
-                previous_space = true;
-            }
-        } else {
-            normalized.push(character);
-            previous_space = false;
+fn baseline_offset(baseline: Baseline, font_size: f64) -> f64 {
+    match baseline {
+        Baseline::Auto
+        | Baseline::Alphabetic
+        | Baseline::TextAfter
+        | Baseline::Ideographic
+        | Baseline::Bottom => font_size,
+        Baseline::Middle | Baseline::Central | Baseline::Mathematical => font_size * 0.5,
+        Baseline::Hanging | Baseline::TextBefore | Baseline::Top => font_size * 0.2,
+    }
+}
+
+fn measure_text(content: &str, font_size: f64, letter_spacing: f64) -> f64 {
+    let mut max_width = 0.0f64;
+    for line in content.split('\n') {
+        let mut width = 0.0f64;
+        let mut count = 0usize;
+        for character in line.chars() {
+            width += character_advance(character) * font_size;
+            count = count.saturating_add(1);
+        }
+        if count > 1 {
+            width += letter_spacing * (count - 1) as f64;
+        }
+        max_width = max_width.max(width);
+    }
+    max_width.max(font_size * 0.5)
+}
+
+fn character_advance(character: char) -> f64 {
+    if character.is_whitespace() {
+        return 0.28;
+    }
+    match character {
+        'i' | 'l' | 'I' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ':' | ';' | '!' | '\'' | '|'
+        | '(' | ')' | '[' | ']' => 0.3,
+        'm' | 'M' | 'w' | 'W' | '@' | '%' => 0.85,
+        'A'..='Z' => 0.65,
+        '0'..='9' => 0.58,
+        _ if character.is_ascii_alphabetic() => 0.55,
+        _ if character.is_ascii() => 0.42,
+        _ => 0.85,
+    }
+}
+
+fn text_run_override(
+    start: usize,
+    end: usize,
+    piece: &Style,
+    base: &Style,
+    scale: f64,
+) -> Option<TextRun> {
+    if start >= end {
+        return None;
+    }
+    let mut run = TextRun {
+        start,
+        end,
+        ..TextRun::default()
+    };
+    let mut changed = false;
+    if piece.font_family != base.font_family {
+        run.font_family = Some(SmolStr::new(piece.font_family.as_str()));
+        changed = true;
+    }
+    if (piece.font_size - base.font_size).abs() > 1.0e-4 {
+        run.font_size = Some(to_f32(f64::from(piece.font_size) * scale));
+        changed = true;
+    }
+    if piece.font_weight != base.font_weight {
+        run.font_weight = Some(piece.font_weight.clamp(1, 1000));
+        changed = true;
+    }
+    if piece.font_italic != base.font_italic {
+        run.italic = Some(piece.font_italic);
+        changed = true;
+    }
+    if (piece.letter_spacing - base.letter_spacing).abs() > 1.0e-4 {
+        run.letter_spacing = Some(to_f32(f64::from(piece.letter_spacing) * scale));
+        changed = true;
+    }
+    if let (PaintValue::Solid(color), PaintValue::Solid(base_color)) = (&piece.fill, &base.fill) {
+        let differs = (color.r - base_color.r).abs() > 1.0e-4
+            || (color.g - base_color.g).abs() > 1.0e-4
+            || (color.b - base_color.b).abs() > 1.0e-4
+            || (color.a - base_color.a).abs() > 1.0e-4;
+        let opacity_differs = (piece.fill_opacity - base.fill_opacity).abs() > 1.0e-4;
+        if differs || opacity_differs {
+            let mut color = *color;
+            color.a = to_f32((f64::from(color.a) * f64::from(piece.fill_opacity)).clamp(0.0, 1.0));
+            run.color = Some(color);
+            changed = true;
         }
     }
-    let trimmed = normalized.trim_end().to_owned();
-    current.clear();
-    if !trimmed.is_empty() {
-        lines.push(trimmed);
+    changed.then_some(run)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MarkerSlot {
+    Start,
+    Mid,
+    End,
+}
+
+type Point2 = (f64, f64);
+type MarkerPlacement = (MarkerSlot, Point2, Point2);
+
+struct MarkerPath {
+    start: (f64, f64),
+    current: (f64, f64),
+    start_tangent: Option<(f64, f64)>,
+    end_tangent: Option<(f64, f64)>,
+    mids: Vec<((f64, f64), (f64, f64))>,
+    has_segment: bool,
+    previous_tangent: Option<(f64, f64)>,
+}
+
+fn marker_placements(segments: &[Segment]) -> Vec<MarkerPlacement> {
+    let mut placements = Vec::new();
+    let mut path: Option<MarkerPath> = None;
+    let flush = |path: &mut Option<MarkerPath>, placements: &mut Vec<MarkerPlacement>| {
+        if let Some(current) = path.take() {
+            if !current.has_segment {
+                return;
+            }
+            let start_tangent = current.start_tangent.unwrap_or((1.0, 0.0));
+            placements.push((MarkerSlot::Start, current.start, start_tangent));
+            let end_tangent = current.end_tangent.unwrap_or((1.0, 0.0));
+            placements.push((MarkerSlot::End, current.current, end_tangent));
+            for (point, tangent) in current.mids {
+                placements.push((MarkerSlot::Mid, point, tangent));
+            }
+        }
+    };
+    for segment in segments {
+        match *segment {
+            Segment::Move(x, y) => {
+                flush(&mut path, &mut placements);
+                path = Some(MarkerPath {
+                    start: (x, y),
+                    current: (x, y),
+                    start_tangent: None,
+                    end_tangent: None,
+                    mids: Vec::new(),
+                    has_segment: false,
+                    previous_tangent: None,
+                });
+            }
+            Segment::Line(x, y) => {
+                if let Some(current) = path.as_mut() {
+                    let tangent = (x - current.current.0, y - current.current.1);
+                    if current.start_tangent.is_none() {
+                        current.start_tangent = Some(tangent);
+                    }
+                    if current.has_segment
+                        && let Some(previous) = current.previous_tangent
+                    {
+                        current.mids.push((current.current, previous));
+                    }
+                    current.current = (x, y);
+                    current.end_tangent = Some(tangent);
+                    current.previous_tangent = Some(tangent);
+                    current.has_segment = true;
+                }
+            }
+            Segment::Cubic(x1, y1, x2, y2, x, y) => {
+                if let Some(current) = path.as_mut() {
+                    let start_point = current.current;
+                    let mut start_tangent = (x1 - start_point.0, y1 - start_point.1);
+                    if start_tangent.0.abs() < 1.0e-12 && start_tangent.1.abs() < 1.0e-12 {
+                        start_tangent = (x2 - start_point.0, y2 - start_point.1);
+                    }
+                    if start_tangent.0.abs() < 1.0e-12 && start_tangent.1.abs() < 1.0e-12 {
+                        start_tangent = (x - start_point.0, y - start_point.1);
+                    }
+                    if current.start_tangent.is_none() {
+                        current.start_tangent = Some(start_tangent);
+                    }
+                    if current.has_segment
+                        && let Some(previous) = current.previous_tangent
+                    {
+                        current.mids.push((current.current, previous));
+                    }
+                    let mut end_tangent = (x - x2, y - y2);
+                    if end_tangent.0.abs() < 1.0e-12 && end_tangent.1.abs() < 1.0e-12 {
+                        end_tangent = (x - x1, y - y1);
+                    }
+                    if end_tangent.0.abs() < 1.0e-12 && end_tangent.1.abs() < 1.0e-12 {
+                        end_tangent = (x - start_point.0, y - start_point.1);
+                    }
+                    current.current = (x, y);
+                    current.end_tangent = Some(end_tangent);
+                    current.previous_tangent = Some(end_tangent);
+                    current.has_segment = true;
+                }
+            }
+            Segment::Close => {
+                if let Some(current) = path.as_mut()
+                    && current.has_segment
+                {
+                    let tangent = (
+                        current.start.0 - current.current.0,
+                        current.start.1 - current.current.1,
+                    );
+                    if current.start_tangent.is_none() {
+                        current.start_tangent = Some(tangent);
+                    }
+                    let differs = (current.current.0 - current.start.0).abs() > 1.0e-9
+                        || (current.current.1 - current.start.1).abs() > 1.0e-9;
+                    if differs && let Some(previous) = current.previous_tangent {
+                        current.mids.push((current.current, previous));
+                    }
+                    current.current = current.start;
+                    current.end_tangent = Some(tangent);
+                    current.has_segment = true;
+                }
+            }
+        }
     }
+    flush(&mut path, &mut placements);
+    placements
 }

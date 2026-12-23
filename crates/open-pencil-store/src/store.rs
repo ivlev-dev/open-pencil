@@ -1,18 +1,41 @@
 //! High-level store combining the redb catalog with canonical document files.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
+
+use open_pencil_graph::Document;
 
 use crate::catalog::Catalog;
 use crate::error::StoreError;
-use crate::files::{CATALOG_FILE_NAME, DocumentFiles, validate_relative_path};
-use crate::hash::{now_millis, sha256_hex};
+use crate::files::{CATALOG_FILE_NAME, DocumentFiles, THUMBNAILS_DIR, validate_relative_path};
+use crate::hash::{now_millis, sha256_hex, system_time_millis};
 use crate::model::{
-    Design, DesignId, DocumentStatus, PendingWrite, PendingWriteState, ProjectId, RecoveryEvent,
+    CacheCleanupReport, CatalogQuery, Design, DesignId, DocumentStatus, LibraryId, PendingWrite,
+    PendingWriteState, ProjectId, PublishedComponent, PublishedLibrary, RecoveryEvent,
     RecoveryReport,
 };
+use crate::thumbnail::{generate_design_thumbnail, validate_thumbnail_png};
 
 fn ignore_cleanup<T>(_result: Result<T, StoreError>) {}
+
+fn remove_cache_file(path: &Path, relative: &str, bytes_freed: &mut u64) -> Result<(), StoreError> {
+    let size = fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    match fs::remove_file(path) {
+        Ok(()) => {
+            *bytes_freed = bytes_freed.saturating_add(size);
+            Ok(())
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(StoreError::Io {
+            path: relative.to_string(),
+            source: err,
+        }),
+    }
+}
 
 /// Local library store: a redb catalog plus atomic document files under one data directory.
 pub struct Store {
@@ -140,13 +163,19 @@ impl Store {
                 return Err(err);
             }
         };
-        self.catalog.finalize_saved_document(
+        let saved = self.catalog.finalize_saved_document(
             design_id,
             fingerprint.content_hash,
             fingerprint.size,
             fingerprint.modified_at,
             started_at,
-        )
+        )?;
+        if saved.thumbnail.is_some()
+            && let Ok(updated) = self.clear_design_thumbnail(design_id)
+        {
+            return Ok(updated);
+        }
+        Ok(saved)
     }
 
     fn ensure_not_modified_externally(&self, design: &Design) -> Result<(), StoreError> {
@@ -314,6 +343,21 @@ impl Store {
         self.catalog.set_design_thumbnail(design_id, Some(relative))
     }
 
+    /// Validates and atomically stores a PNG thumbnail for a design.
+    pub fn store_thumbnail_from_png(
+        &self,
+        design_id: DesignId,
+        png_bytes: &[u8],
+    ) -> Result<Design, StoreError> {
+        validate_thumbnail_png(png_bytes)?;
+        if self.catalog.get_design(design_id)?.is_none() {
+            return Err(StoreError::DesignNotFound(design_id));
+        }
+        let relative = DocumentFiles::thumbnail_relative_path(design_id);
+        self.files.write_atomic(&relative, png_bytes)?;
+        self.catalog.set_design_thumbnail(design_id, Some(relative))
+    }
+
     /// Loads a design's thumbnail if one has been saved.
     pub fn load_thumbnail(&self, design_id: DesignId) -> Result<Option<Vec<u8>>, StoreError> {
         let design = self
@@ -328,6 +372,172 @@ impl Store {
             Err(StoreError::FileNotFound { .. }) => Ok(None),
             Err(err) => Err(err),
         }
+    }
+
+    /// Returns a design's cached thumbnail PNG, if one exists.
+    pub fn get_design_thumbnail(&self, design_id: DesignId) -> Result<Option<Vec<u8>>, StoreError> {
+        self.load_thumbnail(design_id)
+    }
+
+    /// Removes a design's cached thumbnail file and clears its catalog reference.
+    pub fn clear_design_thumbnail(&self, design_id: DesignId) -> Result<Design, StoreError> {
+        let design = self
+            .catalog
+            .get_design(design_id)?
+            .ok_or(StoreError::DesignNotFound(design_id))?;
+        let default_relative = DocumentFiles::thumbnail_relative_path(design_id);
+        if let Some(thumbnail) = design.thumbnail.as_deref()
+            && self.files.exists(thumbnail)?
+        {
+            self.files.delete(thumbnail)?;
+        }
+        if design.thumbnail.as_deref() != Some(default_relative.as_str())
+            && self.files.exists(&default_relative)?
+        {
+            self.files.delete(&default_relative)?;
+        }
+        self.catalog.set_design_thumbnail(design_id, None)
+    }
+
+    /// Renders a document thumbnail and stores it for a design.
+    pub fn store_design_thumbnail(
+        &self,
+        design_id: DesignId,
+        document: &Document,
+        max_size: u32,
+    ) -> Result<Design, StoreError> {
+        let png = generate_design_thumbnail(document, max_size)?;
+        self.store_thumbnail_from_png(design_id, &png)
+    }
+
+    /// Regenerates and replaces a design's stored thumbnail from its document.
+    pub fn regenerate_thumbnail(
+        &self,
+        design_id: DesignId,
+        document: &Document,
+        max_size: u32,
+    ) -> Result<Design, StoreError> {
+        self.store_design_thumbnail(design_id, document, max_size)
+    }
+
+    /// Records a design as the most recently opened file.
+    pub fn record_recent(&self, design_id: DesignId) -> Result<Design, StoreError> {
+        self.catalog.record_recent(design_id)
+    }
+
+    /// Lists recently opened files, newest first, with duplicates removed.
+    pub fn list_recent(&self, limit: usize) -> Result<Vec<Design>, StoreError> {
+        self.catalog.list_recent(limit)
+    }
+
+    /// Clears the recent files list.
+    pub fn clear_recent(&self) -> Result<(), StoreError> {
+        self.catalog.clear_recent()
+    }
+
+    /// Publishes or updates the library linked to a design.
+    pub fn publish_library(
+        &self,
+        design_id: DesignId,
+        name: &str,
+        version: &str,
+        components: Vec<PublishedComponent>,
+    ) -> Result<PublishedLibrary, StoreError> {
+        self.catalog
+            .publish_library(design_id, name, version, components)
+    }
+
+    /// Loads one published library by ID.
+    pub fn get_published_library(
+        &self,
+        id: LibraryId,
+    ) -> Result<Option<PublishedLibrary>, StoreError> {
+        self.catalog.get_published_library(id)
+    }
+
+    /// Lists all published libraries.
+    pub fn list_published_libraries(&self) -> Result<Vec<PublishedLibrary>, StoreError> {
+        self.catalog.list_published_libraries()
+    }
+
+    /// Returns the library published from a design, if any.
+    pub fn published_library_for_design(
+        &self,
+        design_id: DesignId,
+    ) -> Result<Option<PublishedLibrary>, StoreError> {
+        self.catalog.published_library_for_design(design_id)
+    }
+
+    /// Removes a published library record.
+    pub fn unpublish_library(&self, id: LibraryId) -> Result<(), StoreError> {
+        self.catalog.unpublish_library(id)
+    }
+
+    /// Removes orphaned or stale thumbnails and enforces the thumbnail cache byte budget.
+    pub fn cleanup_cache(
+        &self,
+        max_thumbnail_bytes: u64,
+    ) -> Result<CacheCleanupReport, StoreError> {
+        let mut report = CacheCleanupReport::default();
+        let designs = self.catalog.query_designs(&CatalogQuery::default())?;
+        let mut referenced: HashMap<String, DesignId> = HashMap::new();
+        for design in &designs {
+            if let Some(thumbnail) = design.thumbnail.as_deref() {
+                referenced.insert(thumbnail.to_string(), design.id);
+            }
+        }
+        let thumbnails_dir = self.files.root().join(THUMBNAILS_DIR);
+        let entries = match fs::read_dir(&thumbnails_dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(report),
+            Err(err) => return Err(StoreError::io(&thumbnails_dir, err)),
+        };
+        let mut survivors: Vec<(String, u64, u64)> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|err| StoreError::io(&thumbnails_dir, err))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|err| StoreError::io(entry.path(), err))?;
+            if !file_type.is_file() || file_type.is_symlink() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let relative = format!("{THUMBNAILS_DIR}/{name}");
+            let path = entry.path();
+            let metadata = entry.metadata().map_err(|err| StoreError::io(&path, err))?;
+            let size = metadata.len();
+            if name.contains(".tmp-") {
+                remove_cache_file(&path, &relative, &mut report.bytes_freed)?;
+                report.removed_temp_files.push(relative);
+                continue;
+            }
+            if !referenced.contains_key(&relative) {
+                remove_cache_file(&path, &relative, &mut report.bytes_freed)?;
+                report.removed_orphan_thumbnails.push(relative);
+                continue;
+            }
+            let modified = metadata.modified().map(system_time_millis).unwrap_or(0);
+            survivors.push((relative, modified, size));
+        }
+        survivors.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let mut total: u64 = survivors
+            .iter()
+            .fold(0u64, |sum, (_, _, size)| sum.saturating_add(*size));
+        for (relative, _, size) in survivors {
+            if total <= max_thumbnail_bytes {
+                break;
+            }
+            let path = self.files.root().join(&relative);
+            remove_cache_file(&path, &relative, &mut report.bytes_freed)?;
+            total = total.saturating_sub(size);
+            if let Some(design_id) = referenced.get(&relative) {
+                ignore_cleanup(self.catalog.set_design_thumbnail(*design_id, None));
+            }
+            report.removed_oversized_thumbnails.push(relative);
+        }
+        Ok(report)
     }
 
     /// Completes or discards unfinished saves from the journal and removes stray temp files.
@@ -424,6 +634,9 @@ impl Store {
         }
 
         for path in self.files.cleanup_stray_temps(&referenced_temps)? {
+            events.push(RecoveryEvent::RemovedStrayTemp { path });
+        }
+        for path in self.files.cleanup_stray_thumbnail_temps()? {
             events.push(RecoveryEvent::RemovedStrayTemp { path });
         }
         Ok(RecoveryReport { events })

@@ -1,0 +1,17 @@
+[package]
+name = "open-pencil-fuzz-smoke"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[dependencies]
+open-pencil-acp = { path = "../../crates/open-pencil-acp" }
+open-pencil-fig = { path = "../../packages/fig/crate" }
+open-pencil-io = { path = "../../crates/open-pencil-io" }
+open-pencil-mcp = { path = "../../crates/open-pencil-mcp" }
+open-pencil-protocol = { path = "../../crates/open-pencil-protocol" }
+open-pencil-text = { path = "../../crates/open-pencil-text" }
+open-pencil-tools = { path = "../../crates/open-pencil-tools" }
+serde_json = "1"
+
+[workspace]

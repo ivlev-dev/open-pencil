@@ -1,8 +1,11 @@
 //! Document formats, import, and export for OpenPencil.
 //!
-//! Supports the `.fig`, `.jam`, and `.deck` archive family over `open-pencil-graph::Document`
-//! and the `open-pencil-fig` Kiwi/archive codec, plus SVG import and export. Every other format
-//! is recognized by extension or magic and rejected with [`IoError::UnsupportedFormat`].
+//! Supports the `.fig`, `.jam`, and `.deck` archive family over `open-pencil-graph::Document`,
+//! the `open-pencil-fig` Kiwi/archive codec, `.pen` JSON import, `.sketch` archive import,
+//! HTML/CSS/Tailwind/JSX import and export, SVG import and export, draw.io
+//! `.drawio`/`.dio`/`.drawio.png`/`.drawio.svg` import and export, and Mermaid `.mmd`/`.mermaid`
+//! flowchart and sequence diagram import. Every other format is recognized by extension or magic
+//! and rejected with [`IoError::UnsupportedFormat`].
 //!
 //! The public surface is built around [`IORegistry`] plus free functions for the common cases:
 //!
@@ -16,10 +19,20 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod drawio;
+mod dtcg;
 mod error;
 mod fig;
 mod format;
+mod html;
 mod limits;
+mod lottie;
+mod mermaid;
+mod pdf;
+mod pen;
+mod pptx;
+mod sketch;
+mod spec;
 mod svg;
 
 use std::io::Read;
@@ -29,9 +42,49 @@ use open_pencil_fig::Error as FigError;
 use open_pencil_fig::archive::FigArchive;
 use open_pencil_graph::Document;
 
+pub use dtcg::{
+    export_dtcg_tokens, export_dtcg_tokens_with_limits, import_dtcg_tokens,
+    import_dtcg_tokens_with_limits, read_dtcg_tokens_bytes, read_dtcg_tokens_bytes_with_limits,
+};
 pub use error::{IOError, IoError};
 pub use format::{DocumentFormat, FigFormat};
+pub use html::{
+    export_css, export_css_with_limits, export_html, export_html_document,
+    export_html_document_with_limits, export_html_with_limits, export_jsx, export_jsx_with_limits,
+    export_tailwind, export_tailwind_jsx, export_tailwind_jsx_with_limits,
+    export_tailwind_with_limits, from_html, from_html_bytes, from_html_bytes_with_limits,
+    from_html_with_limits, from_jsx_bytes, html_to_document, html_to_document_with_css,
+    html_to_document_with_css_and_limits, html_to_document_with_limits, import_html,
+    import_html_with_limits, jsx_to_document, jsx_to_document_with_limits, read_html_bytes,
+    read_html_bytes_with_limits, read_html_document_bytes, read_html_document_bytes_with_limits,
+    read_jsx_bytes, read_jsx_bytes_with_limits, tailwind_html_to_document,
+    tailwind_html_to_document_with_limits, tailwind_jsx_to_document,
+    tailwind_jsx_to_document_with_limits, to_html_bytes, write_css_bytes,
+    write_css_bytes_with_limits, write_html_bytes, write_html_bytes_with_limits, write_jsx_bytes,
+    write_jsx_bytes_with_limits, write_tailwind_bytes, write_tailwind_bytes_with_limits,
+    write_tailwind_jsx_bytes, write_tailwind_jsx_bytes_with_limits,
+};
 pub use limits::IoLimits;
+pub use lottie::{
+    LOTTIE_COMPOSITION_PLUGIN_KEY, LOTTIE_MOTION_ACTION, LOTTIE_MOTION_BEHAVIOR_ID,
+    export_dotlottie, export_dotlottie_with_limits, export_lottie_bytes,
+    export_lottie_bytes_with_limits, export_lottie_json, export_lottie_json_with_limits,
+    read_dotlottie_bytes, read_dotlottie_bytes_with_limits, read_lottie_bytes,
+    read_lottie_bytes_with_limits,
+};
+pub use pdf::{PdfExportOptions, PdfPageSelector, export_pdf, export_pdf_with_limits};
+pub use pptx::{export_pptx, export_pptx_with_limits};
+pub use spec::{
+    DesignMarkdown, DesignTokenSections, MarkdownBlock, SPEC_BUNDLE_ARCHIVE_FORMAT,
+    SPEC_BUNDLE_FORMAT, SpecBundle, SpecBundleArchive, SpecBundleRow, SpecBundleTable,
+    SpecBundleValue, design_markdown_to_document, design_markdown_to_document_with_limits,
+    export_design_markdown, export_design_markdown_with_limits, export_spec_bundle,
+    export_spec_bundle_json, export_spec_bundle_json_with_limits, export_spec_bundle_with_limits,
+    export_spec_bundle_with_preview, parse_design_markdown, parse_design_markdown_with_limits,
+    read_design_markdown_bytes, read_design_markdown_bytes_with_limits, read_spec_bundle,
+    read_spec_bundle_archive, read_spec_bundle_with_limits, spec_bundle_to_document,
+    spec_bundle_to_document_with_limits,
+};
 pub use svg::{
     SVG_FILL_RULE_PLUGIN_KEY, SVG_PATH_PLUGIN_KEY, SvgExportOptions, SvgPageSelector, export_svg,
     export_svg_with_limits,
@@ -91,6 +144,142 @@ pub fn from_fig_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Doc
     read_document_with_limits(bytes, limits)
 }
 
+/// Reads a `.pen` JSON document with default limits.
+pub fn read_pen_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_pen_bytes_with_limits(bytes, &IoLimits::default())
+}
+
+/// Reads a `.pen` JSON document with explicit limits.
+pub fn read_pen_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    check_input(bytes, limits)?;
+    pen::read_pen(bytes, limits)
+}
+
+/// Reads a `.pen` JSON document from text with default limits.
+pub fn pen_json_to_document(json: &str) -> Result<Document, IoError> {
+    pen_json_to_document_with_limits(json, &IoLimits::default())
+}
+
+/// Reads a `.pen` JSON document from text with explicit limits.
+pub fn pen_json_to_document_with_limits(
+    json: &str,
+    limits: &IoLimits,
+) -> Result<Document, IoError> {
+    read_pen_bytes_with_limits(json.as_bytes(), limits)
+}
+
+/// Alias for [`read_pen_bytes`].
+pub fn from_pen_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_pen_bytes(bytes)
+}
+
+/// Alias for [`read_pen_bytes_with_limits`].
+pub fn from_pen_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    read_pen_bytes_with_limits(bytes, limits)
+}
+
+/// Reads a `.sketch` archive with default limits.
+pub fn read_sketch_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_sketch_bytes_with_limits(bytes, &IoLimits::default())
+}
+
+/// Reads a `.sketch` archive with explicit limits.
+pub fn read_sketch_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    check_input(bytes, limits)?;
+    sketch::read_sketch(bytes, limits)
+}
+
+/// Alias for [`read_sketch_bytes`].
+pub fn from_sketch_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_sketch_bytes(bytes)
+}
+
+/// Alias for [`read_sketch_bytes_with_limits`].
+pub fn from_sketch_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    read_sketch_bytes_with_limits(bytes, limits)
+}
+
+/// Reads a `.drawio`, `.dio`, `.drawio.png`, or `.drawio.svg` diagram with default limits.
+pub fn read_drawio_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_drawio_bytes_with_limits(bytes, &IoLimits::default())
+}
+
+/// Reads a draw.io diagram with explicit limits.
+pub fn read_drawio_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    check_input(bytes, limits)?;
+    drawio::read_drawio(bytes, limits)
+}
+
+/// Alias for [`read_drawio_bytes`].
+pub fn from_drawio_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_drawio_bytes(bytes)
+}
+
+/// Alias for [`read_drawio_bytes_with_limits`].
+pub fn from_drawio_bytes_with_limits(bytes: &[u8], limits: &IoLimits) -> Result<Document, IoError> {
+    read_drawio_bytes_with_limits(bytes, limits)
+}
+
+/// Reads a Mermaid diagram (`.mmd`/`.mermaid`) with default limits.
+pub fn read_mermaid_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_mermaid_bytes_with_limits(bytes, &IoLimits::default())
+}
+
+/// Reads a Mermaid diagram with explicit limits.
+pub fn read_mermaid_bytes_with_limits(
+    bytes: &[u8],
+    limits: &IoLimits,
+) -> Result<Document, IoError> {
+    check_input(bytes, limits)?;
+    mermaid::read_mermaid(bytes, limits)
+}
+
+/// Reads a Mermaid diagram from text with default limits.
+pub fn from_mermaid_text(text: &str) -> Result<Document, IoError> {
+    from_mermaid_text_with_limits(text, &IoLimits::default())
+}
+
+/// Reads a Mermaid diagram from text with explicit limits.
+pub fn from_mermaid_text_with_limits(text: &str, limits: &IoLimits) -> Result<Document, IoError> {
+    read_mermaid_bytes_with_limits(text.as_bytes(), limits)
+}
+
+/// Converts Mermaid diagram text into a document.
+pub fn mermaid_to_document(text: &str) -> Result<Document, IoError> {
+    from_mermaid_text(text)
+}
+
+/// Alias for [`read_mermaid_bytes`].
+pub fn from_mermaid_bytes(bytes: &[u8]) -> Result<Document, IoError> {
+    read_mermaid_bytes(bytes)
+}
+
+/// Alias for [`read_mermaid_bytes_with_limits`].
+pub fn from_mermaid_bytes_with_limits(
+    bytes: &[u8],
+    limits: &IoLimits,
+) -> Result<Document, IoError> {
+    read_mermaid_bytes_with_limits(bytes, limits)
+}
+
+/// Writes a document as a minimal uncompressed `.drawio` XML file with default limits.
+pub fn write_drawio_bytes(document: &Document) -> Result<Vec<u8>, IoError> {
+    write_drawio_bytes_with_limits(document, &IoLimits::default())
+}
+
+/// Writes a document as a minimal uncompressed `.drawio` XML file with explicit limits.
+pub fn write_drawio_bytes_with_limits(
+    document: &Document,
+    limits: &IoLimits,
+) -> Result<Vec<u8>, IoError> {
+    drawio::write_drawio(document, limits)
+}
+
+/// Alias for [`write_drawio_bytes`].
+pub fn to_drawio_bytes(document: &Document) -> Result<Vec<u8>, IoError> {
+    write_drawio_bytes(document)
+}
+
 /// Converts an already-read archive into a document with default limits.
 pub fn fig_archive_to_document(archive: &FigArchive) -> Result<Document, IoError> {
     fig_archive_to_document_with_limits(archive, &IoLimits::default())
@@ -132,6 +321,33 @@ pub fn write_document_as_with_limits(
     if format == DocumentFormat::Svg {
         let markup = svg::export_svg_with_limits(document, &SvgExportOptions::default(), limits)?;
         return Ok(markup.into_bytes());
+    }
+    if format == DocumentFormat::Drawio {
+        return drawio::write_drawio(document, limits);
+    }
+    if format == DocumentFormat::Markdown {
+        return spec::write_markdown(document, limits);
+    }
+    if format == DocumentFormat::Pdf {
+        return pdf::export_pdf_with_limits(document, &PdfExportOptions::default(), limits);
+    }
+    if format == DocumentFormat::Pptx {
+        return pptx::export_pptx_with_limits(document, limits);
+    }
+    if format == DocumentFormat::Lottie {
+        return lottie::write_lottie(document, limits);
+    }
+    if format == DocumentFormat::DotLottie {
+        return lottie::export_dotlottie_with_limits(document, limits);
+    }
+    if format == DocumentFormat::DesignTokens {
+        return dtcg::write(document, limits);
+    }
+    if format == DocumentFormat::Html {
+        return html::write_html_bytes_with_limits(document, limits);
+    }
+    if format == DocumentFormat::Jsx {
+        return html::write_jsx_bytes_with_limits(document, limits);
     }
     let archive = document_to_fig_archive_with_limits(document, Some(format), limits)?;
     fig::write_archive_bytes(&archive, limits)
@@ -294,6 +510,39 @@ fn read_archive_bytes(
 ) -> Result<Document, IoError> {
     if format == DocumentFormat::Svg {
         return svg::read_svg(bytes, limits);
+    }
+    if format == DocumentFormat::Pen {
+        return pen::read_pen(bytes, limits);
+    }
+    if format == DocumentFormat::Sketch {
+        return sketch::read_sketch(bytes, limits);
+    }
+    if format == DocumentFormat::Drawio {
+        return drawio::read_drawio(bytes, limits);
+    }
+    if format == DocumentFormat::Mermaid {
+        return mermaid::read_mermaid(bytes, limits);
+    }
+    if format == DocumentFormat::Markdown {
+        return spec::read_markdown(bytes, limits);
+    }
+    if format == DocumentFormat::Pdf || format == DocumentFormat::Pptx {
+        return Err(IoError::UnsupportedFormat(format));
+    }
+    if format == DocumentFormat::Lottie {
+        return lottie::read_lottie(bytes, limits);
+    }
+    if format == DocumentFormat::DotLottie {
+        return lottie::read_dotlottie_bytes_with_limits(bytes, limits);
+    }
+    if format == DocumentFormat::DesignTokens {
+        return dtcg::read(bytes, limits);
+    }
+    if format == DocumentFormat::Html {
+        return html::read_html(bytes, limits);
+    }
+    if format == DocumentFormat::Jsx {
+        return html::read_jsx_bytes_with_limits(bytes, limits);
     }
     let archive = FigArchive::read(bytes)?;
     fig::fig_archive_to_document(&archive, limits)

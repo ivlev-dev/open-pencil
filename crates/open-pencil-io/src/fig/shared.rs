@@ -8,9 +8,9 @@ use open_pencil_fig::kiwi::{Encoder, Reader, Schema};
 use open_pencil_fig::model;
 use open_pencil_graph::{
     AutoLayout, BlendMode, Blur, BoxShadow, Color, CornerRadii, CounterAxisAlign, DataValue,
-    Effect, GradientStop, ImagePaint, ImageScaleMode, LayoutMode, Paint, PaintKind, PluginData,
-    Point, PrimaryAxisAlign, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin, TextAlign,
-    TextAutoResize, TextPayload, TextWrap, Transform, VerticalAlign,
+    Effect, GradientStop, ImagePaint, ImageScaleMode, LayoutMode, MaskType, Paint, PaintKind,
+    PluginData, Point, PrimaryAxisAlign, SizingMode, Stroke, StrokeAlign, StrokeCap, StrokeJoin,
+    TextAlign, TextAutoResize, TextPayload, TextWrap, Transform, VerticalAlign,
 };
 use smol_str::SmolStr;
 
@@ -363,6 +363,8 @@ pub(super) struct DerivedNode {
     pub(super) locked: bool,
     pub(super) opacity: f32,
     pub(super) blend_mode: BlendMode,
+    pub(super) is_mask: bool,
+    pub(super) mask_type: MaskType,
     pub(super) transform: Transform,
     pub(super) corner_radius: CornerRadii,
     pub(super) fills: Vec<Paint>,
@@ -410,6 +412,12 @@ pub(super) fn derive_node(
             .blend_mode()
             .map(map_blend_mode)
             .unwrap_or(BlendMode::Normal),
+        is_mask: nc.mask().unwrap_or(false),
+        mask_type: match nc.mask_type() {
+            Some(model::MaskType::Outline) => MaskType::Vector,
+            Some(model::MaskType::Luminance) => MaskType::Luminance,
+            _ => MaskType::Alpha,
+        },
         transform,
         corner_radius,
         fills,
@@ -536,6 +544,14 @@ fn map_blend_mode(mode: &model::BlendMode) -> BlendMode {
         model::BlendMode::Color => BlendMode::Color,
         model::BlendMode::Luminosity => BlendMode::Luminosity,
         model::BlendMode::Unlisted(_) => BlendMode::Normal,
+    }
+}
+
+pub(super) fn model_mask_type(mask_type: MaskType) -> model::MaskType {
+    match mask_type {
+        MaskType::Alpha => model::MaskType::Alpha,
+        MaskType::Vector => model::MaskType::Outline,
+        MaskType::Luminance => model::MaskType::Luminance,
     }
 }
 
@@ -836,13 +852,27 @@ fn linear_points(transform: Option<&model::Matrix>, width: f32, height: f32) -> 
 }
 
 fn radial_params(transform: Option<&model::Matrix>, width: f32, height: f32) -> (Point, f32) {
+    let width = f64::from(width);
+    let height = f64::from(height);
+    if let Some(affine) = transform.map(Affine::from_matrix)
+        && affine.m00.abs() < 1e-12
+        && affine.m01.abs() < 1e-12
+        && affine.m10.abs() < 1e-12
+        && affine.m11.abs() < 1e-12
+    {
+        return (
+            Point::new(
+                finite_f32(affine.m02 * width, 0.0),
+                finite_f32(affine.m12 * height, 0.0),
+            ),
+            0.0,
+        );
+    }
     let inverse = transform
         .map(Affine::from_matrix)
         .and_then(Affine::invert)
         .unwrap_or(Affine::IDENTITY);
     let (center_x, center_y) = inverse.apply(0.5, 0.5);
-    let width = f64::from(width);
-    let height = f64::from(height);
     let dx = inverse.m00 * 0.5 * width;
     let dy = inverse.m10 * 0.5 * height;
     let radius = (dx * dx + dy * dy).sqrt();
@@ -886,25 +916,20 @@ fn radial_transform(center: Point, radius: f32, width: f32, height: f32) -> Opti
     let width = if width.abs() < 1e-9 { 1.0 } else { width };
     let height = if height.abs() < 1e-9 { 1.0 } else { height };
     let radius = f64::from(radius).max(0.0);
-    let scale_x = if radius > 0.0 {
-        2.0 * radius / width
-    } else {
-        1.0
-    };
-    let scale_y = if radius > 0.0 {
-        2.0 * radius / height
-    } else {
-        1.0
-    };
+    let scale_x = 2.0 * radius / width;
+    let scale_y = 2.0 * radius / height;
     // Gradient center (0.5, 0.5) maps to (center.x, center.y); radius 0.5 to r pixels.
     let inverse = Affine {
         m00: scale_x,
         m01: 0.0,
-        m02: f64::from(center.x) / width + 0.5 - 0.5 * scale_x,
+        m02: f64::from(center.x) / width - 0.5 * scale_x,
         m10: 0.0,
         m11: scale_y,
-        m12: f64::from(center.y) / height + 0.5 - 0.5 * scale_y,
+        m12: f64::from(center.y) / height - 0.5 * scale_y,
     };
+    if radius <= 0.0 {
+        return Some(inverse.to_model());
+    }
     inverse.invert().map(Affine::to_model)
 }
 
@@ -989,6 +1014,7 @@ fn convert_paint(
             PaintKind::Image(ImagePaint {
                 image_ref,
                 scale_mode: map_image_scale_mode(paint.image_scale_mode.as_ref()),
+                adjustments: Default::default(),
             })
         }
         // Unsupported paint kinds stay in the preserved raw record and are omitted from the
@@ -1009,6 +1035,7 @@ pub(super) fn paint_to_model(paint: &Paint, width: f32, height: f32) -> model::P
             PaintKind::LinearGradient { .. } => model::PaintType::GradientLinear,
             PaintKind::RadialGradient { .. } => model::PaintType::GradientRadial,
             PaintKind::Image(_) => model::PaintType::Image,
+            PaintKind::MeshGradient(_) | PaintKind::Shader(_) => model::PaintType::Solid,
         }),
         opacity: Some(f64::from(paint.opacity)),
         visible: Some(paint.visible),
@@ -1037,6 +1064,16 @@ pub(super) fn paint_to_model(paint: &Paint, width: f32, height: f32) -> model::P
                 ..model::Image::default()
             }));
             output.image_scale_mode = Some(model_image_scale_mode(image.scale_mode));
+        }
+        PaintKind::MeshGradient(mesh) => {
+            let color = mesh
+                .points
+                .first()
+                .map_or(Color::from_rgb8(0xd1, 0xd1, 0xd1), |point| point.color);
+            output.color = Some(to_model_color(color));
+        }
+        PaintKind::Shader(shader) => {
+            output.color = Some(to_model_color(shader.fallback));
         }
     }
     output
@@ -1211,8 +1248,8 @@ fn derive_effects(nc: &model::NodeChange, limits: &IoLimits) -> Result<Vec<Effec
 pub(super) fn effects_to_model(effects: &[Effect]) -> Vec<model::Effect> {
     effects
         .iter()
-        .map(|effect| match effect {
-            Effect::DropShadow(shadow) | Effect::InnerShadow(shadow) => model::Effect {
+        .filter_map(|effect| match effect {
+            Effect::DropShadow(shadow) | Effect::InnerShadow(shadow) => Some(model::Effect {
                 r#type: Some(match effect {
                     Effect::InnerShadow(_) => model::EffectType::InnerShadow,
                     _ => model::EffectType::DropShadow,
@@ -1227,8 +1264,8 @@ pub(super) fn effects_to_model(effects: &[Effect]) -> Vec<model::Effect> {
                 spread: Some(f64::from(shadow.spread)),
                 color: Some(to_model_color(shadow.color)),
                 ..model::Effect::default()
-            },
-            Effect::LayerBlur(blur) | Effect::BackgroundBlur(blur) => model::Effect {
+            }),
+            Effect::LayerBlur(blur) | Effect::BackgroundBlur(blur) => Some(model::Effect {
                 r#type: Some(match effect {
                     Effect::LayerBlur(_) => model::EffectType::ForegroundBlur,
                     _ => model::EffectType::BackgroundBlur,
@@ -1237,7 +1274,11 @@ pub(super) fn effects_to_model(effects: &[Effect]) -> Vec<model::Effect> {
                 visible: Some(blur.visible),
                 blend_mode: Some(model::BlendMode::Normal),
                 ..model::Effect::default()
-            },
+            }),
+            Effect::ProgressiveBlur(_)
+            | Effect::Glass(_)
+            | Effect::Noise(_)
+            | Effect::Dither(_) => None,
         })
         .collect()
 }
@@ -1376,6 +1417,7 @@ fn derive_text(
         vertical_align,
         wrap: TextWrap::Word,
         auto_resize,
+        ..TextPayload::default()
     })))
 }
 

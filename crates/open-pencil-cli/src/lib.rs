@@ -2,9 +2,17 @@
 
 #![forbid(unsafe_code)]
 
+mod analysis;
 mod cli;
 mod commands;
 mod error;
+mod libraries;
+mod library;
+mod lint;
+mod query;
+mod remote;
+mod tokens;
+mod variables;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -13,8 +21,11 @@ use std::process::ExitCode;
 use clap::Parser;
 
 pub use cli::{
-    Cli, Command, ConvertArgs, DocumentFormatArg, EvalArgs, ExportArgs, ExportFormatArg, InfoArgs,
-    McpArgs, RenderArgs, ToolsArgs, TreeArgs,
+    AnalyzeArgs, AnalyzeWhat, BundleAction, BundleArgs, Cli, Command, ConvertArgs,
+    DocumentFormatArg, DocumentsArgs, EvalArgs, ExportArgs, ExportFormatArg, FindArgs, InfoArgs,
+    LibrariesArgs, LintArgs, McpArgs, NodeArgs, QueryArgs, RecentArgs, RemoteAction, RemoteArgs,
+    RenderArgs, SettingsAction, SettingsArgs, ThumbnailsAction, ThumbnailsArgs, TokensArgs,
+    ToolArgs, ToolsArgs, TreeArgs, VariablesArgs,
 };
 pub use error::CliError;
 
@@ -49,7 +60,11 @@ where
         Err(error) => {
             let stderr = std::io::stderr();
             let mut out = stderr.lock();
-            let _ = writeln!(out, "error: {error}");
+            if matches!(error, CliError::Rpc(..)) {
+                let _ = writeln!(out, "{error}");
+            } else {
+                let _ = writeln!(out, "error: {error}");
+            }
             ExitCode::from(error.exit_code())
         }
     }
@@ -60,11 +75,26 @@ fn execute(cli: Cli) -> Result<(), CliError> {
         Command::Version => commands::version(),
         Command::Info(args) => commands::info(&args),
         Command::Tree(args) => commands::tree(&args),
+        Command::Node(args) => commands::node(&args),
         Command::Export(args) => commands::export(&args),
         Command::Render(args) => commands::render(&args),
         Command::Convert(args) => commands::convert(&args),
         Command::Tools(args) => commands::tools(&args),
+        Command::Tool(args) => commands::tool(&args),
+        Command::Find(args) => commands::find(&args),
+        Command::Variables(args) => variables::variables(&args),
+        Command::Tokens(args) => tokens::tokens(&args),
+        Command::Lint(args) => lint::lint(&args),
+        Command::Query(args) => query::query(&args),
+        Command::Libraries(args) => libraries::libraries(&args),
+        Command::Analyze(args) => analysis::analyze(&args),
+        Command::Documents(args) => library::documents(&args),
+        Command::Recent(args) => library::recent(&args),
+        Command::Bundle(args) => library::bundle(&args),
+        Command::Thumbnails(args) => library::thumbnails(&args),
+        Command::Settings(args) => library::settings(&args),
         Command::Mcp(args) => commands::mcp(&args),
+        Command::Remote(args) => remote::remote(&args),
         Command::Eval(args) => commands::eval(&args),
     }
 }

@@ -5,14 +5,18 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::ElementHandle;
+use open_pencil_acp::{
+    JsonRpcId, PermissionOption, PermissionOptionKind, Question, QuestionId, QuestionRequest,
+    ToolCallInfo,
+};
 use open_pencil_store::Store;
 use serde_json::Value;
-use slint::platform::PointerEventButton;
+use slint::platform::{Key, PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, Model};
 
 use crate::{
-    AppActions, AppController, AppState, DocKind, FillKind as UiFillKind, MaterialGalleryWindow,
-    Theme, ThemePreference,
+    AppActions, AppController, AppState, AppWindow, DocKind, FillKind as UiFillKind,
+    MaterialGalleryWindow, Theme, ThemePreference,
 };
 
 fn init_no_event_loop() {
@@ -110,7 +114,7 @@ fn material_components_reflect_properties_and_accessible_actions() {
 
     // Dialog confirm and cancel actions update state through callbacks.
     gallery.set_dialog_open(true);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let confirm = ElementHandle::find_by_accessible_label(&gallery, "Confirm")
         .next()
         .unwrap();
@@ -119,7 +123,7 @@ fn material_components_reflect_properties_and_accessible_actions() {
     assert!(!gallery.get_dialog_open());
 
     gallery.set_dialog_open(true);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let cancel = ElementHandle::find_by_accessible_label(&gallery, "Cancel")
         .next()
         .unwrap();
@@ -158,7 +162,7 @@ fn library_controller_callbacks_create_select_open_and_close() {
     let actions = window.global::<AppActions>();
     let state = window.global::<AppState>();
 
-    assert_eq!(state.get_section_title().as_str(), "Recent designs");
+    assert_eq!(state.get_section_title().as_str(), "Recent files");
     assert_eq!(state.get_projects().row_count(), 0);
     assert!(!state.get_editor_open());
 
@@ -444,7 +448,7 @@ fn library_ui_flow_creates_opens_renames_and_deletes_through_dialogs() {
     app.show().unwrap();
     let window = app.window();
     let state = window.global::<AppState>();
-    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     settle();
 
     // Open the "New project" dialog from the sidebar and create a project.
@@ -472,8 +476,8 @@ fn library_ui_flow_creates_opens_renames_and_deletes_through_dialogs() {
         "Studio"
     );
 
-    // Create a design through the "New design" dialog.
-    let new_design = ElementHandle::find_by_accessible_label(window, "New design")
+    // Create a design through the "Design" dialog.
+    let new_design = ElementHandle::find_by_accessible_label(window, "Design")
         .next()
         .unwrap();
     new_design.mock_single_click(PointerEventButton::Left);
@@ -519,7 +523,7 @@ fn library_ui_flow_creates_opens_renames_and_deletes_through_dialogs() {
     settle();
     assert!(state.get_editor_open());
     assert_eq!(state.get_editor_design_name().as_str(), "Spec sheet");
-    let back = ElementHandle::find_by_accessible_label(window, "Back to library")
+    let back = ElementHandle::find_by_accessible_label(window, "Home")
         .next()
         .unwrap();
     back.mock_single_click(PointerEventButton::Left);
@@ -539,7 +543,162 @@ fn library_ui_flow_creates_opens_renames_and_deletes_through_dialogs() {
     confirm_delete.mock_single_click(PointerEventButton::Left);
     settle();
     assert_eq!(state.get_projects().row_count(), 0);
-    assert_eq!(state.get_section_title().as_str(), "Recent designs");
+    assert_eq!(state.get_section_title().as_str(), "Recent files");
+}
+
+fn press_key(window: &AppWindow, text: impl Into<slint::SharedString>) {
+    let text = text.into();
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+fn press_shortcut(window: &AppWindow, key: &str) {
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    press_key(window, key);
+    window.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+}
+
+#[test]
+fn command_palette_opens_filters_executes_commands_and_closes_on_escape() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = new_controller(dir.path());
+    app.show().unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    settle();
+
+    actions.invoke_create_project("Alpha".into());
+    actions.invoke_create_design("Landing".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    settle();
+
+    press_shortcut(window, "k");
+    settle();
+    assert!(state.get_command_palette_open());
+    let home_labels: Vec<String> = state
+        .get_command_palette_commands()
+        .iter()
+        .map(|command| command.label.to_string())
+        .collect();
+    assert!(home_labels.iter().any(|label| label == "New design"));
+    assert!(!home_labels.iter().any(|label| label == "Back to library"));
+    press_key(window, Key::Escape);
+    settle();
+    assert!(!state.get_command_palette_open());
+
+    actions.invoke_open_design(design_id);
+    settle();
+    assert!(state.get_editor_open());
+    assert!(!state.get_command_palette_open());
+
+    press_shortcut(window, "k");
+    settle();
+    assert!(state.get_command_palette_open());
+    assert_eq!(state.get_command_palette_query().as_str(), "");
+    assert_eq!(state.get_command_palette_selected(), 0);
+
+    let labels: Vec<String> = state
+        .get_command_palette_commands()
+        .iter()
+        .map(|command| command.label.to_string())
+        .collect();
+    for expected in [
+        "New design",
+        "New board",
+        "New slides",
+        "Open",
+        "Save",
+        "Undo",
+        "Redo",
+        "Duplicate",
+        "Delete",
+        "Group",
+        "Ungroup",
+        "Bring to front",
+        "Send to back",
+        "Zoom in",
+        "Zoom out",
+        "Zoom to fit",
+        "Toggle light/dark theme",
+        "Back to library",
+    ] {
+        assert!(
+            labels.iter().any(|label| label == expected),
+            "missing command {expected}: {labels:?}"
+        );
+    }
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "Command palette")
+            .next()
+            .is_some()
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "New design")
+            .next()
+            .is_some()
+    );
+
+    let search = ElementHandle::find_by_accessible_label(window, "Search commands")
+        .next()
+        .unwrap();
+    search.set_accessible_value("zoom");
+    settle();
+    let filtered: Vec<String> = state
+        .get_command_palette_commands()
+        .iter()
+        .map(|command| command.label.to_string())
+        .collect();
+    assert_eq!(filtered, ["Zoom in", "Zoom out", "Zoom to fit"]);
+    assert_eq!(state.get_command_palette_selected(), 0);
+
+    press_key(window, Key::DownArrow);
+    settle();
+    assert_eq!(state.get_command_palette_selected(), 1);
+
+    press_key(window, Key::Return);
+    settle();
+    assert!(!state.get_command_palette_open());
+    assert_eq!(state.get_command_palette_query().as_str(), "");
+    assert_eq!(state.get_editor_zoom_label().as_str(), "83%");
+
+    press_shortcut(window, "k");
+    settle();
+    assert!(state.get_command_palette_open());
+
+    press_key(window, Key::Escape);
+    settle();
+    assert!(!state.get_command_palette_open());
+
+    press_shortcut(window, "k");
+    settle();
+    assert!(state.get_command_palette_open());
+    let search = ElementHandle::find_by_accessible_label(window, "Search commands")
+        .next()
+        .unwrap();
+    search.set_accessible_value("theme");
+    settle();
+    let theme_command = ElementHandle::find_by_accessible_label(window, "Toggle light/dark theme")
+        .next()
+        .unwrap();
+    let dark_before = window.global::<Theme>().get_dark();
+    theme_command.invoke_accessible_default_action();
+    settle();
+    assert!(!state.get_command_palette_open());
+    assert_eq!(window.global::<Theme>().get_dark(), !dark_before);
 }
 
 // ---- Headless screenshot rendering (WGPU-free software backend) ----
@@ -653,13 +812,13 @@ fn headless_screenshots_render_for_library_and_editor() {
     let actions = window.global::<AppActions>();
     let state = window.global::<AppState>();
     window.show().unwrap();
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
 
     let snapshot_dir = std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from);
 
     // Light library view.
     actions.invoke_theme_mode_changed(ThemePreference::Light);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     assert_eq!(state.get_projects().row_count(), 3);
     assert_eq!(state.get_designs().row_count(), 5);
     let light_library = window.window().take_snapshot().unwrap();
@@ -676,9 +835,23 @@ fn headless_screenshots_render_for_library_and_editor() {
         write_ppm(out_dir, "ui-library-light", &light_library).unwrap();
     }
 
+    if let Some(list_view) = ElementHandle::find_by_accessible_label(window, "List view").next() {
+        list_view.invoke_accessible_default_action();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        let list_shot = window.window().take_snapshot().unwrap();
+        if let Some(out_dir) = &snapshot_dir {
+            write_ppm(out_dir, "ui-library-list-light", &list_shot).unwrap();
+        }
+        if let Some(grid_view) = ElementHandle::find_by_accessible_label(window, "Grid view").next()
+        {
+            grid_view.invoke_accessible_default_action();
+            i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        }
+    }
+
     // Dark library view.
     actions.invoke_theme_mode_changed(ThemePreference::Dark);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let dark_library = window.window().take_snapshot().unwrap();
     assert_ne!(light_library.as_bytes(), dark_library.as_bytes());
     if let Some(out_dir) = &snapshot_dir {
@@ -693,16 +866,29 @@ fn headless_screenshots_render_for_library_and_editor() {
         .map(|design| design.id.clone())
         .unwrap();
     actions.invoke_open_design(landing_id);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     assert!(state.get_editor_open());
     assert_eq!(state.get_editor_design_name().as_str(), "Landing page");
+
+    let editor_empty_dark = window.window().take_snapshot().unwrap();
+    if let Some(out_dir) = &snapshot_dir {
+        write_ppm(out_dir, "ui-editor-empty-dark", &editor_empty_dark).unwrap();
+    }
+    actions.invoke_theme_mode_changed(ThemePreference::Light);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let editor_empty_light = window.window().take_snapshot().unwrap();
+    if let Some(out_dir) = &snapshot_dir {
+        write_ppm(out_dir, "ui-editor-empty-light", &editor_empty_light).unwrap();
+    }
+    actions.invoke_theme_mode_changed(ThemePreference::Dark);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
 
     // Create a shape in the editor so the screenshot shows a live edited document.
     actions.invoke_set_tool(4);
     actions.invoke_canvas_pressed(300.0, 220.0, 0);
     actions.invoke_canvas_dragged(380.0, 290.0);
     actions.invoke_canvas_released(460.0, 320.0, 0);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     assert!(state.get_has_selection());
     assert_eq!(state.get_active_tool(), 0);
     let editor_dark = window.window().take_snapshot().unwrap();
@@ -720,7 +906,7 @@ fn headless_screenshots_render_for_library_and_editor() {
     }
 
     actions.invoke_theme_mode_changed(ThemePreference::Light);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let editor_light = window.window().take_snapshot().unwrap();
     assert_ne!(editor_dark.as_bytes(), editor_light.as_bytes());
     if let Some(out_dir) = &snapshot_dir {
@@ -737,7 +923,7 @@ fn headless_screenshots_render_for_library_and_editor() {
         .map(|project| project.id.clone())
         .unwrap();
     actions.invoke_select_section(marketing_id);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let project_dark = window.window().take_snapshot().unwrap();
     if let Some(out_dir) = &snapshot_dir {
         write_ppm(out_dir, "ui-project-dark", &project_dark).unwrap();
@@ -749,7 +935,7 @@ fn headless_screenshots_render_for_library_and_editor() {
         .window()
         .set_size(slint::LogicalSize::new(760.0, 640.0));
     gallery.show().unwrap();
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let gallery_shot = gallery.window().take_snapshot().unwrap();
     assert!(gallery_shot.width() > 500);
     if let Some(out_dir) = &snapshot_dir {
@@ -757,7 +943,7 @@ fn headless_screenshots_render_for_library_and_editor() {
     }
 
     gallery.set_dialog_open(true);
-    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     let dialog_shot = gallery.window().take_snapshot().unwrap();
     if let Some(out_dir) = &snapshot_dir {
         write_ppm(out_dir, "ui-dialog-light", &dialog_shot).unwrap();
@@ -776,7 +962,7 @@ fn headless_screenshots_render_gradient_stroke_and_text_inspector() {
     let actions = window.global::<AppActions>();
     let state = window.global::<AppState>();
     window.show().unwrap();
-    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(10));
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     settle();
 
     let snapshot_dir = std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from);
@@ -849,5 +1035,210 @@ fn headless_screenshots_render_gradient_stroke_and_text_inspector() {
     );
     if let Some(out_dir) = &snapshot_dir {
         write_ppm(out_dir, "ui-inspector-text-light", &light_shot).unwrap();
+    }
+}
+
+#[test]
+fn headless_screenshot_renders_inline_text_editor() {
+    init_snapshot_backend();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 900.0));
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    window.show().unwrap();
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    settle();
+
+    actions.invoke_create_project("Inline".into());
+    actions.invoke_create_design("Overlay".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_theme_mode_changed(ThemePreference::Light);
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(320.0, 280.0, 0);
+    actions.invoke_canvas_released(320.0, 280.0, 0);
+    actions.invoke_set_selected_text("Inline editing".into());
+    actions.invoke_set_selected_text_style("28".into(), "600".into());
+    actions.invoke_set_selected_text_align("Center".into());
+    actions.invoke_set_selected_text_letter_spacing("1".into());
+    actions.invoke_start_inline_edit();
+    actions.invoke_inline_edit_selection_changed(0, 6);
+    settle();
+    assert!(state.get_inline_edit_active());
+    assert!(state.get_inline_edit_selection_rects().row_count() >= 1);
+    let editor = ElementHandle::find_by_accessible_label(window, "Inline text editor")
+        .next()
+        .unwrap();
+    assert_eq!(
+        editor.accessible_value().unwrap().as_str(),
+        "Inline editing"
+    );
+
+    let editing = window.window().take_snapshot().unwrap();
+    assert!(editing.width() > 1000 && editing.height() > 700);
+    assert!(
+        editing
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] > 0)
+    );
+
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: "X".into() });
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyReleased { text: "X".into() });
+    settle();
+    assert_eq!(state.get_inline_edit_text().as_str(), "X editing");
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    window.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Escape.into(),
+    });
+    settle();
+    assert!(!state.get_inline_edit_active());
+    assert_eq!(state.get_selection_text_edit().as_str(), "Inline editing");
+    let idle = window.window().take_snapshot().unwrap();
+    let changed_pixels = editing
+        .as_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(idle.as_bytes().as_chunks::<4>().0.iter())
+        .filter(|(left, right)| left != right)
+        .count();
+    assert!(
+        changed_pixels > 200,
+        "inline editor overlay should change rendered pixels, changed {changed_pixels}"
+    );
+
+    if let Some(out_dir) =
+        std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+    {
+        write_ppm(&out_dir, "ui-inline-text-light", &editing).unwrap();
+    }
+}
+
+#[test]
+fn headless_screenshot_renders_question_dialog() {
+    init_snapshot_backend();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    window.show().unwrap();
+    let actions = window.global::<AppActions>();
+    actions.invoke_theme_mode_changed(ThemePreference::Dark);
+    app.enqueue_question(QuestionRequest {
+        id: QuestionId::new(1),
+        turn: 0,
+        question: Question::ToolPermission {
+            session_id: "session-1".to_owned(),
+            request_id: JsonRpcId::Number(1),
+            tool_call: ToolCallInfo {
+                tool_call_id: "call-1".to_owned(),
+                title: Some("Edit document".to_owned()),
+                name: Some("replace_node".to_owned()),
+                kind: Some("edit".to_owned()),
+                ..ToolCallInfo::default()
+            },
+            options: vec![
+                PermissionOption {
+                    option_id: "allow-once".to_owned(),
+                    name: "Allow once".to_owned(),
+                    kind: PermissionOptionKind::AllowOnce,
+                },
+                PermissionOption {
+                    option_id: "allow-always".to_owned(),
+                    name: "Allow always".to_owned(),
+                    kind: PermissionOptionKind::AllowAlways,
+                },
+                PermissionOption {
+                    option_id: "reject".to_owned(),
+                    name: "Reject".to_owned(),
+                    kind: PermissionOptionKind::RejectOnce,
+                },
+            ],
+        },
+    });
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let shot = window.window().take_snapshot().unwrap();
+    if let Some(out_dir) =
+        std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+    {
+        write_ppm(&out_dir, "ui-question-dark", &shot).unwrap();
+    }
+}
+
+#[test]
+fn headless_screenshot_renders_selection_handles() {
+    init_snapshot_backend();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 900.0));
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    window.show().unwrap();
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    settle();
+
+    actions.invoke_create_project("Selection".into());
+    actions.invoke_create_design("Handles".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_theme_mode_changed(ThemePreference::Light);
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(320.0, 240.0, 0);
+    actions.invoke_canvas_dragged(440.0, 320.0);
+    actions.invoke_canvas_released(560.0, 400.0, 0);
+    actions.invoke_set_selected_rotation("24".into());
+    settle();
+    assert!(state.get_selection_overlay_active());
+    assert!((state.get_selection_overlay_rotation() - 24.0).abs() < 0.01);
+
+    let selected = window.window().take_snapshot().unwrap();
+    assert!(selected.width() > 1000 && selected.height() > 700);
+    assert!(
+        selected
+            .as_bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|pixel| pixel[3] > 0)
+    );
+
+    actions.invoke_select_none();
+    settle();
+    let deselected = window.window().take_snapshot().unwrap();
+    let changed_pixels = selected
+        .as_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(deselected.as_bytes().as_chunks::<4>().0.iter())
+        .filter(|(left, right)| left != right)
+        .count();
+    assert!(
+        changed_pixels > 200,
+        "selection handles should draw visibly, changed {changed_pixels} pixels"
+    );
+
+    if let Some(out_dir) =
+        std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+    {
+        write_ppm(&out_dir, "ui-selection-handles-light", &selected).unwrap();
     }
 }

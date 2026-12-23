@@ -753,3 +753,468 @@ fn display_none_hides_subtree() {
     // The visible sibling starts at the origin because the hidden node takes no flex space.
     assert_rect(&result, 3, 0.0, 0.0, 40.0, 20.0);
 }
+
+#[test]
+fn constraints_resolve_edges_center_and_scale() {
+    let old_parent = ConstraintRect::new(10.0, 20.0, 100.0, 50.0);
+    let new_parent = ConstraintRect::new(30.0, 40.0, 200.0, 100.0);
+    let child = ConstraintRect::new(20.0, 30.0, 40.0, 20.0);
+    let resolved = Constraints::new(
+        HorizontalConstraint::LeftRight,
+        VerticalConstraint::TopBottom,
+    )
+    .apply(child, old_parent, new_parent);
+    assert!((resolved.x - 40.0).abs() < 0.01);
+    assert!((resolved.y - 50.0).abs() < 0.01);
+    assert!((resolved.width - 140.0).abs() < 0.01);
+    assert!((resolved.height - 70.0).abs() < 0.01);
+
+    let scaled = Constraints::new(HorizontalConstraint::Scale, VerticalConstraint::Scale)
+        .apply(child, old_parent, new_parent);
+    assert!((scaled.x - 50.0).abs() < 0.01);
+    assert!((scaled.y - 60.0).abs() < 0.01);
+    assert!((scaled.width - 80.0).abs() < 0.01);
+    assert!((scaled.height - 40.0).abs() < 0.01);
+
+    let centered = Constraints::new(HorizontalConstraint::Center, VerticalConstraint::Center)
+        .apply(
+            ConstraintRect::new(30.0, 25.0, 40.0, 20.0),
+            old_parent,
+            new_parent,
+        );
+    assert!((centered.x - 100.0).abs() < 0.01);
+    assert!((centered.y - 70.0).abs() < 0.01);
+    assert!((centered.width - 40.0).abs() < 0.01);
+    assert!((centered.height - 20.0).abs() < 0.01);
+}
+
+#[test]
+fn incremental_layout_mutations_update_geometry_and_validate_children() {
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::FlexStart,
+        gap: Gap::new(4.0, 8.0),
+        ..fixed(240.0, 80.0)
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode::new(node(2), fixed(40.0, 20.0)),
+        LayoutNode::new(node(3), fixed(60.0, 20.0)),
+    ])
+    .unwrap();
+    let first = tree
+        .compute_layout_without_text(&request(1, 240.0, 80.0))
+        .unwrap();
+    assert_rect(&first, 2, 0.0, 0.0, 40.0, 20.0);
+    assert_rect(&first, 3, 48.0, 0.0, 60.0, 20.0);
+
+    tree.update_style(node(2), |style| {
+        style.width = LayoutDimension::Fixed(80.0);
+    })
+    .unwrap();
+    tree.invalidate_node(node(2)).unwrap();
+    assert!(tree.is_dirty(node(2)).unwrap());
+    let second = tree
+        .compute_layout_without_text(&request(1, 240.0, 80.0))
+        .unwrap();
+    assert_rect(&second, 2, 0.0, 0.0, 80.0, 20.0);
+    assert_rect(&second, 3, 88.0, 0.0, 60.0, 20.0);
+
+    tree.insert_node(node(4), fixed(30.0, 20.0)).unwrap();
+    tree.append_child(node(1), node(4)).unwrap();
+    assert_eq!(
+        tree.children(node(1)).unwrap(),
+        vec![node(2), node(3), node(4)]
+    );
+    let third = tree
+        .compute_layout_without_text(&request(1, 240.0, 80.0))
+        .unwrap();
+    assert_rect(&third, 4, 156.0, 0.0, 30.0, 20.0);
+
+    tree.remove_child(node(1), node(3)).unwrap();
+    assert_eq!(tree.children(node(1)).unwrap(), vec![node(2), node(4)]);
+    let fourth = tree
+        .compute_layout_without_text(&request(1, 240.0, 80.0))
+        .unwrap();
+    assert_rect(&fourth, 4, 88.0, 0.0, 30.0, 20.0);
+
+    assert!(matches!(
+        tree.insert_child(node(1), 99, node(3)),
+        Err(LayoutError::ChildIndexOutOfBounds { .. })
+    ));
+    assert!(matches!(
+        tree.remove_child(node(1), node(3)),
+        Err(LayoutError::ChildNotFound { .. })
+    ));
+}
+
+fn text_leaf_style() -> LayoutStyle {
+    LayoutStyle {
+        width: LayoutDimension::Hug,
+        height: LayoutDimension::Hug,
+        ..LayoutStyle::default()
+    }
+}
+
+#[test]
+fn baseline_alignment_aligns_text_nodes_with_different_font_sizes() {
+    let mut text_engine = TextEngine::new_without_system_fonts();
+    let families = text_engine.register_font_bytes(INTER, None).unwrap();
+    let family = families[0].name.clone();
+    let small_style = TextStyle::default()
+        .with_family(family.clone())
+        .with_size(16.0);
+    let large_style = TextStyle::default().with_family(family).with_size(32.0);
+    let small_metrics = text_engine.measure("small", &small_style, None).unwrap();
+    let large_metrics = text_engine.measure("large", &large_style, None).unwrap();
+    let small_baseline = small_metrics
+        .first_baseline
+        .expect("small text has a baseline");
+    let large_baseline = large_metrics
+        .first_baseline
+        .expect("large text has a baseline");
+    assert!(large_baseline > small_baseline);
+
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Baseline,
+        ..fixed(400.0, 120.0)
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(2),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("small", small_style)),
+        },
+        LayoutNode {
+            id: node(3),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("large", large_style)),
+        },
+    ])
+    .unwrap();
+    let result = tree
+        .compute_layout(&request(1, 400.0, 120.0), &mut text_engine)
+        .unwrap();
+
+    let small = result.get(node(2)).unwrap();
+    let large = result.get(node(3)).unwrap();
+    let small_baseline_y = small.y + small_baseline;
+    let large_baseline_y = large.y + large_baseline;
+    assert!(
+        (small_baseline_y - large_baseline_y).abs() <= 1.5,
+        "expected aligned baselines, got small baseline {small_baseline_y} and large baseline {large_baseline_y}"
+    );
+    assert!(large.y < small.y);
+}
+
+#[test]
+fn baseline_alignment_respects_fixed_container_height_and_padding() {
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Baseline,
+        padding: Edges::all(LayoutLength::Px(10.0)),
+        ..fixed(320.0, 100.0)
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(2),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("small", TextStyle::default())),
+        },
+        LayoutNode {
+            id: node(3),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("large", TextStyle::default())),
+        },
+    ])
+    .unwrap();
+    let mut measurer = CallbackMeasurer(|request: &TextMeasureRequest<'_>| {
+        if request.text == "large" {
+            Ok(TextMeasurement {
+                width: 80.0,
+                height: 24.0,
+                baseline: Some(18.0),
+            })
+        } else {
+            Ok(TextMeasurement {
+                width: 40.0,
+                height: 12.0,
+                baseline: Some(9.0),
+            })
+        }
+    });
+    let result = tree
+        .compute_layout(&request(1, 320.0, 100.0), &mut measurer)
+        .unwrap();
+
+    assert_rect(&result, 1, 0.0, 0.0, 320.0, 100.0);
+    assert_rect(&result, 2, 10.0, 19.0, 40.0, 12.0);
+    assert_rect(&result, 3, 50.0, 10.0, 80.0, 24.0);
+}
+
+#[test]
+fn baseline_alignment_handles_mixed_text_and_shape() {
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Baseline,
+        ..fixed(300.0, 100.0)
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(2),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("text", TextStyle::default())),
+        },
+        LayoutNode::new(node(3), fixed(30.0, 40.0)),
+    ])
+    .unwrap();
+    let mut measurer = CallbackMeasurer(|_: &TextMeasureRequest<'_>| {
+        Ok(TextMeasurement {
+            width: 60.0,
+            height: 20.0,
+            baseline: Some(14.0),
+        })
+    });
+    let result = tree
+        .compute_layout(&request(1, 300.0, 100.0), &mut measurer)
+        .unwrap();
+
+    assert_rect(&result, 2, 0.0, 26.0, 60.0, 20.0);
+    assert_rect(&result, 3, 60.0, 0.0, 30.0, 40.0);
+}
+
+#[test]
+fn baseline_alignment_without_baselines_or_with_empty_text_does_not_panic() {
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::Baseline,
+        ..fixed(200.0, 60.0)
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(2),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("first", TextStyle::default())),
+        },
+        LayoutNode {
+            id: node(3),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("second", TextStyle::default())),
+        },
+    ])
+    .unwrap();
+    let mut missing_baseline = CallbackMeasurer(|request: &TextMeasureRequest<'_>| {
+        Ok(TextMeasurement {
+            width: if request.text == "first" { 20.0 } else { 30.0 },
+            height: if request.text == "first" { 18.0 } else { 10.0 },
+            baseline: None,
+        })
+    });
+    let result = tree
+        .compute_layout(&request(1, 200.0, 60.0), &mut missing_baseline)
+        .unwrap();
+    assert_rect(&result, 2, 0.0, 0.0, 20.0, 18.0);
+    assert_rect(&result, 3, 20.0, 8.0, 30.0, 10.0);
+
+    let mut text_engine = TextEngine::new_without_system_fonts();
+    let families = text_engine.register_font_bytes(INTER, None).unwrap();
+    let family = families[0].name.clone();
+    let style = TextStyle::default().with_family(family).with_size(16.0);
+    let mut empty_tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(10),
+            style: LayoutStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Baseline,
+                ..fixed(200.0, 60.0)
+            },
+            children: vec![node(11), node(12)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(11),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("", style.clone())),
+        },
+        LayoutNode {
+            id: node(12),
+            style: text_leaf_style(),
+            children: Vec::new(),
+            text: Some(TextContent::new("text", style)),
+        },
+    ])
+    .unwrap();
+    let empty_result = empty_tree
+        .compute_layout(&request(10, 200.0, 60.0), &mut text_engine)
+        .unwrap();
+    for (_, layout) in empty_result.iter() {
+        assert!(layout.x.is_finite() && layout.y.is_finite());
+        assert!(layout.width.is_finite() && layout.height.is_finite());
+    }
+
+    tree.invalidate_subtree(node(1)).unwrap();
+    let mut negative_baseline = CallbackMeasurer(|_: &TextMeasureRequest<'_>| {
+        Ok(TextMeasurement {
+            width: 10.0,
+            height: 10.0,
+            baseline: Some(-1.0),
+        })
+    });
+    assert!(matches!(
+        tree.compute_layout(&request(1, 200.0, 60.0), &mut negative_baseline),
+        Err(LayoutError::InvalidMeasurement(_))
+    ));
+}
+
+#[test]
+fn baseline_variants_and_align_self_align_flex_row_items() {
+    for alignment in [
+        AlignItems::Baseline,
+        AlignItems::FirstBaseline,
+        AlignItems::LastBaseline,
+    ] {
+        let root_style = LayoutStyle {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            align_items: alignment,
+            ..fixed(200.0, 60.0)
+        };
+        let mut tree = LayoutTree::from_nodes(&[
+            LayoutNode {
+                id: node(1),
+                style: root_style,
+                children: vec![node(2), node(3)],
+                text: None,
+            },
+            LayoutNode {
+                id: node(2),
+                style: text_leaf_style(),
+                children: Vec::new(),
+                text: Some(TextContent::new("small", TextStyle::default())),
+            },
+            LayoutNode {
+                id: node(3),
+                style: text_leaf_style(),
+                children: Vec::new(),
+                text: Some(TextContent::new("large", TextStyle::default())),
+            },
+        ])
+        .unwrap();
+        let mut measurer = CallbackMeasurer(|request: &TextMeasureRequest<'_>| {
+            if request.text == "large" {
+                Ok(TextMeasurement {
+                    width: 50.0,
+                    height: 30.0,
+                    baseline: Some(24.0),
+                })
+            } else {
+                Ok(TextMeasurement {
+                    width: 30.0,
+                    height: 15.0,
+                    baseline: Some(10.0),
+                })
+            }
+        });
+        let result = tree
+            .compute_layout(&request(1, 200.0, 60.0), &mut measurer)
+            .unwrap();
+        assert_rect(&result, 2, 0.0, 14.0, 30.0, 15.0);
+        assert_rect(&result, 3, 30.0, 0.0, 50.0, 30.0);
+    }
+
+    let root_style = LayoutStyle {
+        display: Display::Flex,
+        flex_direction: FlexDirection::Row,
+        align_items: AlignItems::FlexStart,
+        ..fixed(200.0, 60.0)
+    };
+    let baseline_leaf = LayoutStyle {
+        align_self: Some(AlignItems::Baseline),
+        ..text_leaf_style()
+    };
+    let mut tree = LayoutTree::from_nodes(&[
+        LayoutNode {
+            id: node(1),
+            style: root_style,
+            children: vec![node(2), node(3)],
+            text: None,
+        },
+        LayoutNode {
+            id: node(2),
+            style: baseline_leaf.clone(),
+            children: Vec::new(),
+            text: Some(TextContent::new("small", TextStyle::default())),
+        },
+        LayoutNode {
+            id: node(3),
+            style: baseline_leaf,
+            children: Vec::new(),
+            text: Some(TextContent::new("large", TextStyle::default())),
+        },
+    ])
+    .unwrap();
+    let mut measurer = CallbackMeasurer(|request: &TextMeasureRequest<'_>| {
+        if request.text == "large" {
+            Ok(TextMeasurement {
+                width: 50.0,
+                height: 30.0,
+                baseline: Some(24.0),
+            })
+        } else {
+            Ok(TextMeasurement {
+                width: 30.0,
+                height: 15.0,
+                baseline: Some(10.0),
+            })
+        }
+    });
+    let result = tree
+        .compute_layout(&request(1, 200.0, 60.0), &mut measurer)
+        .unwrap();
+    assert_rect(&result, 2, 0.0, 14.0, 30.0, 15.0);
+    assert_rect(&result, 3, 30.0, 0.0, 50.0, 30.0);
+}

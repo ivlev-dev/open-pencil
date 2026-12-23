@@ -191,6 +191,33 @@ impl Transform {
     pub const fn bounds(self) -> Rect {
         Rect::new(self.x, self.y, self.width, self.height)
     }
+
+    /// Converts a node-local point into parent coordinates, applying rotation around the center.
+    #[must_use]
+    pub fn local_to_world_point(self, point: Point) -> Point {
+        let half_w = self.width * 0.5;
+        let half_h = self.height * 0.5;
+        let radians = self.rotation.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let dx = point.x - half_w;
+        let dy = point.y - half_h;
+        Point::new(
+            self.x + half_w + dx * cos - dy * sin,
+            self.y + half_h + dx * sin + dy * cos,
+        )
+    }
+
+    /// Converts a parent-space point into node-local coordinates, inverting node rotation.
+    #[must_use]
+    pub fn world_to_local_point(self, point: Point) -> Point {
+        let half_w = self.width * 0.5;
+        let half_h = self.height * 0.5;
+        let radians = -self.rotation.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let dx = point.x - self.x - half_w;
+        let dy = point.y - self.y - half_h;
+        Point::new(half_w + dx * cos - dy * sin, half_h + dx * sin + dy * cos)
+    }
 }
 
 impl Default for Transform {

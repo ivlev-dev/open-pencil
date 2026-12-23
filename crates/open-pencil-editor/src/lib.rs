@@ -15,13 +15,18 @@ mod shapes;
 mod snapshot;
 mod state;
 mod variables;
+mod vector;
 
 #[cfg(test)]
 mod command_tests;
 #[cfg(test)]
+mod component_feature_tests;
+#[cfg(test)]
 mod feature_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector_tests;
 
 pub use editor::Editor;
 pub use error::EditorError;
@@ -29,3 +34,4 @@ pub use state::{
     DEFAULT_ZOOM, EditorEvent, EditorSnapshot, EditorState, MAX_ZOOM, MIN_ZOOM, SelectionContext,
     Tool, Viewport,
 };
+pub use vector::PenState;

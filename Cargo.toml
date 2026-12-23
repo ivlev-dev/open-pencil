@@ -9,6 +9,7 @@ members = [
   "crates/open-pencil-acp",
   "crates/open-pencil-api",
   "crates/open-pencil-app",
+  "crates/open-pencil-bench",
   "crates/open-pencil-cli",
   "crates/open-pencil-editor",
   "crates/open-pencil-graph",
@@ -46,6 +47,7 @@ open-pencil-scene-graph = { version = "0.2.0", path = "packages/scene-graph/crat
 open-pencil-acp = { path = "crates/open-pencil-acp" }
 open-pencil-api = { path = "crates/open-pencil-api" }
 open-pencil-app = { path = "crates/open-pencil-app" }
+open-pencil-bench = { path = "crates/open-pencil-bench" }
 open-pencil-cli = { path = "crates/open-pencil-cli" }
 open-pencil-editor = { path = "crates/open-pencil-editor" }
 open-pencil-graph = { path = "crates/open-pencil-graph" }
@@ -76,6 +78,7 @@ vello_cpu = "=0.5.0"
 # Text, layout, rendering, storage, and agent protocol.
 parley = "=0.14.0"
 fontique = "=0.14.0"
+unicode-segmentation = "=1.13.3"
 harfrust = "=0.16.2"
 skrifa = "=0.50.0"
 swash = "=0.2.11"

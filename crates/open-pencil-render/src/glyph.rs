@@ -3,6 +3,11 @@
 //! Glyph outlines come from the font blobs captured in the scene's [`FontKey`] table. Outlines are
 //! produced by `skrifa` in y-down pixel coordinates relative to the glyph baseline origin, which
 //! makes them directly usable by both `tiny-skia` paths and the GPU glyph atlas rasterizer.
+//!
+//! Advances and line metrics come from Parley's shaping of the same font tables, while outline
+//! bounds and rasterization use `skrifa` at the run's `font_size` and normalized coordinates.
+//! Both paths are unhinted, so derived glyph metrics agree across backends apart from subpixel
+//! rounding; synthetic bold is stroke expansion and never changes advances.
 
 use std::collections::HashMap;
 use std::sync::Arc;

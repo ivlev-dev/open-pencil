@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::AsyncRead;
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::audit::{AuditConfig, AuditLogger};
 use crate::elicitation::{
     ElicitationForm, MAX_ELICITATION_REQUEST_BYTES, has_disallowed_controls,
     parse_elicitation_schema, schema_hash, validate_elicitation_content,
@@ -83,6 +84,8 @@ pub struct AcpConfig {
     pub own_mcp_url: Option<String>,
     /// Policy for auto-allowing own MCP tool calls once.
     pub own_tool_policy: OwnToolPolicy,
+    /// Optional private JSONL audit log for elicitation, permission, and mode decisions.
+    pub audit_log: Option<AuditConfig>,
     /// Move sessions opened in never-asking/unknown modes to an asking mode before use.
     pub enforce_asking_mode: bool,
     /// Client name advertised in `initialize`.
@@ -106,6 +109,7 @@ impl AcpConfig {
             event_queue_capacity: 512,
             own_mcp_url: None,
             own_tool_policy: OwnToolPolicy::safe_default(),
+            audit_log: None,
             enforce_asking_mode: true,
             client_name: "OpenPencil".to_owned(),
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -179,6 +183,13 @@ impl AcpConfig {
     #[must_use]
     pub fn with_enforce_asking_mode(mut self, enforce: bool) -> Self {
         self.enforce_asking_mode = enforce;
+        self
+    }
+
+    /// Enables a private JSONL audit log for elicitation, permission, and mode decisions.
+    #[must_use]
+    pub fn with_audit_log(mut self, config: AuditConfig) -> Self {
+        self.audit_log = Some(config);
         self
     }
 
@@ -307,8 +318,16 @@ impl AcpClient {
         let max_bytes = config.max_message_bytes;
         tokio::spawn(reader_task(reader, max_bytes, reader_tx));
         let (command_tx, command_rx) = mpsc::channel(32);
+        let audit = match &config.audit_log {
+            Some(audit_config) => Some(
+                AuditLogger::open(audit_config.clone())
+                    .map_err(|error| AcpError::InvalidConfig(format!("audit log: {error}")))?,
+            ),
+            None => None,
+        };
         let actor = Actor {
             config,
+            audit,
             writer_tx: Some(writer_tx),
             events_tx,
             internal_tx,
@@ -694,6 +713,7 @@ struct ModeState {
 
 struct Actor {
     config: AcpConfig,
+    audit: Option<AuditLogger>,
     writer_tx: Option<mpsc::Sender<String>>,
     events_tx: mpsc::Sender<AcpEvent>,
     internal_tx: mpsc::Sender<InternalEvent>,
@@ -744,6 +764,12 @@ impl Actor {
     }
 
     async fn emit(&mut self, event: AcpEvent) {
+        if let AcpEvent::Audit(record) = &event
+            && let Some(logger) = &mut self.audit
+            && let Err(error) = logger.log(record)
+        {
+            tracing::warn!(target: "open_pencil_acp.audit", "cannot write audit record: {error}");
+        }
         if self.events_tx.send(event).await.is_err() {
             tracing::debug!(target: "open_pencil_acp.events", "event receiver dropped");
         }
@@ -906,6 +932,11 @@ impl Actor {
                     )));
                     return false;
                 }
+                let mut capability_meta = Map::new();
+                capability_meta.insert(
+                    "opencode/child-session-updates".to_owned(),
+                    Value::Bool(true),
+                );
                 let capabilities = ClientCapabilities::new()
                     .fs(FileSystemCapabilities::new()
                         .read_text_file(false)
@@ -914,7 +945,8 @@ impl Actor {
                     .auth(AuthCapabilities::new().terminal(false))
                     .elicitation(
                         ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()),
-                    );
+                    )
+                    .meta(capability_meta);
                 let request = InitializeRequest::new(ProtocolVersion::V1)
                     .client_capabilities(capabilities)
                     .client_info(Implementation::new(

@@ -10,6 +10,10 @@ publish.workspace = true
 
 [dependencies]
 getrandom = "0.4"
+miniz_oxide = "0.9"
+open-pencil-graph.workspace = true
+open-pencil-render.workspace = true
+rawzip = "0.5"
 redb.workspace = true
 serde.workspace = true
 serde_json.workspace = true

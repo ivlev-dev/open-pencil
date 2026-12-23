@@ -1,0 +1,226 @@
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { UiFocus } from "../ui_focus.slint";
+import { Tip } from "tooltip.slint";
+import { Icon, IconName } from "../icons.slint";
+
+export enum FieldSize {
+    xs,
+    sm,
+    md,
+    lg,
+}
+
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> label: "";
+    in property <bool> autofocus: false;
+    in property <bool> has-leading-icon: false;
+    in property <IconName> leading-icon: IconName.Search;
+    in property <string> prefix: "";
+    in property <string> suffix: "";
+    in property <bool> clearable: true;
+    in property <bool> enabled: true;
+    in property <bool> error: false;
+    in property <bool> multiline: false;
+    in property <bool> panel-field: false;
+    in property <InputType> input-type: InputType.text;
+    in property <FieldSize> size: FieldSize.sm;
+    in property <length> field-height: 0px;
+    callback edited(text: string);
+    callback accepted(text: string);
+
+    property <length> height-by-size:
+        root.size == FieldSize.xs ? Theme.control-xs
+        : root.size == FieldSize.md ? Theme.control-md
+        : root.size == FieldSize.lg ? Theme.control-lg
+        : Theme.control-sm;
+    property <length> resolved-height:
+        root.field-height > 0px ? root.field-height
+        : root.panel-field ? Theme.control-xs
+        : root.multiline ? 80px
+        : root.height-by-size;
+    property <length> horizontal-pad:
+        root.panel-field ? 6px
+        : root.size == FieldSize.xs ? 8px
+        : root.size == FieldSize.sm ? 10px
+        : root.size == FieldSize.md ? 12px
+        : 14px;
+    property <length> font-size:
+        root.panel-field ? Theme.text-2xs
+        : root.size == FieldSize.xs ? Theme.text-2xs
+        : root.size == FieldSize.lg ? Theme.text-sm
+        : Theme.text-xs;
+    property <length> glyph-size:
+        root.panel-field ? Theme.icon-xs
+        : root.size == FieldSize.md || root.size == FieldSize.lg ? Theme.icon-md
+        : Theme.icon-sm;
+    property <length> leading-inset:
+        root.panel-field ? 5px
+        : root.size == FieldSize.md || root.size == FieldSize.lg ? 12px : 8px;
+    property <length> leading-gap:
+        root.panel-field ? 4px
+        : root.size == FieldSize.md || root.size == FieldSize.lg ? 12px : 8px;
+    property <bool> show-clear:
+        root.clearable && !root.panel-field && !root.text.is-empty && root.enabled;
+    property <length> text-start:
+        root.has-leading-icon ? root.leading-inset + root.glyph-size + root.leading-gap
+        : root.prefix != "" ? 21px
+        : root.horizontal-pad;
+    property <length> text-end:
+        root.show-clear ? 24px + (root.suffix != "" ? 16px : 0px)
+        : root.suffix != "" ? 18px
+        : root.horizontal-pad;
+
+    height: root.resolved-height;
+    min-width: 100px;
+    accessible-role: AccessibleRole.text-input;
+    accessible-label: root.label != "" ? root.label : root.placeholder;
+    accessible-placeholder-text: root.placeholder;
+    accessible-value <=> root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-set-value(value) => {
+        root.text = value;
+        root.edited(value);
+    }
+    border-radius: root.panel-field ? Theme.radius-sm : Theme.radius-md;
+    background: root.panel-field
+        ? (input.has-focus || (root.enabled && hover-area.has-hover) ? Theme.color-panel-field-hover : Theme.color-panel-field)
+        : Theme.color-input;
+    border-width: 1px;
+    border-color: root.error
+        ? Theme.color-error
+        : input.has-focus
+            ? Theme.color-panel-focus
+            : root.panel-field
+                ? transparent
+                : (!root.enabled ? Theme.color-border
+                    : hover-area.has-hover ? Theme.color-muted.with-alpha(0.6) : Theme.color-border);
+    opacity: root.enabled ? 1.0 : 0.6;
+    animate background { duration: Theme.motion-colors; }
+    animate border-color { duration: Theme.motion-colors; }
+    init => { if root.autofocus { input.focus(); } }
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    hover-area := TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+
+    if root.has-leading-icon : Icon {
+        x: root.leading-inset;
+        y: root.multiline ? 8px : (root.height - self.height) / 2;
+        name: root.leading-icon;
+        icon-size: root.glyph-size;
+        colorize: root.error ? Theme.color-error : Theme.color-muted;
+    }
+
+    if root.prefix != "" : Text {
+        x: 5px;
+        y: 0px;
+        width: 12px;
+        height: root.height;
+        text: root.prefix;
+        font-size: root.font-size;
+        color: Theme.color-muted;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    Rectangle {
+        x: root.text-start;
+        y: root.multiline ? 8px : 0px;
+        width: max(1px, root.width - root.text-start - root.text-end);
+        height: root.multiline ? max(20px, root.height - 16px) : root.height;
+        background: transparent;
+
+        input := TextInput {
+            accessible-role: AccessibleRole.none;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            text <=> root.text;
+            enabled: root.enabled;
+            single-line: !root.multiline;
+            wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
+            input-type: root.input-type;
+            color: Theme.color-surface;
+            font-size: root.font-size;
+            vertical-alignment: root.multiline ? top : center;
+            selection-background-color: Theme.color-accent.with-alpha(0.3);
+            selection-foreground-color: Theme.color-surface;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+            changed has-focus => {
+                if (self.has-focus) {
+                    UiFocus.text-input-focus-count += 1;
+                } else if (UiFocus.text-input-focus-count > 0) {
+                    UiFocus.text-input-focus-count -= 1;
+                }
+            }
+        }
+
+        if root.text.is-empty : Text {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            text: root.placeholder;
+            color: Theme.color-muted;
+            font-size: root.font-size;
+            horizontal-alignment: start;
+            vertical-alignment: root.multiline ? top : center;
+            wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
+            overflow: root.multiline ? TextOverflow.clip : TextOverflow.elide;
+        }
+    }
+
+    if root.suffix != "" : Text {
+        x: root.show-clear ? root.width - 24px - 16px : root.width - 18px;
+        y: 0px;
+        width: 16px;
+        height: root.height;
+        text: root.suffix;
+        font-size: root.font-size;
+        color: Theme.color-muted;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    if root.show-clear : Rectangle {
+        x: root.width - 24px;
+        y: (root.height - 20px) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: Theme.radius-sm;
+        background: clear-ta.has-hover ? Theme.color-hover : transparent;
+        animate background { duration: Theme.motion-colors; }
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: IconName.X;
+            icon-size: 12px;
+            colorize: clear-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+        }
+        clear-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+            Tooltip { Tip { text: I18n.t("Clear"); } }
+        }
+    }
+}

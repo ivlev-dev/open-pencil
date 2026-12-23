@@ -423,6 +423,8 @@ fn push_node(
     node.locked = derived.locked;
     node.opacity = derived.opacity;
     node.blend_mode = derived.blend_mode;
+    node.is_mask = derived.is_mask;
+    node.mask_type = derived.mask_type;
     node.transform = derived.transform;
     node.corner_radius = derived.corner_radius;
     node.fills = derived.fills.clone();

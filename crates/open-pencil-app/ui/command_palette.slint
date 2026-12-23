@@ -1,0 +1,263 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { AppActions, AppState } from "state.slint";
+import { I18n } from "i18n.slint";
+import { TextField, FieldSize } from "components/text_field.slint";
+
+export component CommandPalette inherits Rectangle {
+    visible: AppState.command-palette-open;
+    background: transparent;
+    accessible-role: AccessibleRole.region;
+    accessible-label: I18n.t("Command palette");
+
+    property <bool> shown: false;
+    init => { root.shown = true; }
+    property <length> card-width: min(640px, root.width - 48px);
+    property <length> list-height:
+        AppState.command-palette-commands.length == 0 ? 56px
+        : min(360px, max(56px, AppState.command-palette-commands.length * 34px + 10px));
+    property <length> card-height: root.list-height + 49px;
+    property <length> card-top: max(48px, min(root.height * 0.12, root.height - root.card-height - 24px));
+
+    TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: default;
+        clicked => { AppActions.command-palette-close(); }
+    }
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: Theme.scrim;
+        opacity: root.shown ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-quick; }
+    }
+
+    palette-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+
+        init => { search-field.focus-input(); }
+
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                AppActions.command-palette-close();
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                AppActions.command-palette-move(1);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                AppActions.command-palette-move(-1);
+                return accept;
+            }
+            if event.text == Key.Return {
+                AppActions.command-palette-run(AppState.command-palette-selected);
+                return accept;
+            }
+            if (event.modifiers.control || event.modifiers.meta) && (event.text == "k" || event.text == "K") {
+                AppActions.command-palette-close();
+                return accept;
+            }
+            return reject;
+        }
+
+        card := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.card-top;
+            width: root.card-width;
+            height: root.card-height;
+            border-radius: Theme.radius-xl;
+            background: Theme.color-panel;
+            border-width: 1px;
+            border-color: Theme.color-border;
+            drop-shadow-color: Theme.floating-shadow-color;
+            drop-shadow-offset-y: Theme.floating-shadow-y;
+            drop-shadow-blur: Theme.floating-shadow-blur;
+            opacity: root.shown ? 1.0 : 0.0;
+            transform-scale-x: root.shown ? 100% : 98%;
+            transform-scale-y: root.shown ? 100% : 98%;
+            transform-origin: { x: self.width / 2, y: 0px };
+            animate opacity { duration: Theme.motion-quick; }
+            animate transform-scale-x { duration: Theme.motion-quick; }
+            animate transform-scale-y { duration: Theme.motion-quick; }
+
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                clicked => { }
+            }
+
+            VerticalLayout {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                spacing: 0;
+
+                Rectangle {
+                    height: 48px;
+                    background: transparent;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+
+                        search-field := TextField {
+                            horizontal-stretch: 1;
+                            size: FieldSize.md;
+                            label: I18n.t("Search commands");
+                            placeholder: I18n.t("Type a command or search…");
+                            has-leading-icon: true;
+                            leading-icon: IconName.Search;
+                            clearable: true;
+                            autofocus: true;
+                            text <=> AppState.command-palette-query;
+                            edited(text) => { AppActions.command-palette-query-changed(text); }
+                            accepted(text) => {
+                                AppActions.command-palette-run(AppState.command-palette-selected);
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    width: 100%;
+                    background: Theme.color-border;
+                }
+
+                if AppState.command-palette-commands.length == 0 : Rectangle {
+                    height: root.list-height;
+                    background: transparent;
+
+                    Text {
+                        x: 16px;
+                        y: 16px;
+                        width: parent.width - 32px;
+                        text: I18n.t("No commands found.");
+                        color: Theme.color-muted;
+                        font-size: Theme.text-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if AppState.command-palette-commands.length > 0 : ScrollView {
+                    height: root.list-height;
+                    vertical-scrollbar-policy: as-needed;
+                    horizontal-scrollbar-policy: always-off;
+
+                    VerticalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        padding-top: 4px;
+                        padding-bottom: 4px;
+                        spacing: 0;
+                        alignment: start;
+
+                        for command[index] in AppState.command-palette-commands : VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 0;
+
+                            if command.separator-before && index > 0 : Rectangle {
+                                height: 9px;
+                                background: transparent;
+
+                                Rectangle {
+                                    x: 4px;
+                                    y: 4px;
+                                    width: parent.width - 8px;
+                                    height: 1px;
+                                    background: Theme.color-border;
+                                }
+                            }
+
+                            Rectangle {
+                                height: 30px;
+                                border-radius: Theme.radius-sm;
+                                background: index == AppState.command-palette-selected
+                                    ? Theme.color-hover
+                                    : (row-ta.has-hover && command.enabled ? Theme.color-hover : transparent);
+                                opacity: command.enabled ? 1.0 : 0.5;
+                                accessible-role: AccessibleRole.button;
+                                accessible-label: command.label;
+                                accessible-enabled: command.enabled;
+                                accessible-action-default => {
+                                    if command.enabled {
+                                        AppActions.command-palette-run(index);
+                                    }
+                                }
+                                animate background { duration: Theme.motion-colors; }
+
+                                FlexboxLayout {
+                                    flex-direction: I18n.rtl ? row-reverse : row;
+                                    flex-wrap: no-wrap;
+                                    x: 0;
+                                    y: 0;
+                                    width: 100%;
+                                    height: 100%;
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    cross-axis-alignment: center;
+
+                                    Icon {
+                                        name: command.icon;
+                                        icon-size: Theme.icon-sm;
+                                        colorize: command.destructive ? Theme.color-error : Theme.color-muted;
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: command.label;
+                                        color: command.destructive ? Theme.color-error : Theme.color-surface;
+                                        font-size: Theme.text-xs;
+                                        font-weight: 400;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    if command.shortcut != "" : Text {
+                                        text: command.shortcut;
+                                        color: Theme.color-muted;
+                                        font-size: Theme.text-2xs;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                row-ta := TouchArea {
+                                    x: 0;
+                                    y: 0;
+                                    width: 100%;
+                                    height: 100%;
+                                    enabled: command.enabled;
+                                    mouse-cursor: command.enabled ? pointer : default;
+                                    clicked => {
+                                        if command.enabled {
+                                            AppActions.command-palette-run(index);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

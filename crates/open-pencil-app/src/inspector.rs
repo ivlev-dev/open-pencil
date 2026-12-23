@@ -3,6 +3,7 @@
 
 use open_pencil_graph::{
     Color, GradientStop, Node, Paint, PaintKind, Point, Stroke, TextAlign, TextPayload,
+    VerticalAlign,
 };
 
 use crate::error::AppError;
@@ -75,6 +76,12 @@ pub struct TextSummary {
     pub family: String,
     /// Display label for horizontal alignment.
     pub align: &'static str,
+    /// Display label for vertical alignment.
+    pub vertical_align: &'static str,
+    /// Whether italic styling is enabled.
+    pub italic: bool,
+    /// Letter spacing in logical pixels.
+    pub letter_spacing: f32,
     /// Display label for line height.
     pub line_height: String,
 }
@@ -197,7 +204,9 @@ fn stroke_color(stroke: &Stroke) -> Color {
         PaintKind::LinearGradient { stops, .. } | PaintKind::RadialGradient { stops, .. } => stops
             .first()
             .map_or_else(default_stroke_color, |stop| stop.color),
-        PaintKind::Image(_) => default_stroke_color(),
+        PaintKind::Image(_) | PaintKind::MeshGradient(_) | PaintKind::Shader(_) => {
+            default_stroke_color()
+        }
     }
 }
 
@@ -206,7 +215,10 @@ fn first_gradient_stop(paint: &Paint) -> Option<GradientStop> {
         PaintKind::LinearGradient { stops, .. } | PaintKind::RadialGradient { stops, .. } => {
             stops.first().copied()
         }
-        PaintKind::Solid(_) | PaintKind::Image(_) => None,
+        PaintKind::Solid(_)
+        | PaintKind::Image(_)
+        | PaintKind::MeshGradient(_)
+        | PaintKind::Shader(_) => None,
     }
 }
 
@@ -280,7 +292,13 @@ pub fn fill_mode(node: &Node) -> FillMode {
     match primary_fill(node).map(|paint| &paint.kind) {
         Some(PaintKind::LinearGradient { .. }) => FillMode::Linear,
         Some(PaintKind::RadialGradient { .. }) => FillMode::Radial,
-        Some(PaintKind::Solid(_) | PaintKind::Image(_)) | None => FillMode::Solid,
+        Some(
+            PaintKind::Solid(_)
+            | PaintKind::Image(_)
+            | PaintKind::MeshGradient(_)
+            | PaintKind::Shader(_),
+        )
+        | None => FillMode::Solid,
     }
 }
 
@@ -364,7 +382,10 @@ fn gradient_stops(paint: &Paint) -> Option<Vec<GradientStop>> {
         PaintKind::LinearGradient { stops, .. } | PaintKind::RadialGradient { stops, .. } => {
             Some(stops.clone())
         }
-        PaintKind::Solid(_) | PaintKind::Image(_) => None,
+        PaintKind::Solid(_)
+        | PaintKind::Image(_)
+        | PaintKind::MeshGradient(_)
+        | PaintKind::Shader(_) => None,
     }
 }
 
@@ -425,9 +446,13 @@ pub fn summarize_fill(node: &Node) -> FillSummary {
             };
             (0.0, x_percent, y_percent, *radius)
         }
-        Some(PaintKind::Solid(_) | PaintKind::Image(_)) | None => {
-            (0.0, 50.0, 50.0, (width.max(height) * 0.5).max(1.0))
-        }
+        Some(
+            PaintKind::Solid(_)
+            | PaintKind::Image(_)
+            | PaintKind::MeshGradient(_)
+            | PaintKind::Shader(_),
+        )
+        | None => (0.0, 50.0, 50.0, (width.max(height) * 0.5).max(1.0)),
     };
     FillSummary {
         mode,
@@ -494,7 +519,10 @@ fn gradient_paint_mut(node: &Node, message: &str) -> Result<Paint, AppError> {
         .ok_or_else(|| AppError::Message("Select a node with a gradient fill first.".to_owned()))?;
     match &paint.kind {
         PaintKind::LinearGradient { .. } | PaintKind::RadialGradient { .. } => Ok(paint),
-        PaintKind::Solid(_) | PaintKind::Image(_) => Err(AppError::Message(message.to_owned())),
+        PaintKind::Solid(_)
+        | PaintKind::Image(_)
+        | PaintKind::MeshGradient(_)
+        | PaintKind::Shader(_) => Err(AppError::Message(message.to_owned())),
     }
 }
 
@@ -518,7 +546,10 @@ pub fn update_gradient_stop(
     let mut paint = gradient_paint_mut(node, "Stop editing requires a gradient fill.")?;
     let stops = match &mut paint.kind {
         PaintKind::LinearGradient { stops, .. } | PaintKind::RadialGradient { stops, .. } => stops,
-        PaintKind::Solid(_) | PaintKind::Image(_) => {
+        PaintKind::Solid(_)
+        | PaintKind::Image(_)
+        | PaintKind::MeshGradient(_)
+        | PaintKind::Shader(_) => {
             return Err(AppError::Message(
                 "Stop editing requires a gradient fill.".to_owned(),
             ));
@@ -552,7 +583,10 @@ pub fn set_gradient_stop_enabled(
     let mut paint = gradient_paint_mut(node, "Gradient stops require a gradient fill.")?;
     let stops = match &mut paint.kind {
         PaintKind::LinearGradient { stops, .. } | PaintKind::RadialGradient { stops, .. } => stops,
-        PaintKind::Solid(_) | PaintKind::Image(_) => {
+        PaintKind::Solid(_)
+        | PaintKind::Image(_)
+        | PaintKind::MeshGradient(_)
+        | PaintKind::Shader(_) => {
             return Err(AppError::Message(
                 "Gradient stops require a gradient fill.".to_owned(),
             ));
@@ -658,6 +692,16 @@ pub const fn text_align_label(align: TextAlign) -> &'static str {
     }
 }
 
+/// Human-readable label for a vertical text alignment.
+#[must_use]
+pub const fn vertical_align_label(align: VerticalAlign) -> &'static str {
+    match align {
+        VerticalAlign::Top => "Top",
+        VerticalAlign::Center => "Center",
+        VerticalAlign::Bottom => "Bottom",
+    }
+}
+
 /// Human-readable label for an optional line height.
 #[must_use]
 pub fn line_height_label(line_height: Option<f32>) -> String {
@@ -677,6 +721,9 @@ pub fn summarize_text(payload: &TextPayload) -> TextSummary {
         weight: payload.font_weight,
         family: payload.font_family.to_string(),
         align: text_align_label(payload.align),
+        vertical_align: vertical_align_label(payload.vertical_align),
+        italic: payload.italic,
+        letter_spacing: payload.letter_spacing,
         line_height: line_height_label(payload.line_height),
     }
 }

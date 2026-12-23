@@ -7,9 +7,10 @@
 //!
 //! Current GPU coverage: SDF rounded rectangles and ellipses (per-corner radii, rotations, solid
 //! and multi-stop linear/radial paints, fill and basic strokes), lines with cap modes, scissor
-//! clipping, and glyph-atlas text. Polygon/star/vector fills, dash patterns, blur/shadow effects,
-//! blend modes other than source-over, image textures, and P3/linear color management are deferred
-//! to the planned vector-path (Vello) and effect passes.
+//! clipping, and glyph-atlas text. Polygon/star/vector path fills and strokes are skipped rather
+//! than drawn as bounds; dash patterns, blur/shadow effects, blend modes other than source-over,
+//! image textures, and P3/linear color management are deferred to the planned vector-path (Vello)
+//! and effect passes.
 
 use std::future::Future;
 use std::pin::pin;

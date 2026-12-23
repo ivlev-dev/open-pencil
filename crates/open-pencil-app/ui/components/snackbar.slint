@@ -1,0 +1,115 @@
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { Icon, IconName } from "../icons.slint";
+import { Tip } from "tooltip.slint";
+import { IconButton, IconButtonSize } from "icon_button.slint";
+
+export component Snackbar inherits Rectangle {
+    in property <string> message;
+    in property <bool> error: false;
+    in property <bool> warning: false;
+    in property <bool> success: false;
+    in property <bool> dismissible: true;
+    in property <string> action-label: "";
+    callback acted();
+    callback dismissed();
+
+    property <bool> has-status-icon: root.error || root.warning || root.success;
+    property <IconName> status-icon:
+        root.error ? IconName.CircleAlert
+        : root.warning ? IconName.CircleAlert
+        : IconName.Check;
+    property <brush> status-color:
+        root.error ? Theme.color-error
+        : root.warning ? Theme.color-warning
+        : Theme.color-success;
+
+    height: max(36px, message-text.preferred-height + 16px);
+    accessible-role: AccessibleRole.region;
+    accessible-label: root.message;
+    accessible-live-region: AccessibleLiveness.polite;
+    border-radius: Theme.radius-lg;
+    background: Theme.color-panel;
+    drop-shadow-color: Theme.bar-shadow-color;
+    drop-shadow-offset-y: Theme.bar-shadow-y;
+    drop-shadow-blur: Theme.bar-shadow-blur;
+    property <bool> shown: false;
+    init => { root.shown = true; }
+    opacity: root.shown ? 1.0 : 0.0;
+    transform-scale-x: root.shown ? 100% : 98%;
+    transform-scale-y: root.shown ? 100% : 98%;
+    transform-origin: { x: self.width / 2, y: 0px };
+    animate opacity { duration: Theme.motion-quick; }
+    animate transform-scale-x { duration: Theme.motion-quick; }
+    animate transform-scale-y { duration: Theme.motion-quick; }
+
+    FlexboxLayout {
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: stretch;
+        padding-left: 12px;
+        padding-right: root.dismissible || root.action-label != "" ? 4px : 12px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        if root.has-status-icon : Icon {
+            name: root.status-icon;
+            icon-size: Theme.icon-sm;
+            colorize: root.status-color;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            height: message-text.preferred-height;
+            background: transparent;
+
+            message-text := Text {
+                text: root.message;
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
+                horizontal-alignment: start;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        if root.action-label != "" : Rectangle {
+            width: action-layout.preferred-width + 16px;
+            height: 28px;
+            border-radius: Theme.radius-md;
+            background: action-ta.has-hover ? Theme.color-primary.with-alpha(0.15) : Theme.color-primary.with-alpha(0.1);
+
+            action-layout := HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                padding-left: 8px;
+                padding-right: 8px;
+
+                Text {
+                    text: root.action-label;
+                    color: Theme.color-primary;
+                    font-size: Theme.text-xs;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+
+            action-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.acted(); }
+            }
+        }
+
+        if root.dismissible : IconButton {
+            icon: IconName.X;
+            label: I18n.t("Dismiss");
+            size: IconButtonSize.sm;
+            clicked => { root.dismissed(); }
+        }
+    }
+}

@@ -682,6 +682,15 @@ fn patch_node(
     if force || node.blend_mode != derived.blend_mode {
         record.set_blend_mode(Some(shared::model_blend_mode(node.blend_mode)));
     }
+    if force || node.is_mask != derived.is_mask {
+        record.set_mask(Some(node.is_mask));
+    }
+    if force || node.is_mask != derived.is_mask || node.mask_type != derived.mask_type {
+        record.set_mask_type(
+            node.is_mask
+                .then_some(shared::model_mask_type(node.mask_type)),
+        );
+    }
     if force || node.transform != derived.transform {
         record.set_size(Some(model::Vector {
             x: f64::from(node.transform.width),

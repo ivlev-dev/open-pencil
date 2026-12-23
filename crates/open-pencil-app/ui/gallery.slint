@@ -1,24 +1,21 @@
 import { Theme } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
-import { M3Button, ButtonVariant } from "components/m3_button.slint";
-import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
-import { M3TextField } from "components/m3_text_field.slint";
-import { M3Chip } from "components/m3_chip.slint";
-import { M3Tabs } from "components/m3_tabs.slint";
-import { M3Card, CardVariant } from "components/m3_card.slint";
-import { M3ListItem } from "components/m3_list_item.slint";
-import { M3Dialog } from "components/m3_dialog.slint";
-import { M3Menu } from "components/m3_menu.slint";
-import { M3Snackbar } from "components/m3_snackbar.slint";
-import { M3Tooltip } from "components/m3_tooltip.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonShape, ButtonVariant } from "components/app_button.slint";
+import { IconButton, IconButtonSize } from "components/icon_button.slint";
+import { TextField, FieldSize } from "components/text_field.slint";
+import { SegmentedControl, SegmentedSize } from "components/segmented_control.slint";
+import { AppTabs } from "components/tabs.slint";
+import { ListItem } from "components/list_item.slint";
+import { Dialog, DialogSize } from "components/dialog.slint";
+import { Menu } from "components/menu.slint";
+import { Snackbar } from "components/snackbar.slint";
+import { Tip } from "components/tooltip.slint";
 
-// Component gallery used by headless component tests and design previews. It is not shown in the
-// application flow; `AppWindow` composes the real screens.
 export component MaterialGalleryWindow inherits Window {
-    title: "OpenPencil Material components";
+    title: "OpenPencil components";
     preferred-width: 760px;
     preferred-height: 640px;
-    background: Theme.surface;
+    background: Theme.color-canvas;
 
     in-out property <string> button-label: "Primary action";
     in-out property <string> field-text: "Hello";
@@ -45,33 +42,49 @@ export component MaterialGalleryWindow inherits Window {
 
         HorizontalLayout {
             spacing: 8px;
-            M3Button {
+            cross-axis-alignment: center;
+
+            AppButton {
                 label: root.button-label;
+                tone: ButtonColor.primary;
+                variant: ButtonVariant.solid;
+                size: ButtonSize.sm;
                 has-icon: true;
                 icon: IconName.Plus;
                 clicked => { root.button-clicks += 1; }
             }
-            M3Button { label: "Tonal"; variant: ButtonVariant.tonal; }
-            M3Button { label: "Outlined"; variant: ButtonVariant.outlined; }
-            M3Button { label: "Text"; variant: ButtonVariant.text; }
-            M3Button { label: "Elevated"; variant: ButtonVariant.elevated; }
-            M3Button { label: "Disabled"; enabled: false; }
+            AppButton { label: "Soft"; tone: ButtonColor.primary; variant: ButtonVariant.soft; size: ButtonSize.sm; }
+            AppButton { label: "Outlined"; tone: ButtonColor.neutral; variant: ButtonVariant.outline; size: ButtonSize.sm; }
+            AppButton { label: "Ghost"; tone: ButtonColor.neutral; variant: ButtonVariant.ghost; size: ButtonSize.sm; }
+            AppButton { label: "Error"; tone: ButtonColor.error; variant: ButtonVariant.outline; size: ButtonSize.sm; }
+            AppButton { label: "Disabled"; tone: ButtonColor.neutral; variant: ButtonVariant.soft; size: ButtonSize.sm; enabled: false; }
         }
 
         HorizontalLayout {
             spacing: 8px;
-            M3IconButton {
+            cross-axis-alignment: center;
+
+            IconButton {
                 icon: IconName.Pencil;
                 label: "Rename";
+                size: IconButtonSize.sm;
                 clicked => { root.icon-button-clicks += 1; }
             }
-            M3IconButton { icon: IconName.Trash2; label: "Delete"; variant: IconButtonVariant.filled; }
-            M3IconButton { icon: IconName.Sun; label: "Light"; selected: true; }
-            M3IconButton { icon: IconName.Folder; label: "Outlined"; variant: IconButtonVariant.outlined; }
+            IconButton { icon: IconName.Trash2; label: "Delete"; size: IconButtonSize.sm; filled: true; selected: true; }
+            IconButton { icon: IconName.Sun; label: "Light"; size: IconButtonSize.sm; selected: true; }
+            IconButton { icon: IconName.Folder; label: "Menu"; size: IconButtonSize.sm; menu: true; }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 28px;
+                background: transparent;
+                Tooltip { Tip { text: "OpenPencil tooltip"; } }
+            }
         }
 
-        M3TextField {
+        TextField {
             placeholder: root.field-placeholder;
+            size: FieldSize.md;
             has-leading-icon: true;
             leading-icon: IconName.Search;
             text <=> root.field-text;
@@ -80,27 +93,32 @@ export component MaterialGalleryWindow inherits Window {
 
         HorizontalLayout {
             spacing: 8px;
-            M3Chip {
-                label: "Selectable chip";
-                selected <=> root.chip-selected;
-                show-check: true;
-            }
-            M3Chip { label: "With icon"; has-icon: true; icon: IconName.StickyNote; }
-            M3Chip { label: "Disabled"; enabled: false; }
+            cross-axis-alignment: center;
 
-            Rectangle {
-                horizontal-stretch: 1;
-                height: 32px;
-                background: transparent;
-                Tooltip { M3Tooltip { text: "Material tooltip"; } }
+            SegmentedControl {
+                options: [
+                    { label: "Grid", icon: IconName.LayoutGrid, has-icon: true },
+                    { label: "List", icon: IconName.List, has-icon: true },
+                ];
+                current: root.chip-selected ? 0 : 1;
+                size: SegmentedSize.md;
+                selected(index) => { root.chip-selected = index == 0; }
+            }
+            AppButton {
+                width: 132px;
+                label: "Selectable chip";
+                tone: root.chip-selected ? ButtonColor.primary : ButtonColor.neutral;
+                variant: root.chip-selected ? ButtonVariant.soft : ButtonVariant.outline;
+                size: ButtonSize.xs;
+                clicked => { root.chip-selected = !root.chip-selected; }
             }
         }
 
-        M3Tabs {
+        AppTabs {
             tabs: [
-                { label: "Design" },
-                { label: "Prototype" },
-                { label: "Variables" },
+                { label: "Design", icon: IconName.Square, has-icon: false, show-label: true, severity: 0 },
+                { label: "Prototype", icon: IconName.Square, has-icon: false, show-label: true, severity: 0 },
+                { label: "Variables", icon: IconName.Square, has-icon: false, show-label: true, severity: 0 },
             ];
             current: root.tab-index;
             selected(index) => { root.tab-selected-index = index; }
@@ -108,22 +126,26 @@ export component MaterialGalleryWindow inherits Window {
 
         HorizontalLayout {
             spacing: 12px;
-            M3Card {
+            cross-axis-alignment: center;
+
+            Rectangle {
                 width: 180px;
                 height: 96px;
-                variant: CardVariant.elevated;
-                selected: root.card-selected;
+                border-radius: Theme.radius-lg;
+                background: Theme.color-panel;
+                border-width: 1px;
+                border-color: root.card-selected ? Theme.color-accent : Theme.color-border;
+
                 VerticalLayout {
                     padding: 12px;
                     spacing: 4px;
-                    Text { text: "Elevated card"; color: Theme.on-surface; font-size: 14px; font-weight: 600; }
-                    Text { text: "Secondary text"; color: Theme.on-surface-variant; font-size: 12px; }
+                    Text { text: "Elevated card"; color: Theme.color-surface; font-size: 14px; font-weight: 600; }
+                    Text { text: "Secondary text"; color: Theme.color-muted; font-size: 12px; }
                 }
             }
-            M3ListItem {
+            ListItem {
                 horizontal-stretch: 1;
                 title: "Project row";
-                subtitle: "2 designs";
                 icon: IconName.Folder;
                 active: true;
                 has-trailing: true;
@@ -134,30 +156,13 @@ export component MaterialGalleryWindow inherits Window {
 
         HorizontalLayout {
             spacing: 12px;
-            M3Menu {
-                menu-width: 190px;
+
+            Menu {
+                menu-min-width: 190px;
                 items: [
-                    {
-                        label: "Rename item",
-                        icon: IconName.Pencil,
-                        destructive: false,
-                        enabled: true,
-                        selected: true,
-                    },
-                    {
-                        label: "Delete item",
-                        icon: IconName.Trash2,
-                        destructive: true,
-                        enabled: true,
-                        selected: false,
-                    },
-                    {
-                        label: "Disabled item",
-                        icon: IconName.Lock,
-                        destructive: false,
-                        enabled: false,
-                        selected: false,
-                    },
+                    { label: "Rename item", icon: IconName.Pencil, destructive: false, enabled: true, selected: true, shortcut: "F2", has-check: true, has-icon: true, separator-before: false },
+                    { label: "Delete item", icon: IconName.Trash2, destructive: true, enabled: true, selected: false, shortcut: "Del", has-check: true, has-icon: true, separator-before: false },
+                    { label: "Disabled item", icon: IconName.Lock, destructive: false, enabled: false, selected: false, shortcut: "", has-check: true, has-icon: true, separator-before: true },
                 ];
                 selected(index) => { root.menu-selected-index = index; }
             }
@@ -171,17 +176,18 @@ export component MaterialGalleryWindow inherits Window {
             horizontal-stretch: 1;
         }
 
-        M3Snackbar {
+        Snackbar {
             message: root.snackbar-message;
             error: root.snackbar-error;
         }
     }
 
-    M3Dialog {
+    Dialog {
         open: root.dialog-open;
         title: "Confirm action";
         message: "Apply this change to the selected design?";
         confirm-label: "Confirm";
+        dialog-size: DialogSize.sm;
         confirmed => {
             root.dialog-confirms += 1;
             root.dialog-open = false;

@@ -706,3 +706,519 @@ fn roundtrip_preserves_stroke_alignment_metadata_without_crashing() {
         }
     }
 }
+
+const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=";
+
+fn node_by_name<'a>(document: &'a Document, name: &str) -> Option<&'a Node> {
+    document.nodes().find(|node| node.name.as_str() == name)
+}
+
+#[test]
+fn import_css_styles_cascade_specificity_and_inheritance() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120">
+  <style>
+    /* comment */
+    rect { fill: blue; }
+    .accent { fill: #00ff00; }
+    #special { fill: red; }
+    g > .child { stroke: black; stroke-width: 2; }
+    .hidden { display: none; }
+    .dim { opacity: 0.5; }
+    .faded { visibility: hidden; }
+    [data-role="tag"] { fill: purple; }
+    .moved { transform: translate(10px, 20px) rotate(45deg); }
+    #boom { fill: yellow !important; }
+    @media screen { rect { fill: pink; } }
+  </style>
+  <g id="parent" fill="#123456" font-size="18">
+    <rect id="special" class="accent child" x="0" y="0" width="10" height="10"/>
+  </g>
+  <rect id="classed" class="accent" x="10" y="0" width="10" height="10"/>
+  <circle id="attr" cx="25" cy="5" r="5" fill="red"/>
+  <rect id="pres" class="accent" fill="red" x="30" y="0" width="10" height="10"/>
+  <rect id="inline" fill="red" style="fill: rgb(0, 0, 255)" x="40" y="0" width="10" height="10"/>
+  <rect id="boom" fill="blue" style="fill: green" x="50" y="0" width="10" height="10"/>
+  <rect id="data" data-role="tag" x="60" y="0" width="10" height="10"/>
+  <rect id="moved" class="moved" x="0" y="0" width="10" height="10" fill="red"/>
+  <rect id="hidden" class="hidden" x="70" y="0" width="10" height="10" fill="red"/>
+  <rect id="dim" class="dim" x="80" y="0" width="10" height="10" fill="red"/>
+  <g id="faded" class="faded"><rect id="faded-child" x="90" y="0" width="10" height="10" fill="red"/></g>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let special = find_named(&document, "special");
+    match &special.fills[0].kind {
+        PaintKind::Solid(color) => {
+            assert!(color.r > 0.99 && color.g < 0.01 && color.b < 0.01);
+        }
+        other => panic!("expected solid, got {other:?}"),
+    }
+    assert_eq!(special.strokes.len(), 1);
+    assert!((special.strokes[0].weight - 2.0).abs() < 1.0e-3);
+    let classed = find_named(&document, "classed");
+    match &classed.fills[0].kind {
+        PaintKind::Solid(color) => {
+            assert!(color.g > 0.99 && color.r < 0.01 && color.b < 0.01);
+        }
+        other => panic!("expected green, got {other:?}"),
+    }
+    let attr = find_named(&document, "attr");
+    match &attr.fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.r > 0.99 && color.g < 0.01),
+        other => panic!("expected red attr, got {other:?}"),
+    }
+    let pres = find_named(&document, "pres");
+    match &pres.fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.g > 0.99 && color.r < 0.01),
+        other => panic!("CSS class must beat presentation attr, got {other:?}"),
+    }
+    let inline = find_named(&document, "inline");
+    match &inline.fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.b > 0.99 && color.r < 0.01),
+        other => panic!("inline style must beat CSS, got {other:?}"),
+    }
+    let boom = find_named(&document, "boom");
+    match &boom.fills[0].kind {
+        PaintKind::Solid(color) => {
+            assert!(color.r > 0.99 && color.g > 0.99 && color.b < 0.01);
+        }
+        other => panic!("!important must win, got {other:?}"),
+    }
+    let data = find_named(&document, "data");
+    match &data.fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.r > 0.4 && color.b > 0.4 && color.g < 0.1),
+        other => panic!("attribute selector failed, got {other:?}"),
+    }
+    assert!(node_by_name(&document, "hidden").is_none());
+    let moved = find_named(&document, "moved");
+    assert!((moved.transform.rotation - 45.0).abs() < 1.0e-2);
+    let dim = find_named(&document, "dim");
+    assert!((dim.opacity - 0.5).abs() < 1.0e-3);
+    assert!(node_by_name(&document, "faded-child").is_none());
+
+    let parent = find_named(&document, "parent");
+    assert_eq!(parent.kind, NodeKind::Group);
+}
+
+#[test]
+fn import_clip_path_and_mask_render_and_roundtrip() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+  <defs>
+    <clipPath id="clip-user">
+      <rect x="0" y="0" width="50" height="100"/>
+    </clipPath>
+    <clipPath id="clip-bbox" clipPathUnits="objectBoundingBox">
+      <circle cx="0.5" cy="0.5" r="0.5"/>
+    </clipPath>
+    <mask id="mask-luma">
+      <rect x="0" y="0" width="50" height="100" fill="white"/>
+    </mask>
+    <mask id="mask-alpha" mask-type="alpha">
+      <rect x="0" y="0" width="100" height="50" fill="black"/>
+    </mask>
+  </defs>
+  <rect id="clipped" x="0" y="0" width="100" height="100" fill="red" clip-path="url(#clip-user)"/>
+  <rect id="bbox" x="10" y="10" width="40" height="40" fill="blue" clip-path="url(#clip-bbox)"/>
+  <rect id="masked" x="0" y="0" width="100" height="100" fill="red" mask="url(#mask-luma)"/>
+  <rect id="masked-alpha" x="0" y="0" width="100" height="100" fill="green" mask="url(#mask-alpha)"/>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let masks: Vec<&Node> = document.nodes().filter(|node| node.is_mask).collect();
+    assert!(masks.len() >= 4);
+    assert!(
+        masks
+            .iter()
+            .any(|node| node.mask_type == open_pencil_graph::MaskType::Vector)
+    );
+    assert!(
+        masks
+            .iter()
+            .any(|node| node.mask_type == open_pencil_graph::MaskType::Luminance)
+    );
+    assert!(
+        masks
+            .iter()
+            .any(|node| node.mask_type == open_pencil_graph::MaskType::Alpha)
+    );
+    let clipped = find_named(&document, "clipped");
+    let wrapper = clipped.parent.and_then(|id| document.get(id)).unwrap();
+    assert_eq!(wrapper.kind, NodeKind::Group);
+    assert!(wrapper.children.len() >= 2);
+
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    assert!(exported.contains("<mask"));
+    assert!(exported.contains("mask-type="));
+    let imported = read_document(exported.as_bytes()).unwrap();
+    imported.validate().unwrap();
+    let (width, height, data) = render_svg(&exported);
+    assert_eq!((width, height), (100, 100));
+    let left = pixel(&data, width, 20, 50);
+    let right = pixel(&data, width, 80, 50);
+    assert!(left[3] > 0, "clipped content is visible: {left:?}");
+    assert_eq!(
+        right[3], 0,
+        "clipped content outside path is hidden: {right:?}"
+    );
+}
+
+#[test]
+fn import_markers_create_arrow_and_dot_vectors() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="80">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="10" refY="5" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="black"/>
+    </marker>
+    <marker id="dot" markerWidth="6" markerHeight="6" refX="3" refY="3">
+      <circle cx="3" cy="3" r="3" fill="red"/>
+    </marker>
+  </defs>
+  <line id="shaft" x1="20" y1="40" x2="100" y2="40" stroke="black" stroke-width="2"
+        marker-start="url(#dot)" marker-end="url(#arrow)"/>
+  <polyline id="route" points="20,65 60,65 100,65" fill="none" stroke="blue" stroke-width="2"
+            marker-mid="url(#dot)"/>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    assert_eq!(find_named(&document, "shaft").kind, NodeKind::Line);
+    let vectors = document
+        .nodes()
+        .filter(|node| node.kind == NodeKind::Vector)
+        .count();
+    assert!(vectors >= 4, "marker shapes become vectors: {vectors}");
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    let (width, height, data) = render_svg(&exported);
+    let mut has_red = false;
+    for y in 0..height {
+        for x in 0..width {
+            let p = pixel(&data, width, x, y);
+            if p[0] > 200 && p[1] < 80 && p[2] < 80 && p[3] > 200 {
+                has_red = true;
+            }
+        }
+    }
+    assert!(has_red, "marker dot is drawn");
+}
+
+#[test]
+fn import_raster_image_data_url_limits_and_export() {
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+  <image id="pic" href="{TINY_PNG_DATA_URL}" x="10" y="20" width="40" height="20" preserveAspectRatio="xMidYMid meet"/>
+  <image id="stretch" href="{TINY_PNG_DATA_URL}" x="60" y="20" width="20" height="20" preserveAspectRatio="none"/>
+  <image id="cover" href="{TINY_PNG_DATA_URL}" x="90" y="20" width="20" height="20" preserveAspectRatio="xMidYMid slice"/>
+</svg>"##
+    );
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let pic = find_named(&document, "pic");
+    assert_eq!(pic.kind, NodeKind::Rectangle);
+    assert!((pic.transform.x - 10.0).abs() < 1.0e-3);
+    assert!((pic.transform.y - 20.0).abs() < 1.0e-3);
+    assert!((pic.transform.width - 40.0).abs() < 1.0e-3);
+    assert!((pic.transform.height - 20.0).abs() < 1.0e-3);
+    match &pic.fills[0].kind {
+        PaintKind::Image(image) => {
+            assert_eq!(image.image_ref.as_str(), TINY_PNG_DATA_URL);
+            assert_eq!(image.scale_mode, open_pencil_graph::ImageScaleMode::Fit);
+        }
+        other => panic!("expected image paint, got {other:?}"),
+    }
+    match &find_named(&document, "stretch").fills[0].kind {
+        PaintKind::Image(image) => {
+            assert_eq!(image.scale_mode, open_pencil_graph::ImageScaleMode::Crop);
+        }
+        other => panic!("expected image paint, got {other:?}"),
+    }
+    match &find_named(&document, "cover").fills[0].kind {
+        PaintKind::Image(image) => {
+            assert_eq!(image.scale_mode, open_pencil_graph::ImageScaleMode::Fill);
+        }
+        other => panic!("expected image paint, got {other:?}"),
+    }
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    assert!(exported.contains("<image"));
+    assert!(exported.contains(TINY_PNG_DATA_URL));
+    let (width, height, data) = render_svg(&exported);
+    assert_eq!((width, height), (120, 80));
+    let p = pixel(&data, width, 20, 25);
+    assert!(
+        p[0] > 200 && p[1] < 80 && p[2] < 80 && p[3] > 200,
+        "image pixel: {p:?}"
+    );
+    let roundtrip = read_document(exported.as_bytes()).unwrap();
+    roundtrip.validate().unwrap();
+    assert!(roundtrip.nodes().any(|node| {
+        node.fills
+            .iter()
+            .any(|fill| matches!(&fill.kind, PaintKind::Image(_)))
+    }));
+
+    let limits = IoLimits {
+        max_assets: 0,
+        ..IoLimits::default()
+    };
+    assert!(matches!(
+        IoRegistry::with_limits(limits).read_document(svg.as_bytes()),
+        Err(IoError::LimitExceeded { kind: "assets", .. })
+    ));
+    let limits = IoLimits {
+        max_asset_bytes: 10,
+        ..IoLimits::default()
+    };
+    assert!(matches!(
+        IoRegistry::with_limits(limits).read_document(svg.as_bytes()),
+        Err(IoError::LimitExceeded { .. })
+    ));
+
+    let default_size = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><image id="intrinsic" href="{TINY_PNG_DATA_URL}"/></svg>"##
+    );
+    let document = read_document(default_size.as_bytes()).unwrap();
+    let intrinsic = find_named(&document, "intrinsic");
+    assert!((intrinsic.transform.width - 2.0).abs() < 1.0e-3);
+    assert!((intrinsic.transform.height - 2.0).abs() < 1.0e-3);
+
+    let xlink = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image id="x" xlink:href="{TINY_PNG_DATA_URL}" width="4" height="4"/></svg>"##
+    );
+    let document = read_document(xlink.as_bytes()).unwrap();
+    assert!(matches!(
+        find_named(&document, "x").fills[0].kind,
+        PaintKind::Image(_)
+    ));
+
+    let export_limits = IoLimits {
+        max_assets: 0,
+        ..IoLimits::default()
+    };
+    let image_doc = read_document(xlink.as_bytes()).unwrap();
+    assert!(matches!(
+        export_svg_with_limits(&image_doc, &SvgExportOptions::default(), &export_limits),
+        Err(IoError::LimitExceeded { kind: "assets", .. })
+    ));
+}
+
+#[test]
+fn import_filters_map_to_effects_and_export_roundtrip() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80">
+  <defs>
+    <filter id="blur"><feGaussianBlur stdDeviation="3"/></filter>
+    <filter id="shadow">
+      <feDropShadow dx="4" dy="5" stdDeviation="2" flood-color="#ff0000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="complex">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2"/>
+      <feOffset dx="3" dy="4"/>
+      <feFlood flood-color="#00ff00" flood-opacity="0.25" result="c"/>
+      <feComposite in="c" in2="offset" operator="in"/>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect id="blurred" x="10" y="10" width="30" height="30" fill="blue" filter="url(#blur)"/>
+  <rect id="shadowed" x="50" y="10" width="30" height="30" fill="blue" filter="url(#shadow)"/>
+  <rect id="complexed" x="90" y="10" width="30" height="30" fill="blue" filter="url(#complex)"/>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let find_effects = |name: &str| -> Vec<open_pencil_graph::Effect> {
+        document
+            .nodes()
+            .filter(|node| node.name.as_str() == name)
+            .flat_map(|node| node.effects.iter().copied())
+            .collect()
+    };
+    let blurred = find_effects("blurred");
+    assert!(blurred.iter().any(|effect| matches!(effect, open_pencil_graph::Effect::LayerBlur(blur) if (blur.radius - 6.0).abs() < 1.0e-3)));
+    let shadowed = find_effects("shadowed");
+    assert!(shadowed.iter().any(|effect| matches!(effect, open_pencil_graph::Effect::DropShadow(shadow) if (shadow.offset.x - 4.0).abs() < 1.0e-3 && (shadow.offset.y - 5.0).abs() < 1.0e-3 && (shadow.blur - 4.0).abs() < 1.0e-3)));
+    let complexed = find_effects("complexed");
+    assert!(complexed.iter().any(|effect| matches!(effect, open_pencil_graph::Effect::DropShadow(shadow) if (shadow.offset.x - 3.0).abs() < 1.0e-3 && (shadow.offset.y - 4.0).abs() < 1.0e-3)));
+
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    assert!(exported.contains("<filter"));
+    assert!(exported.contains("feGaussianBlur"));
+    let roundtrip = read_document(exported.as_bytes()).unwrap();
+    roundtrip.validate().unwrap();
+    let re_blurred: Vec<_> = roundtrip
+        .nodes()
+        .filter(|node| node.name.as_str() == "blurred")
+        .flat_map(|node| node.effects.iter().copied())
+        .collect();
+    assert!(
+        re_blurred
+            .iter()
+            .any(|effect| matches!(effect, open_pencil_graph::Effect::LayerBlur(_)))
+    );
+}
+
+#[test]
+fn import_paths_arcs_smooth_scientific_and_subpaths() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200">
+  <path id="multi" d="M10 10 20 10 20 20 Z m 30 0 l 10 0 v 10 h -10 z"
+        fill="red" stroke="black"/>
+  <path id="smooth" d="M 0 0 C 10 0 20 10 30 10 S 50 20 60 10 Q 70 0 80 10 T 100 10"
+        fill="none" stroke="blue"/>
+  <path id="arc" d="M 20 100 A 30 20 -30 1 1 80 100 a 10 10 0 0 0 20 0"
+        fill="none" stroke="green"/>
+  <path id="sci" d="M 1e1 1.5e2 L 2.5e1 1.5e2" fill="none" stroke="#123456"/>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let multi = find_named(&document, "multi");
+    assert_eq!(multi.kind, NodeKind::Vector);
+    let text = match multi.plugin_data.get("svg.path") {
+        Some(DataValue::String(value)) => value.to_string(),
+        other => panic!("missing path: {other:?}"),
+    };
+    assert!(text.matches('M').count() >= 2, "two subpaths: {text}");
+    let smooth = find_named(&document, "smooth");
+    let smooth_path = match smooth.plugin_data.get("svg.path") {
+        Some(DataValue::String(value)) => value.to_string(),
+        other => panic!("missing path: {other:?}"),
+    };
+    assert!(smooth_path.contains('C'));
+    let arc = find_named(&document, "arc");
+    assert!(arc.transform.width > 20.0 && arc.transform.height > 10.0);
+    let sci = find_named(&document, "sci");
+    assert!((sci.transform.x - 10.0).abs() < 1.0e-3);
+    assert!((sci.transform.width - 15.0).abs() < 1.0e-3);
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    let roundtrip = read_document(exported.as_bytes()).unwrap();
+    roundtrip.validate().unwrap();
+    assert!(
+        roundtrip
+            .nodes()
+            .filter(|node| node.kind == NodeKind::Vector && !node.is_mask)
+            .count()
+            >= 4
+    );
+}
+
+#[test]
+fn import_text_anchors_baselines_dx_dy_and_tspan_runs() {
+    let svg = r##"
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+  <text id="end" x="100" y="40" font-family="'Inter', sans-serif" font-size="20" font-weight="bold"
+        font-style="italic" text-anchor="end" fill="blue" dx="5" dy="3">End</text>
+  <text id="middle" x="100" y="80" font-size="10" text-anchor="middle">Mid</text>
+  <text id="top" x="100" y="110" font-size="20" dominant-baseline="middle">Mid</text>
+  <text id="runs" x="10" y="140" font-size="12" fill="black">Hello <tspan fill="red" font-weight="bold">bold</tspan> world</text>
+</svg>
+"##;
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    let end = find_named(&document, "end");
+    let end_text = end.text.as_deref().unwrap();
+    assert_eq!(end_text.content.as_ref(), "End");
+    assert_eq!(end_text.font_family.as_str(), "Inter");
+    assert!((end_text.font_size - 20.0).abs() < 1.0e-3);
+    assert_eq!(end_text.font_weight, 700);
+    assert!(end_text.italic);
+    assert_eq!(end_text.align, TextAlign::Right);
+    assert!((end.transform.x + end.transform.width - 105.0).abs() < 1.0e-3);
+    assert!((end.transform.y + 20.0 - 43.0).abs() < 1.0e-3);
+    match &end.fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.b > 0.99 && color.r < 0.01),
+        other => panic!("expected blue fill: {other:?}"),
+    }
+
+    let middle = find_named(&document, "middle");
+    let middle_text = middle.text.as_deref().unwrap();
+    assert_eq!(middle_text.align, TextAlign::Center);
+    assert!((middle.transform.x + middle.transform.width * 0.5 - 100.0).abs() < 1.0e-3);
+
+    let top = find_named(&document, "top");
+    let top_transform = &top.transform;
+    assert!(top_transform.y > middle.transform.y);
+    let baseline_top = top_transform.y;
+    assert!((baseline_top - 100.0).abs() < 1.0e-3);
+
+    let runs = find_named(&document, "runs");
+    let runs_text = runs.text.as_deref().unwrap();
+    assert_eq!(runs_text.content.as_ref(), "Hello bold world");
+    assert_eq!(runs_text.runs.len(), 1);
+    let run = &runs_text.runs[0];
+    assert_eq!(runs_text.content.get(run.start..run.end), Some("bold"));
+    assert_eq!(run.font_weight, Some(700));
+    match run.color {
+        Some(color) => assert!(color.r > 0.99 && color.g < 0.01),
+        None => panic!("expected run color"),
+    }
+
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    assert!(exported.contains("font-weight=\"700\""));
+    assert!(exported.contains("text-anchor=\"end\""));
+    let roundtrip = read_document(exported.as_bytes()).unwrap();
+    roundtrip.validate().unwrap();
+    let re_payload = roundtrip
+        .nodes()
+        .filter_map(|node| node.text.as_deref())
+        .find(|payload| payload.content.as_ref() == "Hello bold world")
+        .expect("runs text roundtrips");
+    assert_eq!(re_payload.content.as_ref(), "Hello bold world");
+    assert!(!re_payload.runs.is_empty());
+}
+
+#[test]
+fn import_patterns_approximate_solid_and_image_tiles() {
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">
+  <defs>
+    <pattern id="dots" patternUnits="userSpaceOnUse" width="10" height="10">
+      <rect x="0" y="0" width="5" height="5" fill="#00ff00"/>
+    </pattern>
+    <pattern id="tiles" patternUnits="userSpaceOnUse" width="8" height="8">
+      <image href="{TINY_PNG_DATA_URL}" width="8" height="8"/>
+    </pattern>
+  </defs>
+  <rect id="solid-pattern" x="0" y="0" width="30" height="30" fill="url(#dots)"/>
+  <rect id="image-pattern" x="40" y="0" width="30" height="30" fill="url(#tiles)"/>
+</svg>"##
+    );
+    let document = read_document(svg.as_bytes()).unwrap();
+    document.validate().unwrap();
+    match &find_named(&document, "solid-pattern").fills[0].kind {
+        PaintKind::Solid(color) => assert!(color.g > 0.99 && color.r < 0.01),
+        other => panic!("expected approximate solid pattern, got {other:?}"),
+    }
+    match &find_named(&document, "image-pattern").fills[0].kind {
+        PaintKind::Image(image) => {
+            assert_eq!(image.image_ref.as_str(), TINY_PNG_DATA_URL);
+            assert_eq!(image.scale_mode, open_pencil_graph::ImageScaleMode::Tile);
+        }
+        other => panic!("expected image tile pattern, got {other:?}"),
+    }
+    let exported = export_svg(&document, &SvgExportOptions::default()).unwrap();
+    assert!(exported.contains("<pattern"));
+    render_svg(&exported);
+}
+
+#[test]
+fn import_css_rejects_unsafe_sheets() {
+    let import = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(http://example.com/x.css);</style><rect width="1" height="1"/></svg>"#;
+    assert!(matches!(
+        read_document(import.as_bytes()),
+        Err(IoError::UnsafeSvg(_))
+    ));
+    let external = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>.a { fill: url(http://example.com/x); }</style><rect class="a" width="1" height="1"/></svg>"#;
+    assert!(matches!(
+        read_document(external.as_bytes()),
+        Err(IoError::UnsafeSvg(_))
+    ));
+    let script = r#"<svg xmlns="http://www.w3.org/2000/svg"><style>.a { fill: javascript:alert(1); }</style><rect class="a" width="1" height="1"/></svg>"#;
+    assert!(matches!(
+        read_document(script.as_bytes()),
+        Err(IoError::UnsafeSvg(_))
+    ));
+}

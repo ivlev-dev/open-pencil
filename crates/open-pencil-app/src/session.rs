@@ -6,6 +6,8 @@ use open_pencil_store::{DesignId, DesignKind, ProjectId};
 
 use open_pencil_editor::EditorError;
 
+use crate::i18n::{self, Locale};
+
 /// Width of the editor toolbar tool order (`Tool::ALL`).
 pub const TOOL_COUNT: i32 = 20;
 
@@ -28,6 +30,14 @@ pub struct LayerEntry {
     pub locked: bool,
     /// Whether the row is a page root.
     pub page: bool,
+    /// Whether the layer has child layers.
+    pub has_children: bool,
+    /// Whether the layer's children are shown in the tree.
+    pub expanded: bool,
+    /// Whether the layer is a component, component set, or instance.
+    pub component: bool,
+    /// Whether the layer is a component slot.
+    pub slot: bool,
 }
 
 /// Editor session owned by the UI thread.
@@ -107,6 +117,10 @@ impl ActiveEditor {
             visible: page_node.visible,
             locked: page_node.locked,
             page: true,
+            has_children: !page_node.children.is_empty(),
+            expanded: true,
+            component: false,
+            slot: false,
         });
         for child in &page_node.children {
             collect_layer(document, *child, 0, selection, &mut rows);
@@ -149,6 +163,13 @@ fn collect_layer(
         visible: node.visible,
         locked: node.locked,
         page: false,
+        has_children: !node.children.is_empty(),
+        expanded: true,
+        component: matches!(
+            node.kind,
+            NodeKind::Component | NodeKind::ComponentSet | NodeKind::Instance
+        ),
+        slot: false,
     });
     for child in &node.children {
         collect_layer(document, *child, depth + 1, selection, rows);
@@ -202,8 +223,8 @@ pub const fn creation_kind_for_tool(tool: Tool) -> Option<NodeKind> {
 
 /// Short hint shown on the canvas for the active tool.
 #[must_use]
-pub const fn tool_hint(tool: Tool) -> &'static str {
-    match tool {
+pub fn tool_hint(locale: Locale, tool: Tool) -> &'static str {
+    let key = match tool {
         Tool::Select => {
             "Select — click to select, drag to move; drag empty space to marquee-select"
         }
@@ -225,24 +246,34 @@ pub const fn tool_hint(tool: Tool) -> &'static str {
         Tool::Pen | Tool::Pencil => "Pen isn't available yet — use Line or Rectangle",
         Tool::Comment => "Comments aren't available yet",
         Tool::Eyedropper => "Eyedropper isn't available yet",
-    }
+    };
+    i18n::t(locale, key)
 }
 
-/// Canvas cursor mode for the active tool: 0 default, 1 crosshair, 2 grab.
+pub const CURSOR_DEFAULT: i32 = 0;
+pub const CURSOR_CROSSHAIR: i32 = 1;
+pub const CURSOR_GRAB: i32 = 2;
+pub const CURSOR_GRABBING: i32 = 3;
+pub const CURSOR_NWSE_RESIZE: i32 = 4;
+pub const CURSOR_NESW_RESIZE: i32 = 5;
+pub const CURSOR_NS_RESIZE: i32 = 6;
+pub const CURSOR_EW_RESIZE: i32 = 7;
+
+/// Canvas cursor mode for the active tool.
 #[must_use]
 pub const fn tool_cursor(tool: Tool) -> i32 {
     match tool {
-        Tool::Hand => 2,
-        Tool::Select | Tool::Scale | Tool::Comment | Tool::Eyedropper => 0,
-        Tool::Zoom => 1,
-        _ => 1,
+        Tool::Hand => CURSOR_GRAB,
+        Tool::Select | Tool::Scale | Tool::Comment | Tool::Eyedropper => CURSOR_DEFAULT,
+        Tool::Zoom => CURSOR_CROSSHAIR,
+        _ => CURSOR_CROSSHAIR,
     }
 }
 
 /// Human-readable label for a node kind.
 #[must_use]
-pub const fn node_kind_label(kind: NodeKind) -> &'static str {
-    match kind {
+pub fn node_kind_label(locale: Locale, kind: NodeKind) -> &'static str {
+    let key = match kind {
         NodeKind::Canvas => "Canvas",
         NodeKind::Frame => "Frame",
         NodeKind::Group => "Group",
@@ -265,7 +296,8 @@ pub const fn node_kind_label(kind: NodeKind) -> &'static str {
         NodeKind::SlideGrid => "Slide grid",
         NodeKind::Spec => "Spec",
         NodeKind::ShapeWithText => "Shape with text",
-    }
+    };
+    i18n::t(locale, key)
 }
 
 #[cfg(test)]
@@ -325,7 +357,8 @@ mod tests {
         );
         assert_eq!(creation_kind_for_tool(Tool::Hand), None);
         assert_eq!(creation_kind_for_tool(Tool::Pen), None);
-        assert!(tool_hint(Tool::Rectangle).contains("Rectangle"));
+        assert!(tool_hint(Locale::En, Tool::Rectangle).contains("Rectangle"));
+        assert!(tool_hint(Locale::Ru, Tool::Rectangle).contains("Прямоугольник"));
         assert_eq!(tool_cursor(Tool::Hand), 2);
         assert_eq!(tool_cursor(Tool::Zoom), 1);
         assert_eq!(tool_cursor(Tool::Rectangle), 1);

@@ -4,7 +4,9 @@ use serde_json::Value;
 
 use super::{Catalog, txops};
 use crate::error::StoreError;
-use crate::model::{Design, DesignId, DesignKind, PendingWrite, Project, ProjectId, UnixMillis};
+use crate::model::{
+    Design, DesignId, DesignKind, ImportDesignSpec, PendingWrite, Project, ProjectId, UnixMillis,
+};
 
 impl Catalog {
     /// Creates a project with a validated display name and metadata.
@@ -72,6 +74,48 @@ impl Catalog {
         thumbnail: Option<String>,
     ) -> Result<Design, StoreError> {
         self.batch(|batch| batch.set_design_thumbnail(id, thumbnail))
+    }
+
+    /// Records a design as the most recently opened file.
+    pub fn record_recent(&self, id: DesignId) -> Result<Design, StoreError> {
+        self.touch_design(id)
+    }
+
+    /// Returns the most recently opened designs, newest first.
+    pub fn list_recent(&self, limit: usize) -> Result<Vec<Design>, StoreError> {
+        self.recent_designs(limit.min(super::MAX_RECENTS))
+    }
+
+    /// Clears the recent files list.
+    pub fn clear_recent(&self) -> Result<(), StoreError> {
+        self.batch(|batch| txops::clear_recents(&batch.tx))
+    }
+
+    pub(crate) fn import_project_record(
+        &self,
+        requested_id: Option<ProjectId>,
+        name: &str,
+        metadata: Value,
+        created_at: UnixMillis,
+        updated_at: UnixMillis,
+    ) -> Result<(Project, bool), StoreError> {
+        self.batch(|batch| {
+            txops::import_project(
+                &batch.tx,
+                requested_id,
+                name,
+                metadata,
+                created_at,
+                updated_at,
+            )
+        })
+    }
+
+    pub(crate) fn import_design_record(
+        &self,
+        spec: &ImportDesignSpec<'_>,
+    ) -> Result<(Design, bool), StoreError> {
+        self.batch(|batch| txops::import_design(&batch.tx, spec))
     }
 
     /// Stores a JSON setting value.

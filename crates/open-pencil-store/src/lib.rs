@@ -10,16 +10,22 @@
 //! debug-friendly and tolerant of added optional fields, and large document bytes live on disk.
 #![forbid(unsafe_code)]
 
+mod bundle;
 mod catalog;
 mod error;
 mod files;
 mod hash;
 mod model;
 mod store;
+mod thumbnail;
 
 #[cfg(test)]
 mod tests;
 
+pub use bundle::{
+    BundleDesign, BundleFile, BundleLimits, BundleProject, ImportBundleReport,
+    PROJECT_BUNDLE_FORMAT, ProjectBundleManifest,
+};
 pub use catalog::{Catalog, CatalogBatch, DEFAULT_CACHE_SIZE, META_TABLE, SCHEMA_VERSION};
 pub use error::StoreError;
 pub use files::{
@@ -27,8 +33,12 @@ pub use files::{
     resolve_data_dir, validate_relative_path,
 };
 pub use model::{
-    CatalogQuery, Design, DesignId, DesignKind, DesignSort, DocumentStatus, FileFingerprint,
-    PendingWrite, PendingWriteState, Project, ProjectId, ProjectSort, RecoveryEvent,
-    RecoveryReport, UnixMillis,
+    CacheCleanupReport, CatalogQuery, Design, DesignId, DesignKind, DesignSort, DocumentStatus,
+    FileFingerprint, LibraryId, PendingWrite, PendingWriteState, Project, ProjectId, ProjectSort,
+    PublishedComponent, PublishedLibrary, RecoveryEvent, RecoveryReport, UnixMillis,
 };
 pub use store::Store;
+pub use thumbnail::{
+    DEFAULT_MAX_THUMBNAIL_CACHE_BYTES, DEFAULT_THUMBNAIL_SIZE, MAX_THUMBNAIL_BYTES,
+    MAX_THUMBNAIL_DIMENSION, PngDimensions, generate_design_thumbnail, validate_thumbnail_png,
+};

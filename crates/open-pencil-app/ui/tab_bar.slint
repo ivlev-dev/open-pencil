@@ -1,0 +1,192 @@
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { AppActions, AppState } from "state.slint";
+import { I18n } from "i18n.slint";
+import { DocKind } from "types.slint";
+
+export component AppTabBar inherits Rectangle {
+    height: 36px;
+    background: Theme.color-canvas;
+
+    property <brush> kind-foreground:
+        AppState.editor-kind == DocKind.board ? Theme.color-board
+        : AppState.editor-kind == DocKind.slides ? Theme.color-slides
+        : Theme.color-primary;
+    property <IconName> kind-icon:
+        AppState.editor-kind == DocKind.board ? IconName.StickyNote
+        : AppState.editor-kind == DocKind.slides ? IconName.Presentation
+        : IconName.PenTool;
+
+    FlexboxLayout {
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        y: 0px;
+        height: 35px;
+        alignment: start;
+        cross-axis-alignment: end;
+        spacing: 0;
+
+        Rectangle {
+            width: 40px;
+            height: 35px;
+            background: AppState.editor-open ? transparent : Theme.color-panel;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: I18n.t("Home");
+            accessible-action-default => { AppActions.close-editor(); }
+            animate background { duration: Theme.motion-colors; }
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.Home;
+                icon-size: Theme.icon-xs;
+                opacity: 0.5;
+                colorize: AppState.editor-open
+                    ? (home-ta.has-hover ? Theme.color-surface : Theme.color-muted)
+                    : Theme.color-surface;
+            }
+
+            home-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppActions.close-editor(); }
+            }
+
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0;
+                width: 1px;
+                height: 100%;
+                background: Theme.color-border;
+            }
+        }
+
+        if AppState.editor-open : Rectangle {
+            width: min(192px, max(96px, tab-title.preferred-width + 92px));
+            height: 35px;
+            background: Theme.color-panel;
+
+            Rectangle {
+                x: parent.width - 1px;
+                y: 0;
+                width: 1px;
+                height: 100%;
+                background: Theme.color-border;
+            }
+
+            HorizontalLayout {
+                height: 35px;
+                padding-right: 12px;
+                spacing: 0;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 35px;
+                    background: transparent;
+                    accessible-role: AccessibleRole.tab;
+                    accessible-label: AppState.editor-design-name;
+                    accessible-action-default => { }
+                    animate background { duration: Theme.motion-colors; }
+
+                    HorizontalLayout {
+                        height: 100%;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+
+                        Icon {
+                            name: root.kind-icon;
+                            icon-size: 12px;
+                            colorize: root.kind-foreground;
+                            opacity: 0.5;
+                            vertical-alignment: center;
+                        }
+
+                        tab-title := Text {
+                            text: AppState.editor-design-name;
+                            color: Theme.color-surface;
+                            font-size: Theme.text-2xs;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        if AppState.editor-dirty : Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.color-accent;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: Theme.radius-sm;
+                    background: close-ta.has-hover ? Theme.color-hover : transparent;
+                    opacity: 1.0;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: I18n.t("Close design");
+                    accessible-action-default => { AppActions.close-editor(); }
+                    animate background { duration: Theme.motion-colors; }
+
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        name: IconName.X;
+                        icon-size: 12px;
+                        colorize: close-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    }
+
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppActions.close-editor(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            width: 38px;
+            height: 35px;
+            background: transparent;
+
+            Rectangle {
+                x: 7px;
+                y: 6px;
+                width: 24px;
+                height: 24px;
+                border-radius: Theme.radius-sm;
+                background: plus-ta.has-hover ? Theme.color-hover : transparent;
+                accessible-role: AccessibleRole.button;
+                accessible-label: I18n.t("New tab");
+                accessible-action-default => { AppActions.create-design(I18n.t("Untitled design"), DocKind.design); }
+                animate background { duration: Theme.motion-colors; }
+
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: IconName.Plus;
+                    icon-size: Theme.icon-md;
+                    colorize: plus-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                }
+
+                plus-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppActions.create-design(I18n.t("Untitled design"), DocKind.design); }
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; height: 1px; background: transparent; }
+    }
+
+    Rectangle {
+        y: root.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.color-border;
+    }
+}

@@ -1,8 +1,9 @@
 # open-pencil-io
 
 Document formats and IO for the OpenPencil rewrite. Converts the canonical `.fig`/`.jam`/`.deck`
-archive family and standalone `.svg` documents between bytes and `open-pencil-graph::Document`.
-Other formats are rejected explicitly until their readers/writers are added.
+archive family, `.pen` JSON documents, standalone `.svg` documents, and HTML/CSS/Tailwind/JSX
+sources between bytes and `open-pencil-graph::Document`. Other formats are rejected explicitly
+until their readers/writers are added.
 
 ## Public API
 
@@ -21,9 +22,14 @@ let deck = registry.write_document_as(&document, DocumentFormat::Deck)?;
 Free functions:
 
 - `read_document(bytes)`, `read_document_with_limits(bytes, limits)`,
-  `from_fig_bytes`, `from_fig_bytes_with_limits` (detect `.fig`/`.jam`/`.deck`/`.svg`)
+  `from_fig_bytes`, `from_fig_bytes_with_limits` (detect `.fig`/`.jam`/`.deck`/`.pen`/`.svg`)
 - `read_document_with_format(bytes, format)`,
   `read_document_with_format_and_limits(bytes, format, limits)`
+- `read_pen_bytes` / `read_pen_bytes_with_limits`, `from_pen_bytes` /
+  `from_pen_bytes_with_limits`, `pen_json_to_document` /
+  `pen_json_to_document_with_limits`
+- `read_document_with_format(..., Pen)` / `DocumentFormat::Pen`, plus automatic detection for
+  `.pen` JSON documents and `IoRegistry::read_path_bytes` for `.pen` paths
 - `write_document(&document)`, `write_document_with_limits(&document, limits)`,
   `to_fig_bytes`, `to_fig_bytes_as(&document, format)`
 - `export_svg(&document, &SvgExportOptions)`,
@@ -31,10 +37,17 @@ Free functions:
   `IoRegistry::write_document_as` accept `DocumentFormat::Svg`
 - `SvgExportOptions` (`page`: `SvgPageSelector::{Id, Index, Name}`, `bounds`, `padding`,
   `background`) and `SvgPageSelector`
+- `export_pdf(&document, &PdfExportOptions)`,
+  `export_pdf_with_limits(&document, &options, limits)`; `write_document_as` /
+  `IoRegistry::write_document_as` accept `DocumentFormat::Pdf`
+- `PdfExportOptions` (`page`: `PdfPageSelector::{Id, Index, Name}`, `pages`, `bounds`, `padding`,
+  `background`, `title`, `compress`) and `PdfPageSelector`
 - `fig_archive_to_document(&archive)`, `fig_archive_to_document_with_limits`,
   `document_to_fig_archive(&document)`, `document_to_fig_archive_with_limits`
 - `DocumentFormat` (`FigFormat` alias): `from_path`, `from_extension`, `detect`, `extension`,
-  `fig_kind`, `document_kind`, `is_supported` (`Fig`, `Jam`, `Deck`, `Svg`)
+  `fig_kind`, `document_kind`, `is_supported` (`Fig`, `Jam`, `Deck`, `Pen`, `Sketch`, `Drawio`,
+  `Mermaid`, `Svg`, `Pdf`, `Pptx`, `Lottie`, `DotLottie`, `Html`, `Jsx`, `Markdown`,
+  `DesignTokens`)
 - `IORegistry`: `read_document`, `read_document_with_format`, `read_reader`,
   `read_path_bytes`, `write_document`, `write_document_as`, `write_archive`, `write_archive_as`
 - `IoLimits`: configurable input/output/decompressed-size, asset, node, page, depth, string,
@@ -42,8 +55,75 @@ Free functions:
 - `IoError` (`IOError` alias): typed `thiserror` errors (`InvalidSvg`, `UnsafeSvg`, limits, …); no
   document contents are embedded
 
-Unsupported formats (`.pen`, `.sketch`, `.drawio`, `.pdf`, `.pptx`, `.lottie`, `.html`, `.md`, …)
-are detected by extension or magic and return `IoError::UnsupportedFormat(format)`.
+Formats or directions that are not implemented return `IoError::UnsupportedFormat(format)` when
+requested explicitly; unrecognized bytes return `IoError::UnknownFormat`.
+
+## HTML, CSS, Tailwind, and JSX
+
+`read_html_bytes` / `read_html_document_bytes` / `html_to_document` / `import_html` / `from_html`
+layout HTML with the Blitz-backed `open-pencil-html-engine` and convert the resulting boxes,
+computed styles, text and inline runs, images, gradients, shadows, blurs, tables/lists, and
+flex/grid/absolute layout into editable graph layers. `html_to_document_with_css` adds external
+CSS, `tailwind_html_to_document` expands Tailwind utility classes (including arbitrary values such
+as `w-[200px]` and `bg-[#ff0000]`), and `jsx_to_document` / `tailwind_jsx_to_document` parse JSX
+elements, fragments, function components, `className`, and style objects before the same
+conversion. Imports honor `IoLimits` (input/output bytes, strings, nodes, depth, style entries)
+and answer data-URL resources without network access.
+
+`export_html` writes an inline-styled fragment, `export_html_document` writes a standalone
+`<!DOCTYPE html>` page with a `<style>` block, `export_css` writes class rules with CSS variables
+for document variables, `export_tailwind` writes Tailwind utility classes with arbitrary values
+for styles outside the common scale, and `export_jsx` / `export_tailwind_jsx` write TSX components
+(including component prop interfaces and `<Component />` instances) with inline styles or utility
+classes. `export_html`, `export_css`, `export_html_document`, `export_tailwind`, `export_jsx`, and
+`export_tailwind_jsx` each have a `_with_limits` variant. `write_document_as` supports
+`DocumentFormat::Html` and `DocumentFormat::Jsx`.
+
+## PDF export
+
+`export_pdf` writes a deterministic PDF 1.7 document with one page per selected design page, each
+sized to its visible content bounds (or explicit `bounds` plus `padding`):
+
+- catalog, page tree, content streams (raw by default, `FlateDecode` with `compress`), xref table,
+  trailer, fixed metadata, and `IoError::InvalidPdf` / limit errors;
+- Base-14 `Helvetica`, `Times`, and `Courier` fonts with `WinAnsiEncoding` for ASCII/Latin text,
+  plus an embedded `Inter-SemiBold` TrueType font (`FontFile2` with `Identity-H` and `ToUnicode`)
+  for Cyrillic and other non-WinAnsi text;
+- rectangles, rounded rectangles, ellipses, lines, polygons, stars, vector paths (`svg.path` and
+  `svg.fill_rule`), solid fills/strokes, axial/radial shadings for gradients, stroke width, dash,
+  cap, join, node opacity and paint alpha via `ExtGState`, content clipping, rotations and nested
+  transforms, text wrapping/alignment/line height, and image XObjects with RGB/gray `SMask`;
+- PNG/JPEG/WebP image references as data URLs, `base64:` payloads, local files, or raw base64;
+  unresolved hashes are skipped.
+
+Limitations: masks, effects (shadows, blurs, glass, noise), blend modes, stroke alignment, mesh and
+shader paints, image adjustments, and tile/crop image scaling are approximated or skipped; group
+opacity is applied per drawn element rather than as an isolated transparency group. PDF import,
+PPTX, Lottie/dotLottie, and DTCG design-token files remain unimplemented.
+
+## `.pen` import
+
+`read_pen_bytes` / `pen_json_to_document` / `read_document_with_format(..., Pen)` validate `.pen`
+JSON and convert it into a `Design` document:
+
+- top-level `page` layers become pages; older documents with top-level layers become one page
+  named after the first layer;
+- frames, reusable components, variants, groups, rectangles, ellipses, polygons, lines, stars,
+  paths, and text nodes map to graph node kinds with parent links and transforms (pen rotation is
+  counter-clockwise degrees, stored clockwise in the graph);
+- fills, gradients (linear/radial), image paints, legacy and modern strokes (including per-side
+  widths, alignment, caps, joins), corner radii, effects (shadow/blur), and text typography map to
+  graph style fields; path geometry is preserved in `svg.path` plugin data and the even-odd rule
+  in `svg.fill_rule`;
+- `themes`, `variables`, and `$name` references are resolved in the active layer theme and
+  imported as graph variable collections, variables, node bindings, and node modes;
+- auto layout mode defaults (`frame` without `layout` is horizontal), padding, gap, alignment,
+  and `fixed`/`hug`/`fill_container` sizing map to `AutoLayout`.
+
+Limits bound nodes, pages, depth, strings, style entries, and variable mode combinations. Malformed
+JSON, missing required fields, and empty documents fail with `IoError::InvalidPen`; unknown node
+properties and unsupported style types are ignored without panicking. Images referenced by URL
+keep their URL as the image reference; bundled `fonts` and `imports` are not yet materialized.
 
 ## What is converted into `Document`
 
@@ -164,8 +244,20 @@ rectangles/ellipses fall back to axis-aligned bounds (paths and lines keep exact
 
 ## Known limitations
 
-- Not yet implemented formats (`.pen`, `.sketch`, `.drawio`, PDF/PPTX/Lottie/HTML/Markdown)
-  return `UnsupportedFormat`.
+- Not yet implemented formats (PDF import, PPTX/Lottie/dotLottie input) return
+  `UnsupportedFormat`; PDF export follows the limitations listed above.
+- HTML import approximates complex CSS: inline SVG becomes a styled frame placeholder,
+  `clip-path`/masks are approximated as overflow clipping, CSS variables/modes are resolved by
+  Blitz rather than imported as graph variables, pseudo-elements are limited to text, and network
+  resources are never fetched; tables and lists become nested frames, and inline text descendants
+  become runs when their styles differ. JSX import flattens function components and does not
+  execute component code or evaluate arbitrary expressions.
+- HTML/JSX export approximates masks with data attributes and clipping, emits polygon/star/line
+  nodes as simple boxes, and writes gradients as CSS approximations; JSX components are emitted as
+  prop interfaces with flattened component bodies.
+- `.pen` import does not yet expand `ref` instances, variants metadata, `icon_font` glyphs, mesh
+  or shader paints, or `imports`/bundled `fonts`; rotated/mirrored placement uses the stored
+  rotation without the layout-dependent flip re-placement.
 - SVG export uses centered strokes for all `StrokeAlign` values and approximates gradients without
   preserving the original gradient transform matrix; SVG import wraps exported node groups so a
   repeated export/import can add group nodes while keeping visual structure.

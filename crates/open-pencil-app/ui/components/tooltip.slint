@@ -1,0 +1,44 @@
+import { Theme } from "../theme.slint";
+
+export component Tip inherits Rectangle {
+    in property <string> text;
+    in property <length> max-text-width: 320px;
+
+    property <bool> shown: false;
+    init => { root.shown = true; }
+
+    width: min(root.max-text-width, content.preferred-width);
+    height: content.preferred-height;
+    background: Theme.color-panel;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.color-border;
+    drop-shadow-color: Theme.floating-shadow-color;
+    drop-shadow-offset-y: Theme.floating-shadow-y;
+    drop-shadow-blur: Theme.floating-shadow-blur;
+    opacity: root.shown ? 1.0 : 0.0;
+    transform-scale-x: root.shown ? 100% : 95%;
+    transform-scale-y: root.shown ? 100% : 95%;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate opacity { duration: Theme.motion-quick; }
+    animate transform-scale-x { duration: Theme.motion-quick; }
+    animate transform-scale-y { duration: Theme.motion-quick; }
+
+    content := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.text;
+            color: Theme.color-surface;
+            font-size: Theme.text-2xs;
+            font-weight: 400;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

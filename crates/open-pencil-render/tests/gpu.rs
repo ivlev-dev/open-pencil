@@ -3,8 +3,8 @@ mod tests {
     use std::time::Instant;
 
     use open_pencil_graph::{
-        Color, CornerRadii, Document, DocumentKind, GradientStop, NodeId, NodeKind, Paint,
-        PaintKind, Point, TextPayload, Transform,
+        Color, CornerRadii, DataValue, Document, DocumentKind, GradientStop, NodeId, NodeKind,
+        Paint, PaintKind, Point, TextPayload, Transform,
     };
     use open_pencil_render::{
         CpuRenderer, GpuRenderer, GpuSurface, RenderError, RgbaImage, Viewport,
@@ -437,6 +437,43 @@ mod tests {
         assert!(first[0] > 180 && first[2] < 90, "first {first:?}");
         assert!(last[2] > 180 && last[0] < 90, "last {last:?}");
     }
+    #[test]
+    fn gpu_skips_vector_svg_paths_instead_of_drawing_bounds() {
+        let Some(mut renderer) =
+            headless_renderer("gpu_skips_vector_svg_paths_instead_of_drawing_bounds")
+        else {
+            return;
+        };
+        let (mut doc, page) = document();
+        let vector = add_node(
+            &mut doc,
+            page,
+            NodeKind::Vector,
+            "Triangle",
+            Transform::new(10.0, 10.0, 40.0, 40.0),
+        );
+        doc.set_fills(vector, vec![Paint::solid(RED)]).unwrap();
+        doc.set_plugin_value(
+            vector,
+            "svg.path",
+            DataValue::String(String::from("M 0 0 L 40 0 L 0 40 Z")),
+        )
+        .unwrap();
+        let scene = build_scene(&mut doc, page, Viewport::from_origin(60.0, 60.0, 1.0));
+        let image = renderer.render_to_rgba(&scene).unwrap();
+        pixel_near(&image, 15, 15, [255, 255, 255, 255], 4);
+        pixel_near(&image, 45, 45, [255, 255, 255, 255], 4);
+        assert!(
+            image
+                .pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[0] > 245 && pixel[1] > 245 && pixel[2] > 245),
+            "GPU rendered a vector path bounds fallback"
+        );
+    }
+
     #[test]
     fn gpu_applies_rotation_and_scale() {
         let Some(mut renderer) = headless_renderer("gpu_applies_rotation_and_scale") else {

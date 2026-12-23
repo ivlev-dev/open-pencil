@@ -1,0 +1,64 @@
+[package]
+name = "open-pencil-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+open-pencil-acp = { path = "../crates/open-pencil-acp" }
+open-pencil-fig = { path = "../packages/fig/crate" }
+open-pencil-io = { path = "../crates/open-pencil-io" }
+open-pencil-mcp = { path = "../crates/open-pencil-mcp" }
+open-pencil-protocol = { path = "../crates/open-pencil-protocol" }
+open-pencil-text = { path = "../crates/open-pencil-text" }
+open-pencil-tools = { path = "../crates/open-pencil-tools" }
+serde_json = "1"
+
+[[bin]]
+name = "fig"
+path = "fuzz_targets/fig.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svg"
+path = "fuzz_targets/svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "acp_json"
+path = "fuzz_targets/acp_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mcp"
+path = "fuzz_targets/mcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonrpc"
+path = "fuzz_targets/jsonrpc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

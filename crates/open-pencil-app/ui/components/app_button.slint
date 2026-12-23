@@ -1,0 +1,164 @@
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { Icon, IconName } from "../icons.slint";
+
+export enum ButtonColor {
+    neutral,
+    primary,
+    error,
+}
+
+export enum ButtonVariant {
+    solid,
+    outline,
+    soft,
+    subtle,
+    ghost,
+    link,
+}
+
+export enum ButtonSize {
+    xs,
+    sm,
+    md,
+    lg,
+}
+
+export enum ButtonShape {
+    square,
+    rounded,
+    pill,
+}
+
+export component AppButton inherits Rectangle {
+    in property <string> label;
+    in property <ButtonColor> tone: ButtonColor.neutral;
+    in property <ButtonVariant> variant: ButtonVariant.ghost;
+    in property <ButtonSize> size: ButtonSize.sm;
+    in property <ButtonShape> shape: ButtonShape.rounded;
+    in property <bool> has-icon: false;
+    in property <IconName> icon: IconName.Plus;
+    in property <bool> loading: false;
+    in property <bool> enabled: true;
+    in property <bool> align-start: false;
+    callback clicked();
+
+    property <bool> interactive: root.enabled && !root.loading;
+    property <bool> solid: root.variant == ButtonVariant.solid;
+    property <bool> outline: root.variant == ButtonVariant.outline;
+    property <bool> soft: root.variant == ButtonVariant.soft;
+    property <bool> subtle: root.variant == ButtonVariant.subtle;
+    property <bool> ghost: root.variant == ButtonVariant.ghost;
+    property <bool> link: root.variant == ButtonVariant.link;
+    property <bool> primary: root.tone == ButtonColor.primary;
+    property <bool> error: root.tone == ButtonColor.error;
+    property <bool> hov: root.interactive && ta.has-hover;
+
+    property <length> button-height:
+        root.size == ButtonSize.xs ? Theme.control-xs
+        : root.size == ButtonSize.md ? Theme.control-md
+        : root.size == ButtonSize.lg ? Theme.control-lg
+        : Theme.control-sm;
+    property <length> pad-x:
+        root.size == ButtonSize.xs ? 6px
+        : root.size == ButtonSize.md ? 12px
+        : root.size == ButtonSize.lg ? 14px
+        : 8px;
+    property <length> text-size:
+        root.size == ButtonSize.xs ? Theme.text-3xs
+        : root.size == ButtonSize.lg ? Theme.text-sm
+        : Theme.text-xs;
+    property <length> glyph-size: root.size == ButtonSize.xs ? 12px : 14px;
+    property <length> corner:
+        root.shape == ButtonShape.square ? Theme.radius-sm
+        : root.shape == ButtonShape.pill ? Theme.radius-full
+        : Theme.radius-md;
+
+    property <brush> foreground:
+        root.solid && root.primary ? Theme.color-on-primary
+        : root.solid && root.error ? Theme.color-inverted
+        : root.solid ? Theme.color-panel
+        : root.primary ? Theme.color-primary
+        : root.error ? Theme.color-error
+        : root.outline || root.soft ? Theme.color-surface
+        : root.hov ? Theme.color-surface : Theme.color-muted;
+
+    property <brush> fill:
+        root.solid && root.primary ? (root.hov ? Theme.color-primary.with-alpha(0.9) : Theme.color-primary)
+        : root.solid && root.error ? (root.hov ? Theme.color-error.with-alpha(0.9) : Theme.color-error)
+        : root.solid ? (root.hov ? Theme.color-surface.with-alpha(0.9) : Theme.color-surface)
+        : root.primary && root.outline && root.hov ? Theme.color-primary.with-alpha(0.1)
+        : root.primary && root.soft ? (root.hov ? Theme.color-primary.with-alpha(0.15) : Theme.color-primary.with-alpha(0.1))
+        : root.primary && root.subtle ? (root.hov ? Theme.color-primary.with-alpha(0.15) : Theme.color-primary.with-alpha(0.1))
+        : root.primary && root.ghost && root.hov ? Theme.color-primary.with-alpha(0.1)
+        : root.error && root.outline && root.hov ? Theme.color-error.with-alpha(0.1)
+        : root.error && root.soft ? (root.hov ? Theme.color-error.with-alpha(0.15) : Theme.color-error.with-alpha(0.1))
+        : root.error && root.subtle ? (root.hov ? Theme.color-error.with-alpha(0.15) : Theme.color-error.with-alpha(0.1))
+        : root.error && root.ghost && root.hov ? Theme.color-error.with-alpha(0.1)
+        : root.outline && root.hov ? Theme.color-hover
+        : root.soft ? (root.hov ? Theme.color-hover.with-alpha(0.8) : Theme.color-hover)
+        : root.subtle && root.hov ? Theme.color-hover
+        : root.ghost && root.hov ? Theme.color-hover
+        : transparent;
+
+    property <brush> outline-color:
+        root.primary ? Theme.color-primary.with-alpha(root.subtle ? 0.25 : 0.5)
+        : root.error ? Theme.color-error.with-alpha(root.subtle ? 0.25 : 0.5)
+        : root.subtle ? Theme.color-border.with-alpha(0.6)
+        : Theme.color-border;
+
+    height: root.button-height;
+    min-width: 0px;
+    border-radius: root.corner;
+    background: root.fill;
+    border-width: root.outline || root.subtle ? 1px : 0px;
+    border-color: root.outline-color;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.interactive;
+    accessible-action-default => { if root.interactive { root.clicked(); } }
+    animate background { duration: Theme.motion-colors; }
+    animate border-color { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-colors; }
+
+    FlexboxLayout {
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: root.align-start ? start : center;
+        cross-axis-alignment: center;
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        spacing: 6px;
+
+        if root.loading : Icon {
+            name: IconName.Loader2;
+            icon-size: root.glyph-size;
+            colorize: root.foreground;
+            vertical-alignment: center;
+        }
+        if !root.loading && root.has-icon : Icon {
+            name: root.icon;
+            icon-size: root.glyph-size;
+            colorize: root.foreground;
+            vertical-alignment: center;
+        }
+        if root.label != "" : Text {
+            text: root.label;
+            font-size: root.text-size;
+            font-weight: 500;
+            color: root.foreground;
+            horizontal-alignment: root.align-start ? (I18n.rtl ? right : left) : center;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: root.align-start ? 1 : 0;
+            animate color { duration: Theme.motion-colors; }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}

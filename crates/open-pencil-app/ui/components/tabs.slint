@@ -1,0 +1,151 @@
+import { Theme } from "../theme.slint";
+import { Icon, IconName } from "../icons.slint";
+import { PanelTabItem } from "../types.slint";
+
+export component PropertiesTabs inherits Rectangle {
+    in property <[PanelTabItem]> tabs;
+    in-out property <int> current: 0;
+    callback selected(index: int);
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        height: 40px;
+        alignment: start;
+        cross-axis-alignment: center;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 2px;
+
+        for tab[index] in root.tabs : Rectangle {
+            width: tab-layout.preferred-width;
+            height: 22px;
+            border-radius: Theme.radius-sm;
+            background: transparent;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: tab.label;
+            accessible-action-default => {
+                root.current = index;
+                root.selected(index);
+            }
+
+            tab-layout := HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                padding-left: 6px;
+                padding-right: 6px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 4px;
+
+                if tab.has-icon : Icon {
+                    name: tab.icon;
+                    icon-size: Theme.icon-xs;
+                    colorize: tab.severity == 1 ? Theme.color-error
+                        : tab.severity == 2 ? Theme.color-warning
+                        : index == root.current || tab-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    vertical-alignment: center;
+                }
+
+                if tab.show-label : Text {
+                    text: tab.label;
+                    font-size: Theme.text-2xs;
+                    font-weight: index == root.current ? 600 : 400;
+                    color: index == root.current || tab-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    vertical-alignment: center;
+                    animate color { duration: Theme.motion-colors; }
+                }
+            }
+
+            if index == root.current : Rectangle {
+                x: 6px;
+                y: 38px;
+                width: parent.width - 12px;
+                height: 2px;
+                border-radius: Theme.radius-full;
+                background: Theme.color-accent;
+            }
+
+            tab-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current = index;
+                    root.selected(index);
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+        @children
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.color-border;
+    }
+}
+
+export component AppTabs inherits Rectangle {
+    in property <[PanelTabItem]> tabs;
+    in-out property <int> current: 0;
+    callback selected(index: int);
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+
+        for tab[index] in root.tabs : Rectangle {
+            width: tab-layout.preferred-width;
+            height: 28px;
+            border-radius: Theme.radius-sm;
+            background: index == root.current || tab-ta.has-hover ? Theme.color-hover : transparent;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: tab.label;
+            accessible-action-default => {
+                root.current = index;
+                root.selected(index);
+            }
+            animate background { duration: Theme.motion-colors; }
+
+            tab-layout := HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
+
+                if tab.has-icon : Icon {
+                    name: tab.icon;
+                    icon-size: Theme.icon-sm;
+                    colorize: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: tab.label;
+                    font-size: Theme.text-xs;
+                    font-weight: 400;
+                    color: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            tab-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.current = index;
+                    root.selected(index);
+                }
+            }
+        }
+    }
+}

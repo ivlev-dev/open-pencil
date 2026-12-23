@@ -1,0 +1,12 @@
+Package: open-pencil
+Version: __VERSION__
+Section: graphics
+Priority: optional
+Architecture: __ARCH__
+Maintainer: OpenPencil contributors <contributors@openpencil.dev>
+Homepage: https://openpencil.dev
+License: GPL-3.0-only
+Depends: libc6, libfontconfig1
+Description: Open-source design editor with a Rust and Slint desktop app.
+ OpenPencil opens and saves Figma .fig files, edits local project libraries,
+ and includes a headless CLI and MCP server.

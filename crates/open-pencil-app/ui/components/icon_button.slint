@@ -1,0 +1,91 @@
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { Icon, IconName } from "../icons.slint";
+import { Tip } from "tooltip.slint";
+
+export enum IconButtonSize {
+    xs,
+    sm,
+    md,
+    lg,
+}
+
+export component IconButton inherits Rectangle {
+    in property <IconName> icon: IconName.Settings;
+    in property <string> label;
+    in property <IconButtonSize> size: IconButtonSize.xs;
+    in property <bool> selected: false;
+    in property <bool> filled: false;
+    in property <bool> expanded: false;
+    in property <bool> menu: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <bool> interactive: root.enabled;
+    property <bool> active: root.selected || root.filled;
+    property <bool> hov: root.interactive && ta.has-hover;
+    property <bool> lit: root.hov || root.expanded;
+    property <length> button-size:
+        root.size == IconButtonSize.sm ? Theme.control-sm
+        : root.size == IconButtonSize.md ? Theme.control-md
+        : root.size == IconButtonSize.lg ? Theme.control-lg
+        : Theme.control-xs;
+    property <length> glyph-size:
+        root.size == IconButtonSize.md || root.size == IconButtonSize.lg ? Theme.icon-md : Theme.icon-sm;
+    property <length> corner: root.size == IconButtonSize.xs ? Theme.radius-sm : Theme.radius-md;
+
+    property <brush> foreground:
+        root.filled && root.selected ? Theme.color-on-accent
+        : root.selected ? Theme.color-primary
+        : root.lit ? Theme.color-surface
+        : Theme.color-muted;
+
+    width: root.menu ? layout.preferred-width : root.button-size;
+    height: root.button-size;
+    border-radius: root.corner;
+    border-width: 1px;
+    border-color: root.selected && !root.filled ? Theme.color-accent : transparent;
+    background:
+        root.filled && root.selected
+            ? (root.hov ? Theme.color-accent.with-alpha(0.9) : Theme.color-accent)
+        : root.interactive && root.lit ? Theme.color-hover
+        : transparent;
+    opacity: root.enabled ? 1.0 : 0.5;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.interactive;
+    accessible-action-default => { if root.interactive { root.clicked(); } }
+    animate background { duration: Theme.motion-colors; }
+    animate border-color { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-colors; }
+
+    layout := FlexboxLayout {
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: center;
+        cross-axis-alignment: center;
+        padding-left: root.menu ? 4px : 0px;
+        padding-right: root.menu ? 4px : 0px;
+        spacing: root.menu ? 2px : 0px;
+
+        Icon {
+            name: root.icon;
+            icon-size: root.glyph-size;
+            colorize: root.foreground;
+            vertical-alignment: center;
+        }
+        if root.menu : Icon {
+            name: IconName.ChevronDown;
+            icon-size: 12px;
+            colorize: root.foreground;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+        Tooltip { Tip { text: root.label; } }
+    }
+}

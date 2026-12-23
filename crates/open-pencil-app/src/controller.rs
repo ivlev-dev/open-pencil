@@ -5,37 +5,61 @@ use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
 use open_pencil_acp::{AcpConfig, AcpEvent};
 #[cfg(test)]
 use open_pencil_acp::{QuestionId, QuestionRequest, QuestionResponse};
-use open_pencil_editor::{EditorError, Tool, Viewport};
-use open_pencil_graph::{Color, Document, Node, NodeId, NodeKind, Point, Rect, Size, TextPayload};
+use open_pencil_editor::{Editor, EditorError, EditorSnapshot, Tool, Viewport};
+use open_pencil_graph::{
+    Color, Document, DocumentError, DocumentKind as GraphDocumentKind, Node, NodeId, NodeKind,
+    Point, Rect, Size, TextAlign, TextPayload, Transform, VerticalAlign,
+};
+use open_pencil_protocol::{
+    INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, IpcRequest, IpcResponse,
+};
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, Store};
-use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
+use open_pencil_text::TextEngine;
+use open_pencil_tools::{
+    DEFAULT_MAX_RENDER_PIXELS, RenderOptions, ToolContext, ToolRegistry, render_document_png,
+};
+use slint::{ComponentHandle, DataTransfer, Image, Model, ModelRc, Timer, TimerMode, VecModel};
 
 use crate::ai::{AiCommand, AiEvent, AiStatus, AiWorker, ChatTranscript};
 use crate::canvas::{
     CanvasEngine, DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH, FIT_PADDING, hit_test,
     hit_test_rect, normalize_rect,
 };
+use crate::clipboard::{
+    ClipboardBackend, ClipboardContent, FallbackClipboard, build_clipboard_content, paste_content,
+    selection_svg,
+};
 use crate::core::{Command, LibraryCore, graph_document_kind};
 use crate::error::AppError;
+use crate::export::export_document;
+use crate::i18n::{self, ALL_LOCALES, Locale};
+use crate::inline_text::{InlineTextSession, world_to_node_local};
 use crate::inspector::{
     self, FillMode, color_hex, color_to_slint, format_number, parse_hex_color, parse_weight,
 };
+use crate::integration;
+use crate::ipc::{IpcJob, IpcService};
 use crate::model::{self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode};
 use crate::questions::{PendingAnswer, QuestionQueue};
+use crate::selection::{self, ParentOffset, ResizeCursor, ResizeHandle, SelectionHandle};
 use crate::session::{
-    ActiveEditor, LayerEntry, creation_kind_for_tool, node_kind_label, tool_cursor,
-    tool_from_index, tool_hint, tool_index,
+    ActiveEditor, CURSOR_DEFAULT, CURSOR_EW_RESIZE, CURSOR_GRAB, CURSOR_GRABBING,
+    CURSOR_NESW_RESIZE, CURSOR_NS_RESIZE, CURSOR_NWSE_RESIZE, LayerEntry, creation_kind_for_tool,
+    node_kind_label, tool_cursor, tool_from_index, tool_hint, tool_index,
 };
 use crate::worker::{BackendEvent, StoreWorker};
 use crate::{
     AppActions, AppState, AppWindow, ChatMessageItem, DesignFilter as UiDesignFilter, DesignItem,
-    DocKind, ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, IconName,
-    LayerItem, PageItem, ProjectItem, QuestionOptionItem, SortOption, Theme, ThemePreference,
+    DocKind, ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, I18n, IconName,
+    InlineSelectionRect, LayerItem, LocaleItem, PageItem, PaletteCommandItem, ProjectItem,
+    QuestionOptionItem, RulerTick, SortOption, Theme, ThemePreference,
 };
 
 /// How often the UI thread polls background workers for completed work.
@@ -46,6 +70,7 @@ const ZOOM_STEP: f32 = 1.2;
 const DRAG_THRESHOLD_PX: f32 = 3.0;
 /// Minimum world-space width/height for a shape drawn by dragging.
 const MIN_SHAPE_SIZE: f32 = 2.0;
+const TRANSFORM_EPSILON: f32 = 1e-4;
 
 enum Backend {
     Worker(StoreWorker),
@@ -72,17 +97,35 @@ enum DragMode {
         start_world: Point,
         current_world: Point,
     },
+    Resize {
+        id: NodeId,
+        handle: ResizeHandle,
+        start_abs: Transform,
+        start_pointer_world: Point,
+        current_abs: Transform,
+        parent_offset: ParentOffset,
+    },
+    Rotate {
+        id: NodeId,
+        center_world: Point,
+        start_pointer_world: Point,
+        start_abs: Transform,
+        current_abs: Transform,
+        parent_offset: ParentOffset,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
 struct PointerState {
     mode: DragMode,
+    hover_cursor: i32,
 }
 
 impl Default for PointerState {
     fn default() -> Self {
         Self {
             mode: DragMode::None,
+            hover_cursor: -1,
         }
     }
 }
@@ -100,7 +143,11 @@ impl PointerState {
                 current_world,
                 ..
             } => (start_world, current_world),
-            DragMode::None | DragMode::Pan { .. } | DragMode::MoveSelection { .. } => {
+            DragMode::None
+            | DragMode::Pan { .. }
+            | DragMode::MoveSelection { .. }
+            | DragMode::Resize { .. }
+            | DragMode::Rotate { .. } => {
                 return None;
             }
         };
@@ -112,6 +159,47 @@ impl PointerState {
         }
         Some((rect.x, rect.y, rect.width, rect.height))
     }
+
+    fn preview_abs(&self, id: NodeId) -> Option<Transform> {
+        match self.mode {
+            DragMode::Resize {
+                id: active,
+                current_abs,
+                ..
+            }
+            | DragMode::Rotate {
+                id: active,
+                current_abs,
+                ..
+            } if active == id => Some(current_abs),
+            _ => None,
+        }
+    }
+
+    fn preview_local(&self, id: NodeId) -> Option<Transform> {
+        match self.mode {
+            DragMode::Resize {
+                id: active,
+                current_abs,
+                parent_offset,
+                ..
+            }
+            | DragMode::Rotate {
+                id: active,
+                current_abs,
+                parent_offset,
+                ..
+            } if active == id => Some(selection::absolute_to_local(current_abs, parent_offset)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CompoundUndo {
+    first_id: u64,
+    last_id: u64,
+    steps: usize,
 }
 
 #[derive(Default)]
@@ -160,12 +248,50 @@ struct TextUi {
     weight_int: i32,
     family: String,
     align: String,
+    vertical_align: String,
+    italic: bool,
+    letter_spacing: String,
     line_height: String,
+}
+
+struct InlineEdit {
+    session: InlineTextSession,
+    original_content: String,
+    payload: TextPayload,
+    revision: i32,
+}
+
+struct InlineEditUi {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    rotation: f32,
+    text: String,
+    anchor: i32,
+    focus: i32,
+    revision: i32,
+    font_family: String,
+    font_size: f32,
+    font_weight: i32,
+    font_italic: bool,
+    color: slint::Color,
+    horizontal_align: i32,
+    vertical_align: i32,
+    line_height_factor: f32,
+    letter_spacing: f32,
+    selection_rects: Vec<InlineSelectionRect>,
+}
+
+enum UiNotice {
+    ExportOk(String),
+    ExportErr(String),
 }
 
 struct SelectionUi {
     name: String,
     kind_label: String,
+    icon: IconName,
     x: String,
     y: String,
     w: String,
@@ -203,7 +329,7 @@ struct EditorUi {
 }
 
 impl EditorUi {
-    fn from_active(active: &ActiveEditor) -> Self {
+    fn from_active(active: &ActiveEditor, pointer: &PointerState, locale: Locale) -> Self {
         let editor = &active.editor;
         let state = editor.state();
         let document = editor.document();
@@ -220,10 +346,13 @@ impl EditorUi {
         let page_label = state
             .current_page
             .and_then(|page| document.get(page))
-            .map_or_else(|| "Page 1".to_owned(), |node| node.name.to_string());
+            .map_or_else(
+                || i18n::t(locale, "Page 1").to_owned(),
+                |node| node.name.to_string(),
+            );
         let selection = editor.primary_selection().and_then(|selected| {
             let node = document.get(selected)?;
-            let transform = node.transform;
+            let transform = pointer.preview_local(selected).unwrap_or(node.transform);
             let fill_summary = inspector::summarize_fill(node);
             let stops = &fill_summary.stops;
             let stop1_color = inspector::stop_color(stops, 0, Color::WHITE);
@@ -281,12 +410,16 @@ impl EditorUi {
                     weight_int: i32::from(summary.weight),
                     family: summary.family,
                     align: summary.align.to_owned(),
+                    vertical_align: summary.vertical_align.to_owned(),
+                    italic: summary.italic,
+                    letter_spacing: format_number(summary.letter_spacing),
                     line_height: summary.line_height,
                 }
             });
             Some(SelectionUi {
                 name: node.name.to_string(),
-                kind_label: node_kind_label(node.kind).to_owned(),
+                kind_label: node_kind_label(locale, node.kind).to_owned(),
+                icon: kind_icon(node.kind),
                 x: format_number(transform.x),
                 y: format_number(transform.y),
                 w: format_number(transform.width),
@@ -307,7 +440,9 @@ impl EditorUi {
             if document.page_of(selected) != state.current_page {
                 return None;
             }
-            let transform = document.absolute_transform(selected)?;
+            let transform = pointer
+                .preview_abs(selected)
+                .or_else(|| document.absolute_transform(selected))?;
             let top_left = state
                 .viewport
                 .world_to_screen(Point::new(transform.x, transform.y));
@@ -319,6 +454,14 @@ impl EditorUi {
                 transform.rotation,
             ))
         });
+        let cursor_mode = match pointer.mode {
+            DragMode::Resize {
+                handle, start_abs, ..
+            } => resize_cursor_code(handle, start_abs.rotation),
+            DragMode::Rotate { .. } => CURSOR_GRABBING,
+            DragMode::None if pointer.hover_cursor >= 0 => pointer.hover_cursor,
+            _ => tool_cursor(editor.active_tool()),
+        };
         Self {
             design_id: active.design_id.to_string(),
             name: active.name.clone(),
@@ -327,8 +470,8 @@ impl EditorUi {
             layers,
             pages,
             active_tool: tool_index(editor.active_tool()),
-            tool_hint: tool_hint(editor.active_tool()).to_owned(),
-            cursor_mode: tool_cursor(editor.active_tool()),
+            tool_hint: tool_hint(locale, editor.active_tool()).to_owned(),
+            cursor_mode,
             viewport: state.viewport,
             selection_overlay,
             can_undo: editor.can_undo(),
@@ -343,24 +486,69 @@ impl EditorUi {
 
 struct ControllerInner {
     window: slint::Weak<AppWindow>,
+    locale: Rc<Cell<Locale>>,
     backend: RefCell<Backend>,
     status_message: RefCell<String>,
     last_snapshot: RefCell<Option<LibrarySnapshot>>,
     editor: RefCell<Option<ActiveEditor>>,
+    inline_edit: RefCell<Option<InlineEdit>>,
     canvas: RefCell<CanvasEngine>,
     canvas_size: Cell<(f32, f32)>,
     pointer: RefCell<PointerState>,
+    compound_undo: RefCell<Vec<CompoundUndo>>,
+    compound_redo: RefCell<Vec<CompoundUndo>>,
+    shift_held: Cell<bool>,
     ai: RefCell<AiState>,
     ai_workspace: PathBuf,
     last_render_error: RefCell<Option<String>>,
     pending_close: Cell<bool>,
+    ipc: RefCell<Option<Arc<IpcService>>>,
+    clipboard: RefCell<Box<dyn ClipboardBackend>>,
+    tool_undo: RefCell<Vec<Editor>>,
+    tool_redo: RefCell<Vec<Editor>>,
+    notices_tx: mpsc::Sender<UiNotice>,
+    notices_rx: RefCell<mpsc::Receiver<UiNotice>>,
 }
 
 impl ControllerInner {
+    fn tr(&self, key: &'static str) -> String {
+        i18n::t(self.locale.get(), key).to_owned()
+    }
+
+    fn trf(&self, key: &'static str, args: &[&str]) -> String {
+        i18n::format(self.locale.get(), key, args)
+    }
+
+    fn localize_error(&self, message: String) -> String {
+        let locale = self.locale.get();
+        let translated = i18n::translate(locale, &message);
+        if translated != message {
+            return translated;
+        }
+        if let Some(field) = message.strip_suffix(" must be a hex color like #4F6BFF.") {
+            return i18n::format(locale, "{0} must be a hex color like #4F6BFF.", &[field]);
+        }
+        if let Some(field) = message.strip_suffix(" must be a number.") {
+            return i18n::format(locale, "{0} must be a number.", &[field]);
+        }
+        if let Some(field) = message.strip_suffix(" must be a finite number.") {
+            return i18n::format(locale, "{0} must be a finite number.", &[field]);
+        }
+        if let Some(what) = message
+            .strip_prefix("Unknown ")
+            .and_then(|rest| rest.strip_suffix('.'))
+        {
+            return i18n::format(locale, "Unknown {0}.", &[what]);
+        }
+        message
+    }
+
     fn dispatch(&self, command: Command) {
         let inline = matches!(&*self.backend.borrow(), Backend::Inline(_));
         if inline {
-            self.dispatch_inline(command);
+            if let Err(message) = self.dispatch_inline(command) {
+                self.show_error(message);
+            }
             return;
         }
         let outcome = {
@@ -377,11 +565,12 @@ impl ControllerInner {
         }
     }
 
-    fn dispatch_inline(&self, command: Command) {
-        let opened = match &command {
+    fn dispatch_inline(&self, command: Command) -> Result<(), String> {
+        let direct_opened = match &command {
             Command::OpenDesign(id) => Some(*id),
             _ => None,
         };
+        let open_document = matches!(command, Command::OpenDocument { .. });
         let saved = match &command {
             Command::SaveDocument { design_id, .. } => Some(*design_id),
             _ => None,
@@ -390,17 +579,24 @@ impl ControllerInner {
         let applied = {
             let mut backend = self.backend.borrow_mut();
             let Backend::Inline(core) = &mut *backend else {
-                return;
+                return Ok(());
             };
-            let is_new = opened.is_some_and(|id| core.design_is_new(id).unwrap_or(false));
+            let is_new = direct_opened.is_some_and(|id| core.design_is_new(id).unwrap_or(false));
             let result = core.apply(command);
             (result, is_new)
         };
         match applied {
             (Ok(snapshot), is_new) => {
+                let opened = direct_opened.or_else(|| {
+                    open_document
+                        .then(|| snapshot.editor.as_ref().map(|session| session.design_id))
+                        .flatten()
+                });
                 self.apply_snapshot(snapshot);
                 if imported {
-                    self.show_info("Design imported.".to_owned());
+                    self.show_info(self.tr("Design imported."));
+                } else if open_document {
+                    self.show_info(self.tr("Document opened."));
                 } else {
                     self.clear_status();
                 }
@@ -408,7 +604,7 @@ impl ControllerInner {
                     let loaded = {
                         let mut backend = self.backend.borrow_mut();
                         let Backend::Inline(core) = &mut *backend else {
-                            return;
+                            return Ok(());
                         };
                         core.load_document_for_editor(design_id)
                             .map_err(|error| error.user_message())
@@ -418,15 +614,18 @@ impl ControllerInner {
                 if let Some(design_id) = saved {
                     self.handle_document_saved(design_id);
                 }
+                Ok(())
             }
             (Err(error), _) => {
                 let _cancelled_close = self.pending_close.replace(false);
-                self.show_error(error.user_message());
+                Err(error.user_message())
             }
         }
     }
 
     fn pump_events(&self) {
+        self.pump_ipc_jobs();
+        self.pump_notices();
         let mut events = Vec::new();
         {
             let backend = self.backend.borrow();
@@ -442,6 +641,23 @@ impl ControllerInner {
         self.pump_ai_events();
     }
 
+    fn pump_notices(&self) {
+        let notices: Vec<UiNotice> = {
+            let receiver = self.notices_rx.borrow();
+            receiver.try_iter().collect()
+        };
+        for notice in notices {
+            match notice {
+                UiNotice::ExportOk(path) => {
+                    self.show_info(self.trf("Exported to {0}.", &[&path]));
+                }
+                UiNotice::ExportErr(message) => {
+                    self.show_error(self.trf("Could not export the document: {0}", &[&message]));
+                }
+            }
+        }
+    }
+
     fn handle_event(&self, event: BackendEvent) {
         match event {
             BackendEvent::Loaded {
@@ -450,12 +666,13 @@ impl ControllerInner {
             } => {
                 self.apply_snapshot(snapshot);
                 if recovery_events > 0 {
-                    let noun = if recovery_events == 1 {
-                        "save"
+                    let key = if recovery_events == 1 {
+                        "Recovered {0} unfinished save."
                     } else {
-                        "saves"
+                        "Recovered {0} unfinished saves."
                     };
-                    self.show_info(format!("Recovered {recovery_events} unfinished {noun}."));
+                    let count = recovery_events.to_string();
+                    self.show_info(self.trf(key, &[&count]));
                 } else {
                     self.clear_status();
                 }
@@ -541,7 +758,13 @@ impl ControllerInner {
             Ok(mut active) => {
                 active.load_error = load_error;
                 *self.editor.borrow_mut() = Some(active);
+                *self.inline_edit.borrow_mut() = None;
                 *self.pointer.borrow_mut() = PointerState::default();
+                self.compound_undo.borrow_mut().clear();
+                self.compound_redo.borrow_mut().clear();
+                self.tool_undo.borrow_mut().clear();
+                self.tool_redo.borrow_mut().clear();
+                self.shift_held.set(false);
                 self.after_editor_change();
             }
             Err(error) => self.show_error(editor_error(error)),
@@ -561,22 +784,45 @@ impl ControllerInner {
         }
         if changed {
             self.sync_editor_ui();
+            self.show_info(self.tr("Document saved."));
             if self.pending_close.replace(false) {
                 self.dispatch(Command::CloseEditor);
             }
         }
     }
 
+    fn apply_locale(&self, locale: Locale) {
+        let changed = self.locale.replace(locale) != locale;
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let i18n_global = window.global::<I18n>();
+        i18n_global.set_locale(locale.code().into());
+        i18n_global.set_rtl(locale.is_rtl());
+        if changed || i18n_global.get_revision() == 0 {
+            i18n_global.set_revision(i18n_global.get_revision().wrapping_add(1));
+        }
+        let state = window.global::<AppState>();
+        state.set_locale(locale.code().into());
+        state.set_locales(ModelRc::new(VecModel::from(locale_items(locale))));
+    }
+
     fn apply_snapshot(&self, snapshot: LibrarySnapshot) {
+        let locale_changed = self.locale.get() != snapshot.locale;
         *self.last_snapshot.borrow_mut() = Some(snapshot.clone());
         let Some(window) = self.window.upgrade() else {
             return;
         };
+        self.apply_locale(snapshot.locale);
         let state = window.global::<AppState>();
 
         let projects: Vec<ProjectItem> = snapshot.projects.iter().map(project_item).collect();
         let targets: Vec<ProjectItem> = snapshot.move_targets.iter().map(project_item).collect();
-        let designs: Vec<DesignItem> = snapshot.designs.iter().map(design_item).collect();
+        let designs: Vec<DesignItem> = snapshot
+            .designs
+            .iter()
+            .map(|row| design_item(snapshot.locale, row))
+            .collect();
         state.set_projects(ModelRc::new(VecModel::from(projects)));
         state.set_move_targets(ModelRc::new(VecModel::from(targets)));
         state.set_designs(ModelRc::new(VecModel::from(designs)));
@@ -612,7 +858,10 @@ impl ControllerInner {
             }
             None => {
                 let had_editor = self.editor.borrow_mut().take().is_some();
+                *self.inline_edit.borrow_mut() = None;
                 *self.pointer.borrow_mut() = PointerState::default();
+                self.tool_undo.borrow_mut().clear();
+                self.tool_redo.borrow_mut().clear();
                 state.set_editor_open(false);
                 state.set_editor_design_id("".into());
                 state.set_editor_design_name("".into());
@@ -624,6 +873,8 @@ impl ControllerInner {
                 state.set_has_selection(false);
                 state.set_selection_overlay_active(false);
                 state.set_selection_overlay_rotation(0.0);
+                state.set_inline_edit_active(false);
+                state.set_inline_edit_selection_rects(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_marquee_active(false);
                 state.set_tool_hint("".into());
                 if had_editor {
@@ -631,6 +882,13 @@ impl ControllerInner {
                 }
             }
         }
+        if locale_changed {
+            if self.editor.borrow().is_some() {
+                self.sync_editor_ui();
+            }
+            self.sync_ai_ui();
+        }
+        self.sync_command_palette(false);
     }
 
     fn after_editor_change(&self) {
@@ -642,14 +900,32 @@ impl ControllerInner {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let ui = {
+        let pointer = *self.pointer.borrow();
+        let mut ui = {
             let editor = self.editor.borrow();
-            editor.as_ref().map(EditorUi::from_active)
+            editor
+                .as_ref()
+                .map(|active| EditorUi::from_active(active, &pointer, self.locale.get()))
         };
+        if let Some(ui) = ui.as_mut() {
+            ui.can_undo |= !self.tool_undo.borrow().is_empty();
+            ui.can_redo |= !self.tool_redo.borrow().is_empty();
+        }
         let Some(ui) = ui else {
             return;
         };
         let state = window.global::<AppState>();
+        let (canvas_width, canvas_height) = self.canvas_size.get();
+        state.set_ruler_ticks_x(ModelRc::new(VecModel::from(build_ruler_ticks(
+            ui.viewport.pan.x,
+            ui.viewport.zoom,
+            canvas_width,
+        ))));
+        state.set_ruler_ticks_y(ModelRc::new(VecModel::from(build_ruler_ticks(
+            ui.viewport.pan.y,
+            ui.viewport.zoom,
+            canvas_height,
+        ))));
         state.set_editor_open(true);
         state.set_editor_design_id(ui.design_id.into());
         state.set_editor_design_name(ui.name.into());
@@ -694,6 +970,7 @@ impl ControllerInner {
             Some(selection) => {
                 state.set_has_selection(true);
                 state.set_selection_kind_label(selection.kind_label.into());
+                state.set_selection_icon(selection.icon);
                 state.set_selection_opacity_label(selection.opacity_label.into());
                 state.set_selection_visible(selection.visible);
                 state.set_selection_locked(selection.locked);
@@ -742,6 +1019,9 @@ impl ControllerInner {
                         state.set_selection_text_weight(text.weight_int);
                         state.set_selection_text_family(text.family.into());
                         state.set_selection_text_align(text.align.into());
+                        state.set_selection_text_vertical_align(text.vertical_align.into());
+                        state.set_selection_text_italic(text.italic);
+                        state.set_selection_text_letter_spacing_edit(text.letter_spacing.into());
                         state.set_selection_text_line_height(text.line_height.into());
                     }
                     None => {
@@ -752,6 +1032,9 @@ impl ControllerInner {
                         state.set_selection_text_weight(400);
                         state.set_selection_text_family("".into());
                         state.set_selection_text_align("".into());
+                        state.set_selection_text_vertical_align("".into());
+                        state.set_selection_text_italic(false);
+                        state.set_selection_text_letter_spacing_edit("0".into());
                         state.set_selection_text_line_height("".into());
                     }
                 }
@@ -759,6 +1042,7 @@ impl ControllerInner {
             None => {
                 state.set_has_selection(false);
                 state.set_selection_kind_label("".into());
+                state.set_selection_icon(IconName::Square);
                 state.set_selection_opacity_label("100%".into());
                 state.set_selection_visible(true);
                 state.set_selection_locked(false);
@@ -799,8 +1083,370 @@ impl ControllerInner {
                 state.set_selection_text_weight(400);
                 state.set_selection_text_family("".into());
                 state.set_selection_text_align("".into());
+                state.set_selection_text_vertical_align("".into());
+                state.set_selection_text_italic(false);
+                state.set_selection_text_letter_spacing_edit("0".into());
                 state.set_selection_text_line_height("".into());
             }
+        }
+        self.push_inline_edit_ui(&state);
+        if self.inline_edit.borrow().is_some() {
+            state.set_selection_overlay_active(false);
+            state.set_selection_overlay_rotation(0.0);
+        }
+        self.sync_command_palette(false);
+    }
+
+    fn push_inline_edit_ui(&self, state: &AppState) {
+        let (data, stale) = {
+            let inline = self.inline_edit.borrow();
+            let editor = self.editor.borrow();
+            match (inline.as_ref(), editor.as_ref()) {
+                (Some(inline), Some(active)) => {
+                    let document = active.editor.document();
+                    let node_id = inline.session.node();
+                    if !document.contains(node_id)
+                        || document.page_of(node_id) != active.editor.state().current_page
+                    {
+                        (None, true)
+                    } else {
+                        let transform = document
+                            .absolute_transform(node_id)
+                            .unwrap_or(Transform::IDENTITY);
+                        let viewport = active.editor.viewport();
+                        let top_left =
+                            viewport.world_to_screen(Point::new(transform.x, transform.y));
+                        let zoom = viewport.zoom;
+                        let (offset_x, offset_y) = inline.session.content_offset();
+                        let selection_rects = inline
+                            .session
+                            .selection_rects()
+                            .into_iter()
+                            .map(|rect| InlineSelectionRect {
+                                x: (rect.x + offset_x) * zoom,
+                                y: (rect.y + offset_y) * zoom,
+                                w: rect.width * zoom,
+                                h: rect.height * zoom,
+                            })
+                            .collect();
+                        let color = document
+                            .get(node_id)
+                            .and_then(inspector::solid_fill_color)
+                            .map_or_else(
+                                || slint::Color::from_rgb_u8(0x1f, 0x23, 0x28),
+                                color_to_slint,
+                            );
+                        (
+                            Some(InlineEditUi {
+                                x: top_left.x,
+                                y: top_left.y,
+                                w: transform.width * zoom,
+                                h: transform.height * zoom,
+                                rotation: transform.rotation,
+                                text: inline.session.text().to_owned(),
+                                anchor: i32::try_from(inline.session.anchor()).unwrap_or(i32::MAX),
+                                focus: i32::try_from(inline.session.focus()).unwrap_or(i32::MAX),
+                                revision: inline.revision,
+                                font_family: inline.payload.font_family.to_string(),
+                                font_size: inline.payload.font_size * zoom,
+                                font_weight: i32::from(inline.payload.font_weight),
+                                font_italic: inline.payload.italic,
+                                color,
+                                horizontal_align: match inline.payload.align {
+                                    TextAlign::Left | TextAlign::Justified => 0,
+                                    TextAlign::Center => 1,
+                                    TextAlign::Right => 2,
+                                },
+                                vertical_align: match inline.payload.vertical_align {
+                                    VerticalAlign::Top => 0,
+                                    VerticalAlign::Center => 1,
+                                    VerticalAlign::Bottom => 2,
+                                },
+                                line_height_factor: inline.session.line_height_factor(),
+                                letter_spacing: inline.payload.letter_spacing * zoom,
+                                selection_rects,
+                            }),
+                            false,
+                        )
+                    }
+                }
+                _ => (None, false),
+            }
+        };
+        if stale {
+            *self.inline_edit.borrow_mut() = None;
+        }
+        match data {
+            Some(ui) => {
+                state.set_inline_edit_x(ui.x);
+                state.set_inline_edit_y(ui.y);
+                state.set_inline_edit_w(ui.w);
+                state.set_inline_edit_h(ui.h);
+                state.set_inline_edit_rotation(ui.rotation);
+                state.set_inline_edit_text(ui.text.into());
+                state.set_inline_edit_anchor(ui.anchor);
+                state.set_inline_edit_focus(ui.focus);
+                state.set_inline_edit_revision(ui.revision);
+                state.set_inline_edit_font_family(ui.font_family.into());
+                state.set_inline_edit_font_size(ui.font_size);
+                state.set_inline_edit_font_weight(ui.font_weight);
+                state.set_inline_edit_font_italic(ui.font_italic);
+                state.set_inline_edit_color(ui.color);
+                state.set_inline_edit_horizontal_align(ui.horizontal_align);
+                state.set_inline_edit_vertical_align(ui.vertical_align);
+                state.set_inline_edit_line_height_factor(ui.line_height_factor);
+                state.set_inline_edit_letter_spacing(ui.letter_spacing);
+                state.set_inline_edit_selection_rects(ModelRc::new(VecModel::from(
+                    ui.selection_rects,
+                )));
+                state.set_inline_edit_active(true);
+            }
+            None => {
+                state.set_inline_edit_active(false);
+                state.set_inline_edit_text("".into());
+                state.set_inline_edit_anchor(0);
+                state.set_inline_edit_focus(0);
+                state.set_inline_edit_selection_rects(ModelRc::new(VecModel::from(Vec::new())));
+                state.set_inline_edit_rotation(0.0);
+            }
+        }
+    }
+
+    fn sync_command_palette(&self, reset_selection: bool) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        if !state.get_command_palette_open() {
+            state.set_command_palette_commands(ModelRc::new(VecModel::from(Vec::new())));
+            state.set_command_palette_selected(0);
+            return;
+        }
+        let editor_open = state.get_editor_open();
+        let has_selection = state.get_has_selection();
+        let can_undo = state.get_can_undo();
+        let can_redo = state.get_can_redo();
+        let dark = window.global::<Theme>().get_dark();
+        let query = state.get_command_palette_query();
+        let commands = palette_commands(
+            self.locale.get(),
+            editor_open,
+            has_selection,
+            can_undo,
+            can_redo,
+            dark,
+            query.as_str(),
+        );
+        let first_enabled = commands
+            .iter()
+            .position(|command| command.enabled)
+            .map_or(0, |index| i32::try_from(index).unwrap_or(i32::MAX));
+        let current = state.get_command_palette_selected();
+        let selection_valid = usize::try_from(current)
+            .ok()
+            .and_then(|index| commands.get(index))
+            .is_some_and(|command| command.enabled);
+        let selected = if reset_selection || !selection_valid {
+            first_enabled
+        } else {
+            current
+        };
+        state.set_command_palette_commands(ModelRc::new(VecModel::from(commands)));
+        state.set_command_palette_selected(selected);
+    }
+
+    fn open_command_palette(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        state.set_command_palette_query("".into());
+        state.set_command_palette_open(true);
+        self.sync_command_palette(true);
+    }
+
+    fn close_command_palette(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        state.set_command_palette_open(false);
+        state.set_command_palette_query("".into());
+        state.set_command_palette_commands(ModelRc::new(VecModel::from(Vec::new())));
+        state.set_command_palette_selected(0);
+    }
+
+    fn set_command_palette_query(&self, query: String) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        state.set_command_palette_query(query.into());
+        self.sync_command_palette(true);
+    }
+
+    fn move_command_palette_selection(&self, delta: i32) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        if !state.get_command_palette_open() || delta == 0 {
+            return;
+        }
+        let commands = state.get_command_palette_commands();
+        let len = commands.row_count();
+        if len == 0 {
+            return;
+        }
+        let len_i32 = i32::try_from(len).unwrap_or(i32::MAX);
+        let step = delta.signum();
+        let mut current = state.get_command_palette_selected();
+        for _ in 0..len {
+            current = (current + step).rem_euclid(len_i32);
+            if usize::try_from(current)
+                .ok()
+                .and_then(|index| commands.row_data(index))
+                .is_some_and(|command| command.enabled)
+            {
+                state.set_command_palette_selected(current);
+                return;
+            }
+        }
+    }
+
+    fn run_command_palette(&self, index: i32) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        if !state.get_command_palette_open() {
+            return;
+        }
+        let Ok(index) = usize::try_from(index) else {
+            return;
+        };
+        let Some(command) = state.get_command_palette_commands().row_data(index) else {
+            return;
+        };
+        if !command.enabled {
+            return;
+        }
+        let id = command.id.to_string();
+        self.close_command_palette();
+        self.execute_palette_command(id.as_str());
+    }
+
+    fn execute_palette_command(&self, id: &str) {
+        match id {
+            "new-design" => self.dispatch(Command::CreateDesign {
+                project_id: None,
+                name: self.tr("Untitled design"),
+                kind: DesignKind::Design,
+            }),
+            "new-board" => self.dispatch(Command::CreateDesign {
+                project_id: None,
+                name: self.tr("Untitled board"),
+                kind: DesignKind::Board,
+            }),
+            "new-slides" => self.dispatch(Command::CreateDesign {
+                project_id: None,
+                name: self.tr("Untitled slides"),
+                kind: DesignKind::Slides,
+            }),
+            "open" | "back-to-library" => self.close_editor(),
+            "open-file" => self.open_file_dialog(),
+            "save" => self.save_open_document(),
+            "copy" => self.copy_selection(false),
+            "cut" => self.copy_selection(true),
+            "paste" => self.paste_clipboard(),
+            "export-png" => self.export_with_dialog("png"),
+            "export-svg" => self.export_with_dialog("svg"),
+            "undo" => self.undo_editor(),
+            "redo" => self.redo_editor(),
+            "duplicate" => self.with_editor(
+                |active| {
+                    let _copies = active.editor.duplicate_selection()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "delete" => self.with_editor(
+                |active| {
+                    let _deleted = active.editor.delete_selection()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "group" => self.with_editor(
+                |active| {
+                    let _group = active.editor.group_selection()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "ungroup" => self.with_editor(
+                |active| {
+                    let _released = active.editor.ungroup_selection()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "bring-to-front" => self.with_editor(
+                |active| {
+                    active.editor.bring_selection_to_front()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "send-to-back" => self.with_editor(
+                |active| {
+                    active.editor.send_selection_to_back()?;
+                    Ok(())
+                },
+                true,
+            ),
+            "zoom-in" => self.with_editor(
+                |active| {
+                    active.editor.zoom_by(ZOOM_STEP)?;
+                    Ok(())
+                },
+                true,
+            ),
+            "zoom-out" => self.with_editor(
+                |active| {
+                    active.editor.zoom_by(1.0 / ZOOM_STEP)?;
+                    Ok(())
+                },
+                true,
+            ),
+            "zoom-fit" => {
+                let (width, height) = self.canvas_size.get();
+                self.with_editor(
+                    |active| {
+                        active
+                            .editor
+                            .fit_to_page(Size::new(width, height), FIT_PADDING)?;
+                        Ok(())
+                    },
+                    true,
+                );
+            }
+            "toggle-theme" => {
+                let dark = self
+                    .window
+                    .upgrade()
+                    .is_some_and(|window| window.global::<Theme>().get_dark());
+                let mode = if dark {
+                    ThemePreference::Light
+                } else {
+                    ThemePreference::Dark
+                };
+                self.dispatch(Command::SetTheme(core_theme(mode)));
+                if self.editor.borrow().is_some() {
+                    self.render_canvas();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -809,12 +1455,17 @@ impl ControllerInner {
             return;
         };
         let background = if window.global::<Theme>().get_dark() {
-            Color::from_rgb8(0x0b, 0x0f, 0x0e)
+            Color::from_rgb8(0x1e, 0x1e, 0x1e)
         } else {
-            Color::from_rgb8(0xe3, 0xe8, 0xe6)
+            Color::from_rgb8(0xf3, 0xf4, 0xf6)
         };
         let scale = window.window().scale_factor();
         let (logical_w, logical_h) = self.canvas_size.get();
+        let hidden_node = self
+            .inline_edit
+            .borrow()
+            .as_ref()
+            .map(|inline| inline.session.node());
         let frame_result = {
             let editor = self.editor.borrow();
             let Some(active) = editor.as_ref() else {
@@ -824,9 +1475,17 @@ impl ControllerInner {
                 return;
             };
             let viewport = active.editor.viewport();
+            let mut hidden_document;
+            let document = if let Some(node) = hidden_node {
+                hidden_document = active.editor.document().clone();
+                let _hidden = hidden_document.set_visible(node, false);
+                &hidden_document
+            } else {
+                active.editor.document()
+            };
             let mut canvas = self.canvas.borrow_mut();
             canvas.set_viewport_size(logical_w, logical_h, scale);
-            canvas.render(active.editor.document(), page, viewport, background)
+            canvas.render(document, page, viewport, background)
         };
         match frame_result {
             Ok(frame) => {
@@ -836,7 +1495,8 @@ impl ControllerInner {
                 *self.last_render_error.borrow_mut() = None;
             }
             Err(error) => {
-                let message = format!("Could not render the canvas: {error}");
+                let error = error.to_string();
+                let message = self.trf("Could not render the canvas: {0}", &[&error]);
                 let mut last = self.last_render_error.borrow_mut();
                 if last.as_deref() != Some(message.as_str()) {
                     *last = Some(message.clone());
@@ -852,6 +1512,9 @@ impl ControllerInner {
         action: impl FnOnce(&mut ActiveEditor) -> Result<(), EditorError>,
         render: bool,
     ) {
+        if self.inline_edit.borrow().is_some() {
+            self.finish_inline_edit(true);
+        }
         let outcome = {
             let mut editor = self.editor.borrow_mut();
             let Some(active) = editor.as_mut() else {
@@ -875,6 +1538,195 @@ impl ControllerInner {
         let active = editor.as_ref()?;
         let primary = active.editor.primary_selection()?;
         active.editor.document().get(primary).cloned()
+    }
+
+    fn start_inline_edit(&self) {
+        if self.inline_edit.borrow().is_some() {
+            return;
+        }
+        let prepared = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return;
+            };
+            let Some(node_id) = active.editor.primary_selection() else {
+                return;
+            };
+            let Some(node) = active.editor.document().get(node_id) else {
+                return;
+            };
+            if !node.kind.supports_text() {
+                return;
+            }
+            let payload = node.text.as_deref().cloned().unwrap_or_default();
+            Some((
+                node_id,
+                payload,
+                node.transform.width,
+                node.transform.height,
+            ))
+        };
+        if let Some((node_id, payload, width, height)) = prepared {
+            self.open_inline_edit(node_id, payload, width, height, None);
+        }
+    }
+
+    fn start_inline_edit_from_point(&self, x: f32, y: f32) {
+        if self.inline_edit.borrow().is_some() {
+            return;
+        }
+        let mut error = None;
+        let prepared = {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return;
+            };
+            if active.editor.active_tool() != Tool::Select {
+                return;
+            }
+            let Ok(page) = active.editor.current_page() else {
+                return;
+            };
+            let viewport = active.editor.viewport();
+            let world = viewport.screen_to_world(Point::new(x, y));
+            let Some(hit) = hit_test(active.editor.document(), page, world) else {
+                return;
+            };
+            let Some(node) = active.editor.document().get(hit) else {
+                return;
+            };
+            if !node.kind.supports_text() {
+                return;
+            }
+            let payload = node.text.as_deref().cloned().unwrap_or_default();
+            let transform = active
+                .editor
+                .document()
+                .absolute_transform(hit)
+                .unwrap_or(node.transform);
+            let local = world_to_node_local(transform, world);
+            let width = node.transform.width;
+            let height = node.transform.height;
+            match active.editor.select_single(hit) {
+                Ok(()) => Some((hit, payload, width, height, local)),
+                Err(err) => {
+                    error = Some(editor_error(err));
+                    None
+                }
+            }
+        };
+        if let Some(message) = error {
+            self.show_error(message);
+            return;
+        }
+        if let Some((node_id, payload, width, height, local)) = prepared {
+            self.open_inline_edit(node_id, payload, width, height, Some(local));
+        }
+    }
+
+    fn open_inline_edit(
+        &self,
+        node_id: NodeId,
+        payload: TextPayload,
+        width: f32,
+        height: f32,
+        seed: Option<Point>,
+    ) {
+        let engine = TextEngine::new();
+        match InlineTextSession::new(engine, node_id, &payload, width, height) {
+            Ok(mut session) => {
+                if let Some(point) = seed {
+                    let _selected = session.select_word_at(point.x, point.y);
+                }
+                let revision = self.window.upgrade().map_or(1, |window| {
+                    window
+                        .global::<AppState>()
+                        .get_inline_edit_revision()
+                        .saturating_add(1)
+                });
+                *self.inline_edit.borrow_mut() = Some(InlineEdit {
+                    session,
+                    original_content: payload.content.to_string(),
+                    payload,
+                    revision,
+                });
+                self.sync_editor_ui();
+                self.render_canvas();
+            }
+            Err(error) => {
+                self.show_error(
+                    self.trf("Could not start text editing: {0}", &[&error.to_string()]),
+                );
+            }
+        }
+    }
+
+    fn inline_edit_changed(&self, text: &str, anchor: i32, focus: i32) {
+        let outcome = {
+            let mut inline = self.inline_edit.borrow_mut();
+            let Some(inline) = inline.as_mut() else {
+                return;
+            };
+            let anchor = usize::try_from(anchor).unwrap_or(0);
+            let focus = usize::try_from(focus).unwrap_or(0);
+            inline
+                .session
+                .apply_edited_text(text)
+                .map_err(|error| self.trf("Could not lay out text: {0}", &[&error.to_string()]))
+                .map(|_changed| {
+                    let _selection = inline.session.set_selection(anchor, focus);
+                })
+        };
+        match outcome {
+            Ok(()) => self.sync_editor_ui(),
+            Err(message) => self.show_error(message),
+        }
+    }
+
+    fn inline_edit_selection_changed(&self, anchor: i32, focus: i32) {
+        let changed = {
+            let mut inline = self.inline_edit.borrow_mut();
+            let Some(inline) = inline.as_mut() else {
+                return;
+            };
+            let anchor = usize::try_from(anchor).unwrap_or(0);
+            let focus = usize::try_from(focus).unwrap_or(0);
+            inline.session.set_selection(anchor, focus)
+        };
+        if changed {
+            self.sync_editor_ui();
+        }
+    }
+
+    fn finish_inline_edit(&self, commit: bool) {
+        let Some(inline) = self.inline_edit.borrow_mut().take() else {
+            return;
+        };
+        let mut error = None;
+        if commit && inline.session.text() != inline.original_content.as_str() {
+            let content = inline.session.text().to_owned();
+            let mut editor = self.editor.borrow_mut();
+            if let Some(active) = editor.as_mut()
+                && let Err(err) = active
+                    .editor
+                    .set_node_text_content(inline.session.node(), content)
+            {
+                error = Some(editor_error(err));
+            }
+        }
+        if let Some(message) = error {
+            self.show_error(message);
+        }
+        self.sync_editor_ui();
+        self.render_canvas();
+    }
+
+    fn commit_inline_edit(&self) {
+        self.finish_inline_edit(true);
+    }
+
+    fn cancel_inline_edit(&self) {
+        self.finish_inline_edit(false);
     }
 
     fn save_open_document(&self) {
@@ -920,6 +1772,9 @@ impl ControllerInner {
     }
 
     fn canvas_pressed(&self, x: f32, y: f32, button: i32) {
+        if self.inline_edit.borrow().is_some() {
+            self.commit_inline_edit();
+        }
         let mut error = None;
         let mut hint = None;
         {
@@ -936,6 +1791,7 @@ impl ControllerInner {
                         last_x: x,
                         last_y: y,
                     },
+                    hover_cursor: -1,
                 };
                 return;
             }
@@ -956,36 +1812,68 @@ impl ControllerInner {
                         start_world: world,
                         current_world: world,
                     },
+                    hover_cursor: -1,
                 };
             } else if tool == Tool::Select {
                 let world = viewport.screen_to_world(screen);
-                let page = match active.editor.current_page() {
-                    Ok(page) => Some(page),
-                    Err(err) => {
-                        error = Some(editor_error(err));
-                        None
-                    }
-                };
-                if let Some(page) = page {
-                    if let Some(hit) = hit_test(active.editor.document(), page, world) {
-                        if let Err(err) = active.editor.select_single(hit) {
+                if let Some(hit) = selection_handle_hit(active, screen) {
+                    let parent_offset = parent_offset_for(active.editor.document(), hit.id);
+                    let mode = match hit.handle {
+                        SelectionHandle::Resize(handle) => DragMode::Resize {
+                            id: hit.id,
+                            handle,
+                            start_abs: hit.absolute,
+                            start_pointer_world: world,
+                            current_abs: hit.absolute,
+                            parent_offset,
+                        },
+                        SelectionHandle::Rotate => DragMode::Rotate {
+                            id: hit.id,
+                            center_world: Point::new(
+                                hit.absolute.x + hit.absolute.width / 2.0,
+                                hit.absolute.y + hit.absolute.height / 2.0,
+                            ),
+                            start_pointer_world: world,
+                            start_abs: hit.absolute,
+                            current_abs: hit.absolute,
+                            parent_offset,
+                        },
+                    };
+                    *self.pointer.borrow_mut() = PointerState {
+                        mode,
+                        hover_cursor: -1,
+                    };
+                } else {
+                    let page = match active.editor.current_page() {
+                        Ok(page) => Some(page),
+                        Err(err) => {
                             error = Some(editor_error(err));
+                            None
                         }
-                        *self.pointer.borrow_mut() = PointerState {
-                            mode: DragMode::MoveSelection { last_world: world },
-                        };
-                    } else {
-                        active.editor.select_none();
-                        *self.pointer.borrow_mut() = PointerState {
-                            mode: DragMode::Marquee {
-                                start_world: world,
-                                current_world: world,
-                            },
-                        };
+                    };
+                    if let Some(page) = page {
+                        if let Some(hit) = hit_test(active.editor.document(), page, world) {
+                            if let Err(err) = active.editor.select_single(hit) {
+                                error = Some(editor_error(err));
+                            }
+                            *self.pointer.borrow_mut() = PointerState {
+                                mode: DragMode::MoveSelection { last_world: world },
+                                hover_cursor: -1,
+                            };
+                        } else {
+                            active.editor.select_none();
+                            *self.pointer.borrow_mut() = PointerState {
+                                mode: DragMode::Marquee {
+                                    start_world: world,
+                                    current_world: world,
+                                },
+                                hover_cursor: -1,
+                            };
+                        }
                     }
                 }
             } else {
-                hint = Some(tool_hint(tool).to_owned());
+                hint = Some(tool_hint(self.locale.get(), tool).to_owned());
                 *self.pointer.borrow_mut() = PointerState::default();
             }
         }
@@ -1005,7 +1893,14 @@ impl ControllerInner {
         let mut changed = false;
         let mut render = false;
         match mode {
-            DragMode::None => {}
+            DragMode::None => {
+                let cursor = self.hover_cursor_at(x, y);
+                let mut pointer = self.pointer.borrow_mut();
+                if pointer.hover_cursor != cursor {
+                    pointer.hover_cursor = cursor;
+                    changed = true;
+                }
+            }
             DragMode::Pan { last_x, last_y } => {
                 let dx = x - last_x;
                 let dy = y - last_y;
@@ -1014,6 +1909,7 @@ impl ControllerInner {
                         last_x: x,
                         last_y: y,
                     },
+                    hover_cursor: -1,
                 };
                 let mut editor = self.editor.borrow_mut();
                 if let Some(active) = editor.as_mut()
@@ -1036,6 +1932,7 @@ impl ControllerInner {
                         }
                         *self.pointer.borrow_mut() = PointerState {
                             mode: DragMode::MoveSelection { last_world: world },
+                            hover_cursor: -1,
                         };
                         changed = true;
                         render = true;
@@ -1051,6 +1948,7 @@ impl ControllerInner {
                             start_world,
                             current_world: world,
                         },
+                        hover_cursor: -1,
                     };
                     changed = true;
                 }
@@ -1071,8 +1969,81 @@ impl ControllerInner {
                             start_world,
                             current_world: world,
                         },
+                        hover_cursor: -1,
                     };
                     changed = true;
+                }
+            }
+            DragMode::Resize {
+                id,
+                handle,
+                start_abs,
+                start_pointer_world,
+                current_abs,
+                parent_offset,
+            } => {
+                let viewport = {
+                    let editor = self.editor.borrow();
+                    editor.as_ref().map(|active| active.editor.viewport())
+                };
+                if let Some(viewport) = viewport {
+                    let world = viewport.screen_to_world(Point::new(x, y));
+                    let delta = Point::new(
+                        world.x - start_pointer_world.x,
+                        world.y - start_pointer_world.y,
+                    );
+                    let next_abs = selection::resize_transform(start_abs, handle, delta);
+                    if next_abs != current_abs {
+                        *self.pointer.borrow_mut() = PointerState {
+                            mode: DragMode::Resize {
+                                id,
+                                handle,
+                                start_abs,
+                                start_pointer_world,
+                                current_abs: next_abs,
+                                parent_offset,
+                            },
+                            hover_cursor: -1,
+                        };
+                        changed = true;
+                    }
+                }
+            }
+            DragMode::Rotate {
+                id,
+                center_world,
+                start_pointer_world,
+                start_abs,
+                current_abs,
+                parent_offset,
+            } => {
+                let viewport = {
+                    let editor = self.editor.borrow();
+                    editor.as_ref().map(|active| active.editor.viewport())
+                };
+                if let Some(viewport) = viewport {
+                    let world = viewport.screen_to_world(Point::new(x, y));
+                    let next_abs = selection::rotate_transform(
+                        start_abs,
+                        center_world,
+                        start_pointer_world,
+                        world,
+                        self.shift_held.get(),
+                    );
+                    if next_abs != current_abs {
+                        *self.pointer.borrow_mut() = PointerState {
+                            mode: DragMode::Rotate {
+                                id,
+                                center_world,
+                                start_pointer_world,
+                                start_abs,
+                                current_abs: next_abs,
+                                parent_offset,
+                            },
+                            hover_cursor: -1,
+                        };
+                        changed = true;
+                    }
                 }
             }
         }
@@ -1153,8 +2124,41 @@ impl ControllerInner {
                     }
                 }
             }
+            DragMode::Resize {
+                id,
+                current_abs,
+                parent_offset,
+                ..
+            }
+            | DragMode::Rotate {
+                id,
+                current_abs,
+                parent_offset,
+                ..
+            } => {
+                let target = selection::absolute_to_local(current_abs, parent_offset);
+                let mut editor = self.editor.borrow_mut();
+                if let Some(active) = editor.as_mut() {
+                    match apply_node_transform(&mut active.editor, id, target) {
+                        Ok((applied, group)) => {
+                            if applied {
+                                changed = true;
+                            }
+                            if let Some(group) = group {
+                                self.compound_undo.borrow_mut().push(group);
+                            }
+                        }
+                        Err(err) => error = Some(editor_error(err)),
+                    }
+                }
+            }
         }
         *self.pointer.borrow_mut() = PointerState::default();
+        let has_editor = self.editor.borrow().is_some();
+        if has_editor {
+            let hover = self.hover_cursor_at(x, y);
+            self.pointer.borrow_mut().hover_cursor = hover;
+        }
         if let Some(message) = error {
             self.show_error(message);
         }
@@ -1164,6 +2168,149 @@ impl ControllerInner {
         if changed {
             self.render_canvas();
         }
+    }
+
+    fn canvas_hovered(&self, x: f32, y: f32, shift: bool) {
+        self.shift_held.set(shift);
+        if !matches!(self.pointer.borrow().mode, DragMode::None) {
+            return;
+        }
+        let cursor = self.hover_cursor_at(x, y);
+        let changed = {
+            let mut pointer = self.pointer.borrow_mut();
+            if pointer.hover_cursor == cursor {
+                false
+            } else {
+                pointer.hover_cursor = cursor;
+                true
+            }
+        };
+        if changed {
+            self.sync_editor_ui();
+        }
+    }
+
+    fn hover_cursor_at(&self, x: f32, y: f32) -> i32 {
+        let editor = self.editor.borrow();
+        let Some(active) = editor.as_ref() else {
+            return CURSOR_DEFAULT;
+        };
+        let tool = active.editor.active_tool();
+        if tool != Tool::Select {
+            return tool_cursor(tool);
+        }
+        match selection_handle_hit(active, Point::new(x, y)) {
+            Some(hit) => cursor_for_selection_handle(hit.handle, hit.absolute.rotation),
+            None => tool_cursor(tool),
+        }
+    }
+
+    fn undo_editor(&self) {
+        let outcome = {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return;
+            };
+            if !active.editor.can_undo() {
+                if let Some(previous) = self.tool_undo.borrow_mut().pop() {
+                    let current = std::mem::replace(&mut active.editor, previous);
+                    self.tool_redo.borrow_mut().push(current);
+                }
+                Ok(())
+            } else {
+                let top = active.editor.history().peek_undo().map(|step| step.id);
+                let group = top.and_then(|top_id| {
+                    let mut groups = self.compound_undo.borrow_mut();
+                    let index = groups.iter().position(|group| group.last_id == top_id)?;
+                    Some(groups.remove(index))
+                });
+                if let Some(group) = group {
+                    let mut undone = 0usize;
+                    let mut result = Ok(());
+                    for _ in 0..group.steps {
+                        match active.editor.undo() {
+                            Ok(true) => undone += 1,
+                            Ok(false) => break,
+                            Err(err) => {
+                                result = Err(editor_error(err));
+                                break;
+                            }
+                        }
+                    }
+                    if undone > 0 {
+                        self.compound_redo.borrow_mut().push(CompoundUndo {
+                            first_id: group.first_id,
+                            last_id: group.last_id,
+                            steps: undone,
+                        });
+                    }
+                    result
+                } else {
+                    active.editor.undo().map(|_| ()).map_err(editor_error)
+                }
+            }
+        };
+        if let Err(message) = outcome {
+            self.show_error(message);
+            return;
+        }
+        *self.pointer.borrow_mut() = PointerState::default();
+        self.sync_editor_ui();
+        self.render_canvas();
+    }
+
+    fn redo_editor(&self) {
+        let outcome = {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return;
+            };
+            if !active.editor.can_redo() {
+                if let Some(next) = self.tool_redo.borrow_mut().pop() {
+                    let current = std::mem::replace(&mut active.editor, next);
+                    self.tool_undo.borrow_mut().push(current);
+                }
+                Ok(())
+            } else {
+                let top = active.editor.history().peek_redo().map(|step| step.id);
+                let group = top.and_then(|top_id| {
+                    let mut groups = self.compound_redo.borrow_mut();
+                    let index = groups.iter().position(|group| group.first_id == top_id)?;
+                    Some(groups.remove(index))
+                });
+                if let Some(group) = group {
+                    let mut redone = 0usize;
+                    let mut result = Ok(());
+                    for _ in 0..group.steps {
+                        match active.editor.redo() {
+                            Ok(true) => redone += 1,
+                            Ok(false) => break,
+                            Err(err) => {
+                                result = Err(editor_error(err));
+                                break;
+                            }
+                        }
+                    }
+                    if redone > 0 {
+                        self.compound_undo.borrow_mut().push(CompoundUndo {
+                            first_id: group.first_id,
+                            last_id: group.last_id,
+                            steps: redone,
+                        });
+                    }
+                    result
+                } else {
+                    active.editor.redo().map(|_| ()).map_err(editor_error)
+                }
+            }
+        };
+        if let Err(message) = outcome {
+            self.show_error(message);
+            return;
+        }
+        *self.pointer.borrow_mut() = PointerState::default();
+        self.sync_editor_ui();
+        self.render_canvas();
     }
 
     fn canvas_scrolled(&self, x: f32, y: f32, _delta_x: f32, delta_y: f32) {
@@ -1202,8 +2349,10 @@ impl ControllerInner {
     ) {
         let installed = self.canvas.borrow_mut().install_gpu(device, queue);
         if let Err(error) = installed {
-            self.show_info(format!(
-                "GPU canvas unavailable, using CPU renderer: {error}"
+            let message = error.to_string();
+            self.show_info(self.trf(
+                "GPU canvas unavailable, using CPU renderer: {0}",
+                &[&message],
             ));
             return;
         }
@@ -1220,7 +2369,8 @@ impl ControllerInner {
             return true;
         }
         if let Err(error) = std::fs::create_dir_all(&self.ai_workspace) {
-            let message = format!("Could not prepare the AI workspace: {error}");
+            let error = error.to_string();
+            let message = self.trf("Could not prepare the AI workspace: {0}", &[&error]);
             drop(ai);
             self.push_ai_error(message);
             return false;
@@ -1229,7 +2379,7 @@ impl ControllerInner {
         ai.worker = Some(AiWorker::spawn(config));
         ai.connected = false;
         ai.busy = false;
-        ai.status = "Not connected".to_owned();
+        ai.status = self.tr("Not connected");
         drop(ai);
         self.sync_ai_ui();
         true
@@ -1257,7 +2407,7 @@ impl ControllerInner {
             ai.worker.as_ref().map_or_else(
                 || {
                     Err(AppError::Unavailable(
-                        "The AI worker is not running.".to_owned(),
+                        self.tr("The AI worker is not running."),
                     ))
                 },
                 |worker| worker.send(AiCommand::SendPrompt(trimmed.to_owned())),
@@ -1266,7 +2416,8 @@ impl ControllerInner {
         if let Err(error) = outcome {
             let mut ai = self.ai.borrow_mut();
             ai.busy = false;
-            ai.transcript.push_error(error.user_message());
+            let message = self.localize_error(error.user_message());
+            ai.transcript.push_error(message);
             drop(ai);
             self.sync_ai_ui();
         }
@@ -1281,7 +2432,7 @@ impl ControllerInner {
             ai.worker.as_ref().map_or_else(
                 || {
                     Err(AppError::Unavailable(
-                        "The AI worker is not running.".to_owned(),
+                        self.tr("The AI worker is not running."),
                     ))
                 },
                 |worker| worker.send(AiCommand::Connect),
@@ -1291,7 +2442,7 @@ impl ControllerInner {
             self.push_ai_error(error.user_message());
         } else {
             let mut ai = self.ai.borrow_mut();
-            ai.status = "Connecting…".to_owned();
+            ai.status = self.tr("Connecting…");
             drop(ai);
             self.sync_ai_ui();
         }
@@ -1303,7 +2454,7 @@ impl ControllerInner {
             ai.worker.as_ref().map_or_else(
                 || {
                     Err(AppError::Unavailable(
-                        "The AI worker is not running.".to_owned(),
+                        self.tr("The AI worker is not running."),
                     ))
                 },
                 |worker| worker.send(AiCommand::Stop),
@@ -1315,6 +2466,7 @@ impl ControllerInner {
     }
 
     fn push_ai_error(&self, message: String) {
+        let message = self.localize_error(message);
         let mut ai = self.ai.borrow_mut();
         ai.transcript.push_error(message);
         ai.busy = false;
@@ -1357,7 +2509,7 @@ impl ControllerInner {
                 if stop_reason != "end_turn" {
                     let mut ai = self.ai.borrow_mut();
                     ai.transcript
-                        .push_info(format!("Turn finished: {stop_reason}"));
+                        .push_info(self.trf("Turn finished: {0}", &[&stop_reason]));
                     ai.busy = false;
                 } else {
                     self.ai.borrow_mut().busy = false;
@@ -1393,36 +2545,49 @@ impl ControllerInner {
             }
             AcpEvent::ModeViolation { mode, reverted, .. } => {
                 {
+                    let suffix = if reverted {
+                        self.tr(" and was reverted")
+                    } else {
+                        String::new()
+                    };
+                    let message = self.trf(
+                        "Agent tried to switch to unsafe mode “{0}”{1}.",
+                        &[&mode, &suffix],
+                    );
                     let mut ai = self.ai.borrow_mut();
-                    ai.transcript.push_error(format!(
-                        "Agent tried to switch to unsafe mode “{mode}”{}.",
-                        if reverted { " and was reverted" } else { "" }
-                    ));
+                    ai.transcript.push_error(message);
                 }
                 self.sync_ai_ui();
             }
             AcpEvent::Error { message } => {
-                self.push_ai_error(format!("AI agent error: {message}"));
+                self.push_ai_error(self.trf("AI agent error: {0}", &[&message]));
             }
             AcpEvent::Closed { code, unexpected } => {
                 {
                     let mut ai = self.ai.borrow_mut();
                     ai.connected = false;
                     ai.busy = false;
-                    ai.status = "Disconnected".to_owned();
-                    ai.transcript.push_info(format!(
-                        "Agent connection closed{}{}.",
-                        code.map_or_else(String::new, |code| format!(" (exit code {code})")),
-                        if unexpected { ", unexpectedly" } else { "" }
-                    ));
+                    ai.status = self.tr("Disconnected");
+                    let exit = code.map_or_else(String::new, |code| {
+                        let code = code.to_string();
+                        self.trf(" (exit code {0})", &[&code])
+                    });
+                    let unexpected_text = if unexpected {
+                        self.tr(", unexpectedly")
+                    } else {
+                        String::new()
+                    };
+                    let message =
+                        self.trf("Agent connection closed{0}{1}.", &[&exit, &unexpected_text]);
+                    ai.transcript.push_info(message);
                 }
                 self.sync_ai_ui();
             }
             AcpEvent::SessionOpened { info } => {
                 {
                     let mut ai = self.ai.borrow_mut();
-                    ai.transcript
-                        .push_info(format!("Session {} opened.", info.session_id));
+                    let message = self.trf("Session {0} opened.", &[&info.session_id]);
+                    ai.transcript.push_info(message);
                 }
                 self.sync_ai_ui();
             }
@@ -1446,7 +2611,12 @@ impl ControllerInner {
                     text: message.text.as_str().into(),
                 })
                 .collect::<Vec<_>>();
-            (ai.connected, ai.busy, ai.status.clone(), messages)
+            (
+                ai.connected,
+                ai.busy,
+                i18n::translate(self.locale.get(), &ai.status),
+                messages,
+            )
         };
         state.set_ai_connected(connected);
         state.set_ai_busy(busy);
@@ -1510,8 +2680,11 @@ impl ControllerInner {
         state.set_question_message(view.message.as_str().into());
         state.set_question_detail(view.detail.as_str().into());
         state.set_question_error(view.error.as_str().into());
+        let position = view.position.to_string();
+        let queued = view.queued.to_string();
         state.set_question_queue_label(
-            format!("Question {} of {}", view.position, view.queued).into(),
+            self.trf("Question {0} of {1}", &[&position, &queued])
+                .into(),
         );
         state.set_question_options(ModelRc::new(VecModel::from(options)));
         state.set_question_fields(ModelRc::new(VecModel::from(fields)));
@@ -1558,7 +2731,8 @@ impl ControllerInner {
                 self.sync_question_ui();
             }
             Err(error) => {
-                let message = format!("Could not send the answer: {}", error.user_message());
+                let error_message = error.user_message();
+                let message = self.trf("Could not send the answer: {0}", &[&error_message]);
                 {
                     let mut ai = self.ai.borrow_mut();
                     ai.transcript.push_error(message);
@@ -1568,7 +2742,704 @@ impl ControllerInner {
         }
     }
 
+    fn pump_ipc_jobs(&self) {
+        let Some(ipc) = self.ipc.borrow().clone() else {
+            return;
+        };
+        while let Some(job) = ipc.next_job() {
+            let IpcJob { request, reply } = job;
+            if let IpcRequest::Export { format, path, page } = request {
+                self.start_ipc_export(format, path, page, reply);
+                continue;
+            }
+            let response = self.handle_ipc_request(request);
+            if let IpcResponse::Error { message, .. } = &response {
+                self.show_error(message.clone());
+            }
+            let _sent = reply.send(response);
+        }
+    }
+
+    fn start_ipc_export(
+        &self,
+        format: String,
+        path: Option<String>,
+        page: Option<String>,
+        reply: SyncSender<IpcResponse>,
+    ) {
+        let snapshot = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                let _sent = reply.send(ipc_error(INVALID_REQUEST, "No document is open."));
+                return;
+            };
+            (
+                active.editor.document().clone(),
+                active.editor.current_page().ok(),
+            )
+        };
+        let notices = self.notices_tx.clone();
+        let fallback_reply = reply.clone();
+        let spawned = std::thread::Builder::new()
+            .name("open-pencil-export".to_owned())
+            .spawn(move || {
+                let path_buf = path.map(PathBuf::from);
+                let response = match export_document(
+                    &snapshot.0,
+                    &format,
+                    path_buf.as_deref(),
+                    snapshot.1,
+                    page.as_deref(),
+                ) {
+                    Ok(output) => {
+                        let text = output.path.display().to_string();
+                        let _notice = notices.send(UiNotice::ExportOk(text.clone()));
+                        ipc_ok(serde_json::json!({
+                            "path": text,
+                            "format": output.format,
+                            "bytes": output.bytes,
+                        }))
+                    }
+                    Err(error) => {
+                        let message = error.user_message();
+                        let _notice = notices.send(UiNotice::ExportErr(message.clone()));
+                        ipc_error(INTERNAL_ERROR, message)
+                    }
+                };
+                let _sent = reply.send(response);
+            });
+        if let Err(error) = spawned {
+            let message = format!("Could not start export: {error}");
+            let _notice = self.notices_tx.send(UiNotice::ExportErr(message.clone()));
+            let _sent = fallback_reply.send(ipc_error(INTERNAL_ERROR, message));
+        }
+    }
+
+    fn handle_ipc_request(&self, request: IpcRequest) -> IpcResponse {
+        match request {
+            IpcRequest::Ping => IpcResponse::Pong {
+                protocol_version: open_pencil_protocol::PROTOCOL_VERSION,
+            },
+            IpcRequest::DocumentInfo => self.ipc_document_info(),
+            IpcRequest::Tree { page, depth } => self.ipc_tree(page, depth),
+            IpcRequest::Selection => self.ipc_selection(),
+            IpcRequest::SelectNodes { ids } => self.ipc_select_nodes(&ids),
+            IpcRequest::SetTool { index } => self.ipc_set_tool(index),
+            IpcRequest::ToolCall { name, arguments } => self.ipc_tool_call(&name, arguments),
+            IpcRequest::Undo => {
+                self.undo_editor();
+                self.ipc_history_state()
+            }
+            IpcRequest::Redo => {
+                self.redo_editor();
+                self.ipc_history_state()
+            }
+            IpcRequest::Save => self.ipc_save(),
+            IpcRequest::Export { format, path, page } => {
+                self.start_ipc_export_sync(&format, path, page.as_deref())
+            }
+            IpcRequest::OpenDocument { path } => self.ipc_open_document(&path),
+        }
+    }
+
+    fn ipc_history_state(&self) -> IpcResponse {
+        let editor = self.editor.borrow();
+        let Some(active) = editor.as_ref() else {
+            return ipc_error(INVALID_REQUEST, "No document is open.");
+        };
+        ipc_ok(serde_json::json!({
+            "can_undo": active.editor.can_undo() || !self.tool_undo.borrow().is_empty(),
+            "can_redo": active.editor.can_redo() || !self.tool_redo.borrow().is_empty(),
+        }))
+    }
+
+    fn ipc_document_info(&self) -> IpcResponse {
+        let editor = self.editor.borrow();
+        let Some(active) = editor.as_ref() else {
+            return ipc_error(INVALID_REQUEST, "No document is open.");
+        };
+        let document = active.editor.document();
+        let selection: Vec<String> = active
+            .editor
+            .selection()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        ipc_ok(serde_json::json!({
+            "design_id": active.design_id.to_string(),
+            "name": document.name(),
+            "kind": document_kind_name(document.kind()),
+            "revision": document.revision(),
+            "page_count": document.pages().len(),
+            "node_count": document.node_count(),
+            "current_page": active.editor.current_page().ok().map(|id| id.to_string()),
+            "selection": selection,
+            "can_undo": active.editor.can_undo() || !self.tool_undo.borrow().is_empty(),
+            "can_redo": active.editor.can_redo() || !self.tool_redo.borrow().is_empty(),
+            "dirty": active.is_dirty(),
+        }))
+    }
+
+    fn ipc_tree(&self, page: Option<String>, depth: Option<usize>) -> IpcResponse {
+        let prepared = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return ipc_error(INVALID_REQUEST, "No document is open.");
+            };
+            (
+                active.editor.document().clone(),
+                active.editor.current_page().ok(),
+            )
+        };
+        let mut context = match ToolContext::from_document(prepared.0) {
+            Ok(context) => context,
+            Err(error) => return ipc_error(error.code(), error.to_string()),
+        };
+        let mut arguments = serde_json::Map::new();
+        if let Some(page) = page.or_else(|| prepared.1.map(|id| id.to_string())) {
+            arguments.insert("page".to_owned(), serde_json::Value::String(page));
+        }
+        if let Some(depth) = depth {
+            arguments.insert("depth".to_owned(), serde_json::Value::from(depth));
+        }
+        let registry = ToolRegistry::builtin();
+        match registry.execute(
+            &mut context,
+            "get_tree",
+            serde_json::Value::Object(arguments),
+        ) {
+            Ok(value) => ipc_ok(value),
+            Err(error) => ipc_error(error.code(), error.to_string()),
+        }
+    }
+
+    fn ipc_selection(&self) -> IpcResponse {
+        let editor = self.editor.borrow();
+        let Some(active) = editor.as_ref() else {
+            return ipc_error(INVALID_REQUEST, "No document is open.");
+        };
+        let ids: Vec<String> = active
+            .editor
+            .selection()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        ipc_ok(serde_json::json!({
+            "ids": ids,
+            "current_page": active.editor.current_page().ok().map(|id| id.to_string()),
+        }))
+    }
+
+    fn ipc_select_nodes(&self, ids: &[String]) -> IpcResponse {
+        let outcome: Result<Vec<String>, String> = (|| {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return Err(String::from("No document is open."));
+            };
+            let mut parsed = Vec::with_capacity(ids.len());
+            for raw in ids {
+                match open_pencil_tools::parse_node_id(active.editor.document(), raw) {
+                    Ok(id) if active.editor.document().is_page(id) => {
+                        return Err(format!("page root {id} cannot be selected"));
+                    }
+                    Ok(id) => parsed.push(id),
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+            if parsed.is_empty() {
+                active.editor.select_none();
+            } else {
+                active
+                    .editor
+                    .select(&parsed)
+                    .map_err(|error| AppError::Editor(error).user_message())?;
+            }
+            Ok(active
+                .editor
+                .selection()
+                .iter()
+                .map(ToString::to_string)
+                .collect())
+        })();
+        match outcome {
+            Ok(selected) => {
+                self.sync_editor_ui();
+                ipc_ok(serde_json::json!({"ids": selected}))
+            }
+            Err(message) if message == "No document is open." => {
+                ipc_error(INVALID_REQUEST, message)
+            }
+            Err(message) => ipc_error(INVALID_PARAMS, message),
+        }
+    }
+
+    fn ipc_set_tool(&self, index: i32) -> IpcResponse {
+        let Some(tool) = tool_from_index(index) else {
+            return ipc_error(INVALID_PARAMS, format!("unknown tool index: {index}"));
+        };
+        {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return ipc_error(INVALID_REQUEST, "No document is open.");
+            };
+            active.editor.set_tool(tool);
+        }
+        self.sync_editor_ui();
+        ipc_ok(serde_json::json!({
+            "index": tool_index(tool),
+            "name": tool.name(),
+        }))
+    }
+
+    fn ipc_tool_call(&self, name: &str, arguments: serde_json::Value) -> IpcResponse {
+        let prepared = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return ipc_error(INVALID_REQUEST, "No document is open.");
+            };
+            (
+                active.editor.document().clone(),
+                active.editor.current_page().ok(),
+                active.editor.selection().to_vec(),
+                active.editor.document().revision(),
+            )
+        };
+        let mut context = match ToolContext::from_document(prepared.0) {
+            Ok(context) => context,
+            Err(error) => return ipc_error(error.code(), error.to_string()),
+        };
+        let registry = ToolRegistry::builtin();
+        if let Some(page) = prepared.1
+            && context.current_page() != Some(page)
+        {
+            let switch = serde_json::json!({"id": page.to_string()});
+            if let Err(error) = registry.execute(&mut context, "switch_page", switch) {
+                return ipc_error(error.code(), error.to_string());
+            }
+        }
+        if context.selection() != prepared.2.as_slice() {
+            let ids: Vec<String> = prepared.2.iter().map(ToString::to_string).collect();
+            if let Err(error) = registry.execute(
+                &mut context,
+                "select_nodes",
+                serde_json::json!({"ids": ids}),
+            ) {
+                return ipc_error(error.code(), error.to_string());
+            }
+        }
+        let result = match registry.execute(&mut context, name, arguments) {
+            Ok(value) => value,
+            Err(error) => return ipc_error(error.code(), error.to_string()),
+        };
+        let document = context.document().clone();
+        let current_page = context.current_page();
+        let selection = context.selection().to_vec();
+        if document.revision() != prepared.3 {
+            if let Err(message) =
+                self.replace_editor_document(&document, selection, current_page, true)
+            {
+                return ipc_error(INTERNAL_ERROR, message);
+            }
+            self.show_info(self.trf("Tool {0} completed.", &[name]));
+        } else {
+            self.with_editor(
+                |active| {
+                    if let Some(page) = current_page
+                        && active.editor.current_page().ok() != Some(page)
+                    {
+                        active.editor.switch_page(page)?;
+                    }
+                    if selection.is_empty() {
+                        active.editor.select_none();
+                    } else {
+                        active.editor.select(&selection)?;
+                    }
+                    Ok(())
+                },
+                true,
+            );
+        }
+        ipc_ok(result)
+    }
+
+    fn ipc_save(&self) -> IpcResponse {
+        let (design_id, name, document) = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return ipc_error(INVALID_REQUEST, "No document is open.");
+            };
+            (
+                active.design_id,
+                active.name.clone(),
+                active.editor.document().clone(),
+            )
+        };
+        let command = Command::SaveDocument {
+            design_id,
+            document: Box::new(document),
+        };
+        let inline = matches!(&*self.backend.borrow(), Backend::Inline(_));
+        let outcome = if inline {
+            self.dispatch_inline(command)
+        } else {
+            let backend = self.backend.borrow();
+            match &*backend {
+                Backend::Worker(worker) => {
+                    worker.send(command).map_err(|error| error.user_message())
+                }
+                Backend::Inline(_) => Ok(()),
+            }
+        };
+        match outcome {
+            Ok(()) => ipc_ok(serde_json::json!({
+                "design_id": design_id.to_string(),
+                "name": name,
+                "queued": !inline,
+            })),
+            Err(message) => ipc_error(INTERNAL_ERROR, message),
+        }
+    }
+
+    fn ipc_open_document(&self, path: &str) -> IpcResponse {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return ipc_error(INVALID_PARAMS, "path must not be empty");
+        }
+        let command = Command::OpenDocument {
+            path: PathBuf::from(trimmed),
+        };
+        let inline = matches!(&*self.backend.borrow(), Backend::Inline(_));
+        let outcome = if inline {
+            self.dispatch_inline(command)
+        } else {
+            let backend = self.backend.borrow();
+            match &*backend {
+                Backend::Worker(worker) => {
+                    worker.send(command).map_err(|error| error.user_message())
+                }
+                Backend::Inline(_) => Ok(()),
+            }
+        };
+        match outcome {
+            Ok(()) => {
+                if !inline {
+                    self.show_info(self.trf("Opening {0}…", &[trimmed]));
+                }
+                ipc_ok(serde_json::json!({"path": trimmed, "queued": !inline}))
+            }
+            Err(message) => ipc_error(INTERNAL_ERROR, message),
+        }
+    }
+
+    fn start_ipc_export_sync(
+        &self,
+        format: &str,
+        path: Option<String>,
+        page: Option<&str>,
+    ) -> IpcResponse {
+        let snapshot = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return ipc_error(INVALID_REQUEST, "No document is open.");
+            };
+            (
+                active.editor.document().clone(),
+                active.editor.current_page().ok(),
+            )
+        };
+        let path_buf = path.map(PathBuf::from);
+        match export_document(&snapshot.0, format, path_buf.as_deref(), snapshot.1, page) {
+            Ok(output) => {
+                let text = output.path.display().to_string();
+                self.show_info(self.trf("Exported to {0}.", &[&text]));
+                ipc_ok(serde_json::json!({
+                    "path": text,
+                    "format": output.format,
+                    "bytes": output.bytes,
+                }))
+            }
+            Err(error) => ipc_error(INTERNAL_ERROR, error.user_message()),
+        }
+    }
+
+    fn replace_editor_document(
+        &self,
+        document: &Document,
+        selection: Vec<NodeId>,
+        current_page: Option<NodeId>,
+        mark_dirty: bool,
+    ) -> Result<(), String> {
+        let old_editor = {
+            let mut editor = self.editor.borrow_mut();
+            let Some(active) = editor.as_mut() else {
+                return Err(String::from("No document is open."));
+            };
+            let mut state = active.editor.state().clone();
+            if mark_dirty {
+                state.dirty = true;
+            }
+            if let Some(page) = current_page.filter(|page| document.is_page(*page)) {
+                state.current_page = Some(page);
+            } else if !state
+                .current_page
+                .is_some_and(|page| document.is_page(page))
+            {
+                state.current_page = document.default_page();
+            }
+            state.selection = selection
+                .into_iter()
+                .filter(|id| document.contains(*id) && !document.is_page(*id))
+                .collect();
+            let snapshot = EditorSnapshot {
+                document: document.snapshot(),
+                state,
+            };
+            let new_editor = Editor::from_snapshot(snapshot).map_err(editor_error)?;
+            std::mem::replace(&mut active.editor, new_editor)
+        };
+        {
+            let mut undo = self.tool_undo.borrow_mut();
+            undo.push(old_editor);
+            if undo.len() > 100 {
+                undo.remove(0);
+            }
+        }
+        self.tool_redo.borrow_mut().clear();
+        self.compound_undo.borrow_mut().clear();
+        self.compound_redo.borrow_mut().clear();
+        *self.pointer.borrow_mut() = PointerState::default();
+        self.sync_editor_ui();
+        self.render_canvas();
+        Ok(())
+    }
+
+    fn copy_selection(&self, cut: bool) {
+        if self.inline_edit.borrow().is_some() {
+            self.finish_inline_edit(true);
+        }
+        let prepared = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                self.show_error(self.tr("No document is open."));
+                return;
+            };
+            let selection = active.editor.selection().to_vec();
+            if selection.is_empty() {
+                self.show_error(self.tr("Select a node to copy."));
+                return;
+            }
+            let document = active.editor.document().clone();
+            let page = active.editor.current_page().ok();
+            let primary = active
+                .editor
+                .primary_selection()
+                .filter(|id| document.contains(*id) && !document.is_page(*id));
+            let png = match (page, primary) {
+                (Some(page), Some(node)) => render_document_png(
+                    &document,
+                    &RenderOptions {
+                        page,
+                        node: Some(node),
+                        scale: 1.0,
+                        background: Color::TRANSPARENT,
+                        max_pixels: DEFAULT_MAX_RENDER_PIXELS,
+                    },
+                )
+                .ok()
+                .map(|rendered| rendered.png),
+                _ => None,
+            };
+            let svg = page.and_then(|page| selection_svg(&document, page).ok());
+            match build_clipboard_content(&document, &selection, png, svg) {
+                Ok(content) => content,
+                Err(error) => {
+                    self.show_error(error.to_string());
+                    return;
+                }
+            }
+        };
+        if prepared.is_empty() {
+            self.show_error(self.tr("Nothing to copy."));
+            return;
+        }
+        let written = self.clipboard.borrow_mut().write(&prepared);
+        if let Err(error) = written {
+            self.show_error(self.trf("Could not access the clipboard: {0}", &[&error.to_string()]));
+            return;
+        }
+        if cut {
+            self.with_editor(
+                |active| {
+                    let _deleted = active.editor.delete_selection()?;
+                    Ok(())
+                },
+                true,
+            );
+            self.show_info(self.tr("Cut to clipboard."));
+        } else {
+            self.show_info(self.tr("Copied to clipboard."));
+        }
+    }
+
+    fn apply_clipboard_content(&self, content: &ClipboardContent) -> Result<(), String> {
+        let (document, selection, page) = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return Err(String::from("No document is open."));
+            };
+            let page = active.editor.current_page().map_err(editor_error)?;
+            let mut document = active.editor.document().clone();
+            let outcome =
+                paste_content(&mut document, page, content).map_err(|error| error.to_string())?;
+            (document, outcome.ids(), Some(page))
+        };
+        self.replace_editor_document(&document, selection, page, true)
+    }
+
+    fn paste_clipboard(&self) {
+        if self.inline_edit.borrow().is_some() {
+            self.finish_inline_edit(true);
+        }
+        let content = self.clipboard.borrow_mut().read();
+        let content = match content {
+            Ok(content) => content,
+            Err(error) => {
+                self.show_error(
+                    self.trf("Could not access the clipboard: {0}", &[&error.to_string()]),
+                );
+                return;
+            }
+        };
+        if content.is_empty() {
+            self.show_error(self.tr("Clipboard is empty."));
+            return;
+        }
+        match self.apply_clipboard_content(&content) {
+            Ok(()) => self.show_info(self.tr("Pasted from clipboard.")),
+            Err(message) => {
+                self.show_error(self.trf("Could not paste from clipboard: {0}", &[&message]));
+            }
+        }
+    }
+
+    fn pick_open_file(&self) -> String {
+        integration::pick_open_document()
+            .map_or_else(String::new, |path| path.display().to_string())
+    }
+
+    fn open_file_dialog(&self) {
+        if let Some(path) = integration::pick_open_document() {
+            self.dispatch(Command::OpenDocument { path });
+        } else if integration::dialogs_available() {
+            self.show_info(self.tr("Open cancelled."));
+        } else {
+            self.show_error(self.tr(
+                "File dialogs are unavailable in this environment. Enter a path from the home screen.",
+            ));
+        }
+    }
+
+    fn export_with_dialog(&self, format: &str) {
+        let Some(parsed) = crate::export::ExportFormat::parse(format) else {
+            self.show_error(self.tr("Unsupported export format."));
+            return;
+        };
+        let prepared = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                self.show_error(self.tr("No document is open."));
+                return;
+            };
+            (
+                active.editor.document().clone(),
+                active.editor.current_page().ok(),
+                active.name.clone(),
+            )
+        };
+        let default_name = format!("{}.{}", prepared.2, parsed.extension());
+        let Some(path) = integration::pick_save_document(&default_name, parsed.extension()) else {
+            if integration::dialogs_available() {
+                self.show_info(self.tr("Export cancelled."));
+            } else {
+                self.show_error(self.tr("File dialogs are unavailable in this environment."));
+            }
+            return;
+        };
+        match export_document(&prepared.0, parsed.name(), Some(&path), prepared.1, None) {
+            Ok(output) => {
+                self.show_info(self.trf("Exported to {0}.", &[&output.path.display().to_string()]));
+            }
+            Err(error) => {
+                self.show_error(self.trf(
+                    "Could not export the document: {0}",
+                    &[&error.user_message()],
+                ));
+            }
+        }
+    }
+
+    fn handle_dropped_transfer(&self, transfer: &DataTransfer) {
+        let paths = integration::dropped_paths(transfer);
+        if paths.is_empty() {
+            if let Ok(text) = transfer.plain_text()
+                && !text.trim().is_empty()
+            {
+                let content = ClipboardContent {
+                    plain_text: Some(text.to_string()),
+                    ..ClipboardContent::default()
+                };
+                match self.apply_clipboard_content(&content) {
+                    Ok(()) => self.show_info(self.tr("Pasted from clipboard.")),
+                    Err(message) => {
+                        self.show_error(
+                            self.trf("Could not paste from clipboard: {0}", &[&message]),
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        for path in paths {
+            let extension = path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if extension == "png" {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let content = ClipboardContent {
+                            png: Some(bytes),
+                            ..ClipboardContent::default()
+                        };
+                        match self.apply_clipboard_content(&content) {
+                            Ok(()) => self.show_info(self.tr("Image inserted.")),
+                            Err(message) => self.show_error(message),
+                        }
+                    }
+                    Err(error) => self.show_error(self.trf(
+                        "Could not open the selected file: {0}",
+                        &[&error.to_string()],
+                    )),
+                }
+                continue;
+            }
+            match open_pencil_io::DocumentFormat::from_path(&path) {
+                Some(format) if format.is_supported() => {
+                    self.dispatch(Command::OpenDocument { path });
+                }
+                _ => {
+                    self.show_error(self.trf(
+                        "Unsupported dropped file: {0}",
+                        &[&path.display().to_string()],
+                    ));
+                }
+            }
+        }
+    }
+
     fn show_error(&self, message: String) {
+        let message = self.localize_error(message);
         self.set_status(message, true);
     }
 
@@ -1604,6 +3475,163 @@ impl ControllerInner {
     }
 }
 
+fn ipc_ok(result: serde_json::Value) -> IpcResponse {
+    IpcResponse::Result { result }
+}
+
+fn ipc_error(code: i64, message: impl Into<String>) -> IpcResponse {
+    IpcResponse::Error {
+        code,
+        message: message.into(),
+    }
+}
+
+const fn document_kind_name(kind: GraphDocumentKind) -> &'static str {
+    match kind {
+        GraphDocumentKind::Design => "design",
+        GraphDocumentKind::Board => "board",
+        GraphDocumentKind::Slides => "slides",
+    }
+}
+
+struct SelectionHandleHit {
+    id: NodeId,
+    absolute: Transform,
+    handle: SelectionHandle,
+}
+
+fn selection_handle_hit(active: &ActiveEditor, screen: Point) -> Option<SelectionHandleHit> {
+    let editor = &active.editor;
+    if editor.active_tool() != Tool::Select {
+        return None;
+    }
+    let id = editor.primary_selection()?;
+    let state = editor.state();
+    let document = editor.document();
+    if document.page_of(id) != state.current_page {
+        return None;
+    }
+    let node = document.get(id)?;
+    if node.locked {
+        return None;
+    }
+    let absolute = document.absolute_transform(id)?;
+    let top_left = state
+        .viewport
+        .world_to_screen(Point::new(absolute.x, absolute.y));
+    let rect = Rect::new(
+        top_left.x,
+        top_left.y,
+        absolute.width * state.viewport.zoom,
+        absolute.height * state.viewport.zoom,
+    );
+    let handle = selection::hit_test_handle(rect, absolute.rotation, screen)?;
+    Some(SelectionHandleHit {
+        id,
+        absolute,
+        handle,
+    })
+}
+
+fn parent_offset_for(document: &Document, id: NodeId) -> ParentOffset {
+    let Some(node) = document.get(id) else {
+        return ParentOffset::default();
+    };
+    let Some(parent) = node.parent else {
+        return ParentOffset::default();
+    };
+    document
+        .absolute_transform(parent)
+        .map_or_else(ParentOffset::default, |transform| ParentOffset {
+            x: transform.x,
+            y: transform.y,
+            rotation: transform.rotation,
+        })
+}
+
+fn resize_cursor_code(handle: ResizeHandle, rotation: f32) -> i32 {
+    match selection::resize_cursor(handle, rotation) {
+        ResizeCursor::Nwse => CURSOR_NWSE_RESIZE,
+        ResizeCursor::Nesw => CURSOR_NESW_RESIZE,
+        ResizeCursor::Ns => CURSOR_NS_RESIZE,
+        ResizeCursor::Ew => CURSOR_EW_RESIZE,
+    }
+}
+
+fn cursor_for_selection_handle(handle: SelectionHandle, rotation: f32) -> i32 {
+    match handle {
+        SelectionHandle::Rotate => CURSOR_GRAB,
+        SelectionHandle::Resize(handle) => resize_cursor_code(handle, rotation),
+    }
+}
+
+fn note_history_step(
+    editor: &Editor,
+    last_seen: &mut Option<u64>,
+    first: &mut Option<u64>,
+    last: &mut Option<u64>,
+    steps: &mut usize,
+) {
+    let top = editor.history().peek_undo().map(|step| step.id);
+    if top == *last_seen {
+        return;
+    }
+    *last_seen = top;
+    if let Some(id) = top {
+        if first.is_none() {
+            *first = Some(id);
+        }
+        *last = Some(id);
+        *steps += 1;
+    }
+}
+
+fn apply_node_transform(
+    editor: &mut Editor,
+    id: NodeId,
+    target: Transform,
+) -> Result<(bool, Option<CompoundUndo>), EditorError> {
+    let current = editor
+        .document()
+        .get(id)
+        .ok_or(EditorError::Document(DocumentError::NodeNotFound(id)))?
+        .transform;
+    let needs_move = (current.x - target.x).abs() > TRANSFORM_EPSILON
+        || (current.y - target.y).abs() > TRANSFORM_EPSILON;
+    let needs_resize = (current.width - target.width).abs() > TRANSFORM_EPSILON
+        || (current.height - target.height).abs() > TRANSFORM_EPSILON;
+    let rotation_delta = selection::rotation_delta_degrees(current.rotation, target.rotation);
+    let needs_rotation = rotation_delta.abs() > TRANSFORM_EPSILON;
+    if !needs_move && !needs_resize && !needs_rotation {
+        return Ok((false, None));
+    }
+    let mut last_seen = editor.history().peek_undo().map(|step| step.id);
+    let mut first = None;
+    let mut last = None;
+    let mut steps = 0usize;
+    if needs_move {
+        editor.move_node_to(id, target.x, target.y)?;
+        note_history_step(editor, &mut last_seen, &mut first, &mut last, &mut steps);
+    }
+    if needs_resize {
+        editor.resize_node(id, target.width, target.height)?;
+        note_history_step(editor, &mut last_seen, &mut first, &mut last, &mut steps);
+    }
+    if needs_rotation {
+        editor.set_node_rotation(id, target.rotation)?;
+        note_history_step(editor, &mut last_seen, &mut first, &mut last, &mut steps);
+    }
+    let group = match (first, last) {
+        (Some(first_id), Some(last_id)) if steps > 1 => Some(CompoundUndo {
+            first_id,
+            last_id,
+            steps,
+        }),
+        _ => None,
+    };
+    Ok((steps > 0, group))
+}
+
 fn editor_error(error: EditorError) -> String {
     AppError::Editor(error).user_message()
 }
@@ -1618,18 +3646,355 @@ fn project_item(row: &ProjectRow) -> ProjectItem {
     }
 }
 
-fn design_item(row: &DesignRow) -> DesignItem {
+fn locale_items(selected: Locale) -> Vec<LocaleItem> {
+    ALL_LOCALES
+        .iter()
+        .map(|locale| LocaleItem {
+            id: locale.code().into(),
+            name: locale.native_name().into(),
+            selected: *locale == selected,
+        })
+        .collect()
+}
+
+fn design_item(locale: Locale, row: &DesignRow) -> DesignItem {
     DesignItem {
         id: row.id.to_string().into(),
         name: row.name.as_str().into(),
         kind: ui_doc_kind(row.kind),
-        kind_label: model::design_kind_label(row.kind).into(),
+        kind_label: model::design_kind_label(locale, row.kind).into(),
         project_id: row.project_id.to_string().into(),
         project_name: row.project_name.as_str().into(),
         updated_label: row.updated_label.as_str().into(),
         size_label: row.size_label.as_str().into(),
         active: row.active,
     }
+}
+
+struct PaletteCommandDef {
+    id: &'static str,
+    label: &'static str,
+    icon: IconName,
+    shortcut: &'static str,
+    destructive: bool,
+    enabled: bool,
+    separator_before: bool,
+    keywords: &'static str,
+}
+
+fn palette_commands(
+    locale: Locale,
+    editor_open: bool,
+    has_selection: bool,
+    can_undo: bool,
+    can_redo: bool,
+    dark: bool,
+    query: &str,
+) -> Vec<PaletteCommandItem> {
+    let selection_enabled = editor_open && has_selection;
+    let mut defs = vec![
+        PaletteCommandDef {
+            id: "new-design",
+            label: i18n::t(locale, "New design"),
+            icon: IconName::FilePlus,
+            shortcut: "Ctrl N",
+            destructive: false,
+            enabled: true,
+            separator_before: false,
+            keywords: "create file document",
+        },
+        PaletteCommandDef {
+            id: "new-board",
+            label: i18n::t(locale, "New board"),
+            icon: IconName::StickyNote,
+            shortcut: "",
+            destructive: false,
+            enabled: true,
+            separator_before: false,
+            keywords: "create file whiteboard jam",
+        },
+        PaletteCommandDef {
+            id: "new-slides",
+            label: i18n::t(locale, "New slides"),
+            icon: IconName::Presentation,
+            shortcut: "",
+            destructive: false,
+            enabled: true,
+            separator_before: false,
+            keywords: "create file deck presentation",
+        },
+        PaletteCommandDef {
+            id: "open",
+            label: i18n::t(locale, "Open"),
+            icon: IconName::FolderOpen,
+            shortcut: "Ctrl O",
+            destructive: false,
+            enabled: true,
+            separator_before: false,
+            keywords: "file library import",
+        },
+        PaletteCommandDef {
+            id: "open-file",
+            label: i18n::t(locale, "Open from file..."),
+            icon: IconName::FolderOpen,
+            shortcut: "",
+            destructive: false,
+            enabled: true,
+            separator_before: false,
+            keywords: "file dialog import design document",
+        },
+        PaletteCommandDef {
+            id: "save",
+            label: i18n::t(locale, "Save"),
+            icon: IconName::FileCheck,
+            shortcut: "Ctrl S",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "file write store",
+        },
+        PaletteCommandDef {
+            id: "export-png",
+            label: i18n::t(locale, "Export PNG..."),
+            icon: IconName::Download,
+            shortcut: "",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "export image png file dialog",
+        },
+        PaletteCommandDef {
+            id: "export-svg",
+            label: i18n::t(locale, "Export SVG..."),
+            icon: IconName::Download,
+            shortcut: "",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "export vector svg file dialog",
+        },
+        PaletteCommandDef {
+            id: "undo",
+            label: i18n::t(locale, "Undo"),
+            icon: IconName::Undo2,
+            shortcut: "Ctrl Z",
+            destructive: false,
+            enabled: editor_open && can_undo,
+            separator_before: true,
+            keywords: "edit history back",
+        },
+        PaletteCommandDef {
+            id: "redo",
+            label: i18n::t(locale, "Redo"),
+            icon: IconName::Redo2,
+            shortcut: "Ctrl Shift Z",
+            destructive: false,
+            enabled: editor_open && can_redo,
+            separator_before: false,
+            keywords: "edit history forward",
+        },
+        PaletteCommandDef {
+            id: "copy",
+            label: i18n::t(locale, "Copy"),
+            icon: IconName::Copy,
+            shortcut: "Ctrl C",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "clipboard selection image svg",
+        },
+        PaletteCommandDef {
+            id: "cut",
+            label: i18n::t(locale, "Cut"),
+            icon: IconName::FileText,
+            shortcut: "Ctrl X",
+            destructive: true,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "clipboard remove selection",
+        },
+        PaletteCommandDef {
+            id: "paste",
+            label: i18n::t(locale, "Paste"),
+            icon: IconName::FolderInput,
+            shortcut: "Ctrl V",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "clipboard insert nodes image svg text",
+        },
+        PaletteCommandDef {
+            id: "duplicate",
+            label: i18n::t(locale, "Duplicate"),
+            icon: IconName::Copy,
+            shortcut: "Ctrl D",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "copy clone selection",
+        },
+        PaletteCommandDef {
+            id: "delete",
+            label: i18n::t(locale, "Delete"),
+            icon: IconName::Trash2,
+            shortcut: "Del",
+            destructive: true,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "remove selection",
+        },
+        PaletteCommandDef {
+            id: "group",
+            label: i18n::t(locale, "Group"),
+            icon: IconName::Group,
+            shortcut: "Ctrl G",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "selection arrange",
+        },
+        PaletteCommandDef {
+            id: "ungroup",
+            label: i18n::t(locale, "Ungroup"),
+            icon: IconName::SquaresIntersect,
+            shortcut: "Ctrl Shift G",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "selection arrange",
+        },
+        PaletteCommandDef {
+            id: "bring-to-front",
+            label: i18n::t(locale, "Bring to front"),
+            icon: IconName::ArrowUp,
+            shortcut: "Ctrl ]",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "order layer z",
+        },
+        PaletteCommandDef {
+            id: "send-to-back",
+            label: i18n::t(locale, "Send to back"),
+            icon: IconName::ArrowDown,
+            shortcut: "Ctrl [",
+            destructive: false,
+            enabled: selection_enabled,
+            separator_before: false,
+            keywords: "order layer z",
+        },
+        PaletteCommandDef {
+            id: "zoom-in",
+            label: i18n::t(locale, "Zoom in"),
+            icon: IconName::ZoomIn,
+            shortcut: "Ctrl =",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: true,
+            keywords: "view scale magnify",
+        },
+        PaletteCommandDef {
+            id: "zoom-out",
+            label: i18n::t(locale, "Zoom out"),
+            icon: IconName::Minus,
+            shortcut: "Ctrl -",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "view scale shrink",
+        },
+        PaletteCommandDef {
+            id: "zoom-fit",
+            label: i18n::t(locale, "Zoom to fit"),
+            icon: IconName::Scaling,
+            shortcut: "Shift 1",
+            destructive: false,
+            enabled: editor_open,
+            separator_before: false,
+            keywords: "view scale page canvas",
+        },
+        PaletteCommandDef {
+            id: "toggle-theme",
+            label: i18n::t(locale, "Toggle light/dark theme"),
+            icon: if dark { IconName::Sun } else { IconName::Moon },
+            shortcut: "",
+            destructive: false,
+            enabled: true,
+            separator_before: true,
+            keywords: "appearance color dark light mode",
+        },
+    ];
+    if editor_open {
+        defs.push(PaletteCommandDef {
+            id: "back-to-library",
+            label: i18n::t(locale, "Back to library"),
+            icon: IconName::Home,
+            shortcut: "",
+            destructive: false,
+            enabled: true,
+            separator_before: true,
+            keywords: "close design home files",
+        });
+    }
+    let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    defs.into_iter()
+        .filter(|def| {
+            if tokens.is_empty() {
+                return true;
+            }
+            let haystack = format!("{} {} {} {}", def.label, def.keywords, def.id, def.shortcut)
+                .to_lowercase();
+            tokens.iter().all(|token| haystack.contains(token.as_str()))
+        })
+        .map(|def| PaletteCommandItem {
+            id: def.id.into(),
+            label: def.label.into(),
+            icon: def.icon,
+            shortcut: def.shortcut.into(),
+            destructive: def.destructive,
+            enabled: def.enabled,
+            separator_before: def.separator_before,
+        })
+        .collect()
+}
+
+fn build_ruler_ticks(pan: f32, zoom: f32, extent: f32) -> Vec<RulerTick> {
+    if !pan.is_finite() || !zoom.is_finite() || zoom <= 0.0 || extent <= 0.0 {
+        return Vec::new();
+    }
+    let (step, label_step) = if zoom >= 1.25 {
+        (5.0_f32, 50.0_f32)
+    } else if zoom >= 0.5 {
+        (10.0_f32, 100.0_f32)
+    } else if zoom >= 0.2 {
+        (50.0_f32, 500.0_f32)
+    } else {
+        (100.0_f32, 1000.0_f32)
+    };
+    let start_world = (((0.0 - pan) / zoom) / step).floor() * step;
+    let end_world = (((extent - pan) / zoom) / step).ceil() * step;
+    let mut ticks = Vec::new();
+    let mut world = start_world;
+    let mut guard = 0;
+    while world <= end_world && guard < 600 {
+        let offset = world * zoom + pan;
+        let label_world = (world / label_step).round() * label_step;
+        let is_label = (world - label_world).abs() < 0.001;
+        if offset >= -1.0 && offset <= extent + 1.0 {
+            ticks.push(RulerTick {
+                offset,
+                label: if is_label {
+                    format!("{}", world.round()).into()
+                } else {
+                    String::new().into()
+                },
+                major: is_label,
+            });
+        }
+        world += step;
+        guard += 1;
+    }
+    ticks
 }
 
 fn layer_item(entry: LayerEntry) -> LayerItem {
@@ -1642,6 +4007,10 @@ fn layer_item(entry: LayerEntry) -> LayerItem {
         visible: entry.visible,
         locked: entry.locked,
         is_page: entry.page,
+        has_children: entry.has_children,
+        expanded: entry.expanded,
+        component: entry.component,
+        slot: entry.slot,
     }
 }
 
@@ -1649,18 +4018,20 @@ const fn kind_icon(kind: NodeKind) -> IconName {
     match kind {
         NodeKind::Canvas => IconName::Layers,
         NodeKind::Frame => IconName::Frame,
-        NodeKind::Group => IconName::Layers,
-        NodeKind::Section => IconName::Layers,
-        NodeKind::Rectangle
-        | NodeKind::Ellipse
-        | NodeKind::Line
-        | NodeKind::Polygon
-        | NodeKind::Star
-        | NodeKind::BooleanOperation => IconName::Square,
+        NodeKind::Group => IconName::Group,
+        NodeKind::Section => IconName::LayoutGrid,
+        NodeKind::Rectangle | NodeKind::BooleanOperation => IconName::Square,
+        NodeKind::Ellipse => IconName::Circle,
+        NodeKind::Line => IconName::Minus,
+        NodeKind::Polygon => IconName::Triangle,
+        NodeKind::Star => IconName::Star,
         NodeKind::Vector => IconName::PenTool,
-        NodeKind::Text | NodeKind::Spec | NodeKind::ShapeWithText => IconName::Type,
-        NodeKind::Component | NodeKind::ComponentSet | NodeKind::Instance => IconName::Blocks,
-        NodeKind::Connector => IconName::Share,
+        NodeKind::Text => IconName::Type,
+        NodeKind::Spec => IconName::FileText,
+        NodeKind::ShapeWithText => IconName::Shapes,
+        NodeKind::Component | NodeKind::Instance => IconName::Diamond,
+        NodeKind::ComponentSet => IconName::Component,
+        NodeKind::Connector => IconName::Spline,
         NodeKind::Sticky => IconName::StickyNote,
         NodeKind::Slide | NodeKind::SlideRow | NodeKind::SlideGrid => IconName::Presentation,
     }
@@ -1687,6 +4058,62 @@ fn parse_stop_position(value: &str) -> Result<f32, AppError> {
         ));
     }
     Ok(percent / 100.0)
+}
+
+fn parse_text_family(value: &str) -> Result<String, AppError> {
+    let family = value.trim();
+    if family.is_empty() {
+        return Err(AppError::Message("Font family is required.".to_owned()));
+    }
+    Ok(family.to_owned())
+}
+
+fn parse_text_align(value: &str) -> Result<TextAlign, AppError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "left" => Ok(TextAlign::Left),
+        "center" => Ok(TextAlign::Center),
+        "right" => Ok(TextAlign::Right),
+        "justify" | "justified" => Ok(TextAlign::Justified),
+        _ => Err(AppError::Message(
+            "Text alignment must be Left, Center, Right, or Justify.".to_owned(),
+        )),
+    }
+}
+
+fn parse_vertical_align(value: &str) -> Result<VerticalAlign, AppError> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "top" => Ok(VerticalAlign::Top),
+        "center" | "middle" => Ok(VerticalAlign::Center),
+        "bottom" => Ok(VerticalAlign::Bottom),
+        _ => Err(AppError::Message(
+            "Vertical alignment must be Top, Center, or Bottom.".to_owned(),
+        )),
+    }
+}
+
+fn parse_line_height(value: &str) -> Result<Option<f32>, AppError> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    let numeric = trimmed
+        .strip_suffix("px")
+        .or_else(|| trimmed.strip_suffix("PX"))
+        .or_else(|| trimmed.strip_suffix("Px"))
+        .or_else(|| trimmed.strip_suffix("pX"))
+        .unwrap_or(trimmed)
+        .trim();
+    let height = parse_f32(numeric, "Line height")?;
+    if height <= 0.0 {
+        return Err(AppError::Message(
+            "Line height must be greater than 0 or Auto.".to_owned(),
+        ));
+    }
+    Ok(Some(height))
+}
+
+fn parse_letter_spacing(value: &str) -> Result<f32, AppError> {
+    parse_f32(value, "Letter spacing")
 }
 
 fn parse_text_style(size: &str, weight: &str) -> Result<(f32, u16), AppError> {
@@ -1726,7 +4153,7 @@ const fn fill_kind_to_ui(mode: FillMode) -> UiFillKind {
     }
 }
 
-fn next_page_name(document: &Document) -> String {
+fn next_page_name(document: &Document, locale: Locale) -> String {
     let existing: Vec<&str> = document
         .pages()
         .iter()
@@ -1735,7 +4162,7 @@ fn next_page_name(document: &Document) -> String {
         .collect();
     let mut index = document.pages().len().saturating_add(1);
     loop {
-        let candidate = format!("Page {index}");
+        let candidate = i18n::format(locale, "Page {0}", &[&index.to_string()]);
         if !existing.contains(&candidate.as_str()) {
             return candidate;
         }
@@ -1847,7 +4274,9 @@ impl AppController {
             Ok(dir) => dir.join("agent-workspace"),
             Err(_) => fallback_workspace(),
         };
-        Self::with_worker(data_dir, workspace)
+        let controller = Self::with_worker(data_dir, workspace)?;
+        controller.ensure_ipc_from_env();
+        Ok(controller)
     }
 
     /// Opens an explicit data directory in a background worker (used with `OPEN_PENCIL_DATA_DIR`
@@ -1869,14 +4298,15 @@ impl AppController {
         let recovery_events = report.events.len();
         let controller = Self::from_core(core, path.join("agent-workspace"))?;
         if recovery_events > 0 {
-            let noun = if recovery_events == 1 {
-                "save"
+            let key = if recovery_events == 1 {
+                "Recovered {0} unfinished save."
             } else {
-                "saves"
+                "Recovered {0} unfinished saves."
             };
+            let count = recovery_events.to_string();
             controller
                 .inner
-                .show_info(format!("Recovered {recovery_events} unfinished {noun}."));
+                .show_info(controller.inner.trf(key, &[&count]));
         }
         Ok(controller)
     }
@@ -1918,19 +4348,43 @@ impl AppController {
         if loading {
             window.global::<AppState>().set_loading(true);
         }
+        let locale = Rc::new(Cell::new(Locale::En));
+        {
+            let i18n_global = window.global::<I18n>();
+            let translate_locale = Rc::clone(&locale);
+            i18n_global.on_translate(move |key, _revision| {
+                i18n::translate(translate_locale.get(), key.as_str()).into()
+            });
+            let arg_locale = Rc::clone(&locale);
+            i18n_global.on_translate_arg(move |key, arg, _revision| {
+                i18n::translate_arg(arg_locale.get(), key.as_str(), arg.as_str()).into()
+            });
+        }
+        let (notices_tx, notices_rx) = mpsc::channel();
         let inner = Rc::new(ControllerInner {
             window: window.as_weak(),
+            locale,
             backend: RefCell::new(backend),
             status_message: RefCell::new(String::new()),
             last_snapshot: RefCell::new(None),
             editor: RefCell::new(None),
+            inline_edit: RefCell::new(None),
             canvas: RefCell::new(CanvasEngine::new()),
             canvas_size: Cell::new((DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)),
             pointer: RefCell::new(PointerState::default()),
+            compound_undo: RefCell::new(Vec::new()),
+            compound_redo: RefCell::new(Vec::new()),
+            shift_held: Cell::new(false),
             ai: RefCell::new(AiState::default()),
             ai_workspace: workspace,
             last_render_error: RefCell::new(None),
             pending_close: Cell::new(false),
+            ipc: RefCell::new(None),
+            clipboard: RefCell::new(Box::new(FallbackClipboard::new())),
+            tool_undo: RefCell::new(Vec::new()),
+            tool_redo: RefCell::new(Vec::new()),
+            notices_tx,
+            notices_rx: RefCell::new(notices_rx),
         });
         register_callbacks(&window, &inner);
         register_rendering_notifier(&window, &inner);
@@ -1944,6 +4398,75 @@ impl AppController {
     /// The Slint window owned by the controller.
     pub fn window(&self) -> &AppWindow {
         &self.window
+    }
+
+    /// Starts the IPC server with the default environment configuration unless disabled.
+    fn ensure_ipc_from_env(&self) {
+        if self.inner.ipc.borrow().is_some() || !crate::ipc::ipc_enabled() {
+            return;
+        }
+        match IpcService::start_default() {
+            Ok(Some(service)) => {
+                *self.inner.ipc.borrow_mut() = Some(service);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.inner.show_error(
+                    self.inner
+                        .trf("Could not start the IPC server: {0}", &[&error.to_string()]),
+                );
+            }
+        }
+    }
+
+    /// Starts the IPC server with an explicit configuration (discovery, port, limits).
+    pub fn start_ipc_with(
+        &self,
+        config: open_pencil_protocol::IpcServerConfig,
+    ) -> Result<(), AppError> {
+        let service = IpcService::start(config, crate::ipc::IPC_REQUEST_TIMEOUT)
+            .map_err(|error| AppError::Message(error.to_string()))?;
+        *self.inner.ipc.borrow_mut() = Some(service);
+        Ok(())
+    }
+
+    /// Bound IPC loopback address, when the server is running.
+    #[must_use]
+    pub fn ipc_address(&self) -> Option<std::net::SocketAddr> {
+        self.inner
+            .ipc
+            .borrow()
+            .as_ref()
+            .map(|service| service.address())
+    }
+
+    /// Discovery file written by the running IPC server, when enabled.
+    #[must_use]
+    pub fn ipc_discovery_path(&self) -> Option<PathBuf> {
+        self.inner
+            .ipc
+            .borrow()
+            .as_ref()
+            .and_then(|service| service.discovery_path().map(Path::to_path_buf))
+    }
+
+    /// Replaces the clipboard backend (used by tests and embedders).
+    pub fn set_clipboard_backend(&self, backend: Box<dyn ClipboardBackend>) {
+        *self.inner.clipboard.borrow_mut() = backend;
+    }
+
+    /// Opens a local document file through the library and editor.
+    pub fn open_document_path(&self, path: impl AsRef<Path>) {
+        self.inner.dispatch(Command::OpenDocument {
+            path: path.as_ref().to_path_buf(),
+        });
+    }
+
+    /// Opens files/deep-link targets passed to a newly started instance.
+    pub fn handle_startup_targets(&self, targets: &[PathBuf]) {
+        for path in targets {
+            self.open_document_path(path);
+        }
     }
 
     /// The most recent snapshot pushed to the UI.
@@ -1977,6 +4500,7 @@ impl AppController {
 
     /// Runs the Slint event loop until the window closes.
     pub fn run(&self) -> Result<(), slint::PlatformError> {
+        self.ensure_ipc_from_env();
         self.start_pump();
         self.window.run()
     }
@@ -2027,6 +4551,14 @@ impl AppController {
             .borrow()
             .as_ref()
             .map(|active| active.editor.document().clone())
+    }
+}
+
+impl Drop for AppController {
+    fn drop(&mut self) {
+        if let Some(service) = self.inner.ipc.borrow().as_ref() {
+            service.shutdown();
+        }
     }
 }
 
@@ -2157,6 +4689,16 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
+        actions.on_locale_changed(move |code| {
+            if let Some(inner) = weak.upgrade()
+                && let Some(locale) = Locale::parse(code.as_str())
+            {
+                inner.dispatch(Command::SetLocale(locale));
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
         actions.on_create_design(move |name, kind| {
             if let Some(inner) = weak.upgrade() {
                 inner.dispatch(Command::CreateDesign {
@@ -2240,7 +4782,7 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                 let trimmed = path.trim();
                 if trimmed.is_empty() {
                     inner.show_error(
-                        "Enter the path of a .fig, .jam, or .deck file to import.".to_owned(),
+                        inner.tr("Enter the path of a .fig, .jam, or .deck file to import."),
                     );
                 } else {
                     inner.dispatch(Command::ImportDesign {
@@ -2270,6 +4812,14 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
+        actions.on_canvas_double_clicked(move |x, y| {
+            if let Some(inner) = weak.upgrade() {
+                inner.start_inline_edit_from_point(x, y);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
         actions.on_canvas_dragged(move |x, y| {
             if let Some(inner) = weak.upgrade() {
                 inner.canvas_dragged(x, y);
@@ -2289,6 +4839,14 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         actions.on_canvas_scrolled(move |x, y, delta_x, delta_y| {
             if let Some(inner) = weak.upgrade() {
                 inner.canvas_scrolled(x, y, delta_x, delta_y);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_canvas_hovered(move |x, y, shift| {
+            if let Some(inner) = weak.upgrade() {
+                inner.canvas_hovered(x, y, shift);
             }
         });
     }
@@ -2315,13 +4873,7 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_undo(move || {
             if let Some(inner) = weak.upgrade() {
-                inner.with_editor(
-                    |active| {
-                        let _changed = active.editor.undo()?;
-                        Ok(())
-                    },
-                    true,
-                );
+                inner.undo_editor();
             }
         });
     }
@@ -2329,13 +4881,7 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_redo(move || {
             if let Some(inner) = weak.upgrade() {
-                inner.with_editor(
-                    |active| {
-                        let _changed = active.editor.redo()?;
-                        Ok(())
-                    },
-                    true,
-                );
+                inner.redo_editor();
             }
         });
     }
@@ -2344,6 +4890,64 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         actions.on_save_document(move || {
             if let Some(inner) = weak.upgrade() {
                 inner.save_open_document();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_copy_selection(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.copy_selection(false);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_cut_selection(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.copy_selection(true);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_paste_clipboard(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.paste_clipboard();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_pick_open_file(move || {
+            let Some(inner) = weak.upgrade() else {
+                return "".into();
+            };
+            inner.pick_open_file().into()
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_open_document_path(move |path| {
+            if let Some(inner) = weak.upgrade() {
+                let trimmed = path.trim();
+                if trimmed.is_empty() {
+                    inner.show_error(
+                        inner.tr("Enter the path of a .fig, .jam, or .deck file to import."),
+                    );
+                } else {
+                    inner.dispatch(Command::OpenDocument {
+                        path: PathBuf::from(trimmed),
+                    });
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_files_dropped(move |data| {
+            if let Some(inner) = weak.upgrade() {
+                inner.handle_dropped_transfer(&data);
             }
         });
     }
@@ -2424,6 +5028,21 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                 inner.with_editor(
                     |active| {
                         active.editor.zoom_by(1.0 / ZOOM_STEP)?;
+                        Ok(())
+                    },
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_zoom_preset(move |percent| {
+            if let Some(inner) = weak.upgrade() {
+                let zoom = (percent as f32 / 100.0).clamp(0.05, 64.0);
+                inner.with_editor(
+                    |active| {
+                        active.editor.set_zoom(zoom)?;
                         Ok(())
                     },
                     true,
@@ -2980,6 +5599,137 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_family(move |family| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_text_family(family.as_str()) {
+                    Ok(family) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_text_family(family),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_italic(move |italic| {
+            if let Some(inner) = weak.upgrade() {
+                inner.with_editor(
+                    |active| active.editor.set_selection_text_italic(italic),
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_align(move |align| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_text_align(align.as_str()) {
+                    Ok(align) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_text_align(align),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_vertical_align(move |align| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_vertical_align(align.as_str()) {
+                    Ok(align) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_text_vertical_align(align),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_line_height(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_line_height(value.as_str()) {
+                    Ok(line_height) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_text_line_height(line_height),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_selected_text_letter_spacing(move |value| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_letter_spacing(value.as_str()) {
+                    Ok(spacing) => {
+                        inner.with_editor(
+                            |active| active.editor.set_selection_text_letter_spacing(spacing),
+                            true,
+                        );
+                    }
+                    Err(error) => inner.reject_editor_value(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_start_inline_edit(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.start_inline_edit();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_inline_edit_changed(move |text, anchor, focus| {
+            if let Some(inner) = weak.upgrade() {
+                inner.inline_edit_changed(text.as_str(), anchor, focus);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_inline_edit_selection_changed(move |anchor, focus| {
+            if let Some(inner) = weak.upgrade() {
+                inner.inline_edit_selection_changed(anchor, focus);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_inline_edit_commit(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.commit_inline_edit();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_inline_edit_cancel(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.cancel_inline_edit();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
         actions.on_switch_page(move |id| {
             if let Some(inner) = weak.upgrade() {
                 let Some(page) = parse_node_id(id.as_str()) else {
@@ -2994,9 +5744,10 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_add_page(move || {
             if let Some(inner) = weak.upgrade() {
+                let locale = inner.locale.get();
                 inner.with_editor(
                     |active| {
-                        let name = next_page_name(active.editor.document());
+                        let name = next_page_name(active.editor.document(), locale);
                         let _page = active.editor.create_page(name)?;
                         Ok(())
                     },
@@ -3046,6 +5797,48 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     return;
                 }
                 inner.with_editor(|active| active.editor.rename_page(page, trimmed), true);
+            }
+        });
+    }
+
+    // ----- Command palette callbacks -----
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_command_palette_open(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.open_command_palette();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_command_palette_close(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.close_command_palette();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_command_palette_query_changed(move |query| {
+            if let Some(inner) = weak.upgrade() {
+                inner.set_command_palette_query(query.to_string());
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_command_palette_move(move |delta| {
+            if let Some(inner) = weak.upgrade() {
+                inner.move_command_palette_selection(delta);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_command_palette_run(move |index| {
+            if let Some(inner) = weak.upgrade() {
+                inner.run_command_palette(index);
             }
         });
     }

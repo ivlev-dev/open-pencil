@@ -1,8 +1,9 @@
 //! Tests for property, page, and shape commands.
 
 use open_pencil_graph::{
-    Color, CornerRadii, DocumentError, DocumentKind, NodeId, NodeKind, Paint, PaintKind, Rect,
-    Stroke, Transform,
+    Color, CornerRadii, DocumentError, DocumentKind, InlineObject, ListKind, ListStyle, NodeId,
+    NodeKind, Paint, PaintKind, Point, Rect, Stroke, TextAlign, TextOnPath, TextPathSegment,
+    TextRun, Transform, VerticalAlign,
 };
 
 use crate::*;
@@ -224,6 +225,94 @@ fn text_content_and_style_commands_preserve_style_and_undo() {
     ));
     assert!(matches!(
         editor.set_node_text_style(rect, 16.0, 400),
+        Err(EditorError::Document(
+            DocumentError::UnsupportedForKind { .. }
+        ))
+    ));
+    editor.document().validate().unwrap();
+}
+
+#[test]
+fn text_typography_commands_update_every_field_and_undo() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let text = editor
+        .add_shape(NodeKind::Text, Rect::new(0.0, 0.0, 200.0, 100.0))
+        .unwrap();
+
+    editor.set_selection_text_family("Georgia").unwrap();
+    editor.set_selection_text_italic(true).unwrap();
+    editor.set_selection_text_align(TextAlign::Center).unwrap();
+    editor
+        .set_selection_text_vertical_align(VerticalAlign::Bottom)
+        .unwrap();
+    editor.set_selection_text_line_height(Some(32.0)).unwrap();
+    editor.set_selection_text_letter_spacing(-0.5).unwrap();
+
+    let payload = editor.document().get(text).unwrap().text.clone().unwrap();
+    assert_eq!(payload.content.as_ref(), "Text");
+    assert_eq!(payload.font_family.as_str(), "Georgia");
+    assert!(payload.italic);
+    assert_eq!(payload.align, TextAlign::Center);
+    assert_eq!(payload.vertical_align, VerticalAlign::Bottom);
+    assert_eq!(payload.line_height, Some(32.0));
+    assert_eq!(payload.letter_spacing, -0.5);
+    assert_eq!(payload.font_size, 16.0);
+    assert_eq!(payload.font_weight, 400);
+
+    assert!(matches!(
+        editor.set_selection_text_family("  "),
+        Err(EditorError::InvalidValue { field: "text", .. })
+    ));
+    assert!(matches!(
+        editor.set_selection_text_line_height(Some(0.0)),
+        Err(EditorError::InvalidValue { field: "text", .. })
+    ));
+    assert!(matches!(
+        editor.set_selection_text_letter_spacing(f32::NAN),
+        Err(EditorError::InvalidValue { field: "text", .. })
+    ));
+
+    assert!(editor.undo().unwrap());
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .letter_spacing,
+        0.0
+    );
+    assert!(editor.undo().unwrap());
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .line_height,
+        None
+    );
+    assert!(editor.redo().unwrap());
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .line_height,
+        Some(32.0)
+    );
+
+    let rect = editor.create_node(NodeKind::Rectangle).unwrap();
+    editor.select_single(rect).unwrap();
+    assert!(matches!(
+        editor.set_selection_text_family("Georgia"),
         Err(EditorError::Document(
             DocumentError::UnsupportedForKind { .. }
         ))
@@ -524,5 +613,332 @@ fn reparent_node_moves_into_container_and_undo_restores_parent() {
     assert_eq!(editor.document().children(page_id).unwrap(), &[frame, rect]);
     assert!(editor.redo().unwrap());
     assert_eq!(editor.document().parent(rect), Some(frame));
+    editor.document().validate().unwrap();
+}
+
+#[test]
+fn move_page_reorders_with_undo_and_preserves_context() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let first = page(&editor);
+    editor
+        .add_shape(NodeKind::Rectangle, Rect::new(0.0, 0.0, 20.0, 20.0))
+        .unwrap();
+    let second = editor.create_page("Second").unwrap();
+    let shape = editor
+        .add_shape(NodeKind::Ellipse, Rect::new(5.0, 5.0, 10.0, 10.0))
+        .unwrap();
+    let third = editor.create_page("Third").unwrap();
+    editor.switch_page(second).unwrap();
+    editor.select_single(shape).unwrap();
+
+    editor.move_page(second, 0).unwrap();
+    assert_eq!(editor.page_ids(), &[second, first, third]);
+    assert_eq!(editor.current_page().unwrap(), second);
+    assert_eq!(editor.selection(), &[shape]);
+    assert_eq!(editor.undo_label(), Some("Move page"));
+    assert!(editor.undo().unwrap());
+    assert_eq!(editor.page_ids(), &[first, second, third]);
+    assert_eq!(editor.current_page().unwrap(), second);
+    assert_eq!(editor.selection(), &[shape]);
+    assert!(editor.redo().unwrap());
+    assert_eq!(editor.page_ids(), &[second, first, third]);
+    assert_eq!(editor.current_page().unwrap(), second);
+    assert_eq!(editor.selection(), &[shape]);
+
+    editor.mark_clean();
+    editor.move_page(second, 0).unwrap();
+    assert!(!editor.state().dirty);
+    assert_eq!(editor.undo_label(), Some("Move page"));
+    assert!(matches!(
+        editor.move_page(first, 3),
+        Err(EditorError::Document(DocumentError::InvalidChildIndex {
+            index: 3,
+            len: 3,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        editor.move_page(shape, 0),
+        Err(EditorError::InvalidOperation(_))
+    ));
+    assert_eq!(editor.page_ids(), &[second, first, third]);
+    editor.document().validate().unwrap();
+}
+
+#[test]
+fn duplicate_page_clones_subtree_with_undo_and_context() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let first = page(&editor);
+    let frame = editor
+        .add_shape(NodeKind::Frame, Rect::new(10.0, 20.0, 100.0, 80.0))
+        .unwrap();
+    let child = editor
+        .add_shape_in(frame, NodeKind::Rectangle, Rect::new(5.0, 6.0, 20.0, 30.0))
+        .unwrap();
+    let second = editor.create_page("Second").unwrap();
+    editor.switch_page(first).unwrap();
+    editor.select_single(child).unwrap();
+
+    let copy = editor.duplicate_page(first, Some(1)).unwrap();
+    assert_eq!(editor.page_ids(), &[first, copy, second]);
+    assert_eq!(editor.current_page().unwrap(), copy);
+    assert!(editor.selection().is_empty());
+    assert_eq!(editor.undo_label(), Some("Duplicate page"));
+    let copied_children = editor.document().children(copy).unwrap();
+    assert_eq!(copied_children.len(), 1);
+    let copied_frame = copied_children[0];
+    assert_ne!(copied_frame, frame);
+    assert_eq!(
+        editor.document().get(copied_frame).unwrap().transform,
+        Transform::new(10.0, 20.0, 100.0, 80.0)
+    );
+    let copied_child = editor.document().children(copied_frame).unwrap()[0];
+    assert_ne!(copied_child, child);
+    assert_eq!(
+        editor.document().get(copied_child).unwrap().transform,
+        Transform::new(5.0, 6.0, 20.0, 30.0)
+    );
+
+    assert!(editor.undo().unwrap());
+    assert_eq!(editor.page_ids(), &[first, second]);
+    assert_eq!(editor.current_page().unwrap(), first);
+    assert_eq!(editor.selection(), &[child]);
+    assert!(!editor.document().contains(copy));
+    assert!(editor.redo().unwrap());
+    assert_eq!(editor.page_ids(), &[first, copy, second]);
+    assert_eq!(editor.current_page().unwrap(), copy);
+    assert!(editor.selection().is_empty());
+
+    let appended = editor.duplicate_page(second, None).unwrap();
+    assert_eq!(editor.page_ids(), &[first, copy, second, appended]);
+    assert!(editor.selection().is_empty());
+    assert!(matches!(
+        editor.duplicate_page(first, Some(5)),
+        Err(EditorError::Document(DocumentError::InvalidChildIndex {
+            index: 5,
+            len: 4,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        editor.duplicate_page(child, None),
+        Err(EditorError::InvalidOperation(_))
+    ));
+    editor.document().validate().unwrap();
+}
+
+#[test]
+fn copy_nodes_to_page_preserves_absolute_transform_and_undo() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let first = page(&editor);
+    let frame = editor
+        .add_shape(NodeKind::Frame, Rect::new(100.0, 50.0, 200.0, 150.0))
+        .unwrap();
+    editor.select_single(frame).unwrap();
+    editor.set_selection_rotation(10.0).unwrap();
+    let child = editor
+        .add_shape_in(
+            frame,
+            NodeKind::Rectangle,
+            Rect::new(10.0, 20.0, 40.0, 30.0),
+        )
+        .unwrap();
+    editor.select_single(child).unwrap();
+    editor.set_selection_rotation(15.0).unwrap();
+    let second = editor.create_page("Second").unwrap();
+    editor.switch_page(first).unwrap();
+    editor.select_single(child).unwrap();
+
+    let copies = editor.copy_nodes_to_page(&[child], second, 0.0).unwrap();
+    assert_eq!(copies.len(), 1);
+    let copy = copies[0];
+    assert_eq!(editor.document().parent(copy), Some(second));
+    assert_eq!(editor.current_page().unwrap(), second);
+    assert_eq!(editor.selection(), &[copy]);
+    assert_eq!(
+        editor.document().get(copy).unwrap().transform,
+        Transform::new(110.0, 70.0, 40.0, 30.0).with_rotation(25.0)
+    );
+    assert_eq!(editor.document().parent(child), Some(frame));
+    assert_eq!(editor.undo_label(), Some("Copy to page"));
+
+    assert!(editor.undo().unwrap());
+    assert!(!editor.document().contains(copy));
+    assert_eq!(editor.current_page().unwrap(), first);
+    assert_eq!(editor.selection(), &[child]);
+    assert!(editor.redo().unwrap());
+    assert!(editor.document().contains(copy));
+    assert_eq!(editor.current_page().unwrap(), second);
+    assert_eq!(editor.selection(), &[copy]);
+
+    let offset_copies = editor
+        .copy_nodes_to_page(&[frame, child], second, 5.0)
+        .unwrap();
+    assert_eq!(offset_copies.len(), 1);
+    let frame_copy = offset_copies[0];
+    assert_eq!(
+        editor.document().get(frame_copy).unwrap().transform,
+        Transform::new(105.0, 55.0, 200.0, 150.0).with_rotation(10.0)
+    );
+    assert_eq!(editor.document().children(frame_copy).unwrap().len(), 1);
+
+    assert!(matches!(
+        editor.copy_nodes_to_page(&[child], frame, 0.0),
+        Err(EditorError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        editor.copy_nodes_to_page(&[NodeId::new(999, 1)], second, 0.0),
+        Err(EditorError::Document(DocumentError::NodeNotFound(_)))
+    ));
+    assert!(matches!(
+        editor.copy_nodes_to_page(&[first], second, 0.0),
+        Err(EditorError::InvalidOperation(_))
+    ));
+    assert!(matches!(
+        editor.copy_nodes_to_page(&[child], second, f32::NAN),
+        Err(EditorError::InvalidValue {
+            field: "offset",
+            ..
+        })
+    ));
+    assert!(
+        editor
+            .copy_nodes_to_page(&[], second, 0.0)
+            .unwrap()
+            .is_empty()
+    );
+    editor.document().validate().unwrap();
+}
+
+#[test]
+fn text_rich_commands_set_runs_list_objects_and_path_with_undo() {
+    let mut editor = Editor::new(DocumentKind::Design);
+    let text = editor
+        .add_shape(NodeKind::Text, Rect::new(0.0, 0.0, 200.0, 40.0))
+        .unwrap();
+    let runs = vec![TextRun {
+        start: 0,
+        end: 4,
+        font_size: Some(22.0),
+        font_weight: Some(700),
+        color: Some(Color::from_rgb8(255, 0, 0)),
+        ..TextRun::default()
+    }];
+    editor.set_node_text_runs(text, runs.clone()).unwrap();
+    let payload = editor.document().get(text).unwrap().text.clone().unwrap();
+    assert_eq!(payload.runs, runs);
+    assert!(editor.undo().unwrap());
+    assert!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .runs
+            .is_empty()
+    );
+    assert!(editor.redo().unwrap());
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .runs,
+        runs
+    );
+    assert!(matches!(
+        editor.set_node_text_runs(
+            text,
+            vec![TextRun {
+                start: 0,
+                end: 99,
+                ..TextRun::default()
+            }]
+        ),
+        Err(EditorError::Document(DocumentError::InvalidValue { .. }))
+    ));
+
+    let list = ListStyle {
+        kind: ListKind::Ordered,
+        indent: 16.0,
+        start: 1,
+    };
+    editor.set_node_text_list(text, Some(list)).unwrap();
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .list,
+        Some(list)
+    );
+    assert!(editor.undo().unwrap());
+    assert!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .list
+            .is_none()
+    );
+
+    let objects = vec![InlineObject {
+        offset: 1,
+        width: 12.0,
+        height: 12.0,
+        baseline: None,
+        node_id: None,
+        asset_ref: None,
+    }];
+    editor
+        .set_node_text_inline_objects(text, objects.clone())
+        .unwrap();
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .inline_objects,
+        objects
+    );
+    assert!(editor.undo().unwrap());
+
+    let path = TextOnPath {
+        node_id: None,
+        path: vec![TextPathSegment::Linear {
+            from: Point::new(0.0, 0.0),
+            to: Point::new(80.0, 0.0),
+        }],
+        start_offset: 4.0,
+    };
+    editor
+        .set_node_text_on_path(text, Some(path.clone()))
+        .unwrap();
+    assert_eq!(
+        editor
+            .document()
+            .get(text)
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .on_path,
+        Some(path)
+    );
+    assert!(editor.undo().unwrap());
     editor.document().validate().unwrap();
 }

@@ -18,7 +18,6 @@ allow = [
   "BSD-3-Clause",
   "BSL-1.0",
   "CC0-1.0",
-  "CDLA-Permissive-2.0",
   # The GPL-3.0-only rewrite crates in `crates/` and the GPL branch of Slint's tri-license.
   "GPL-3.0-only",
   "ISC",
@@ -35,14 +34,6 @@ exceptions = [{ allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexi
 [advisories]
 yanked = "deny"
 ignore = [
-  # tauri-plugin-updater 2.13.1, the latest 2.x, still depends on zip 4. The updater extracts only
-  # archives whose signature it has checked against the app's public key.
-  { id = "RUSTSEC-2026-0367", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
-  { id = "RUSTSEC-2026-0368", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
-  { id = "RUSTSEC-2026-0369", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
-  { id = "RUSTSEC-2026-0429", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
-  { id = "RUSTSEC-2026-0545", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
-  { id = "RUSTSEC-2026-0548", reason = "zip 4 through tauri-plugin-updater, signed archives only" },
   # Unmaintained crates Slint 1.19.1 still depends on, with no newer release in that chain yet.
   # Revisit when Slint moves off chrono, spin_on/pin-utils, and winit's sctk-adwaita/ttf-parser.
   { id = "RUSTSEC-2026-0543", reason = "chrono through i-slint-core 1.19.1, no newer Slint release" },
@@ -70,4 +61,7 @@ allow-git = [
   # usvg and svgtypes from resvg main until usvg 0.51 (root Cargo.toml `[patch.crates-io]`),
   # reached through Slint's renderer stack.
   "https://github.com/linebender/resvg",
+  # Blitz, Stylo, and Parley Web for the HTML/CSS engine, and the Taffy fork for layout.
+  "https://github.com/open-pencil/blitz",
+  "https://github.com/open-pencil/taffy",
 ]

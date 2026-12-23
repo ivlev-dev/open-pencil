@@ -49,8 +49,238 @@ export enum IconName {
     Blocks,
     Play,
     FilePlus,
+    Home,
+    ChevronDown,
+    ChevronRight,
+    ChevronLeft,
+    ChevronUp,
+    Ellipsis,
+    LayoutGrid,
+    List,
+    ListChecks,
+    Users,
+    Database,
+    LogIn,
+    LogOut,
+    Server,
+    ExternalLink,
+    Menu,
+    Diamond,
+    DiamondPlus,
+    Code,
+    WandSparkles,
+    ImagePlus,
+    PanelsTopLeft,
+    Columns2,
+    Rows2,
+    Loader2,
+    Copy,
+    Pause,
+    RotateCcw,
+    Scaling,
+    Shapes,
+    Spline,
+    Pipette,
+    Circle,
+    Minus,
+    Hand,
+    MessageCircle,
+    Star,
+    Triangle,
+    PanelLeft,
+    PanelRight,
+    PanelTop,
+    Globe,
+    GitCompareArrows,
+    LockOpen,
+    FileCheck,
+    Table,
+    Grid3x3,
+    Rows3,
+    Columns3,
+    Component,
+    Group,
+    SquaresIntersect,
+    SquareDashed,
+    Film,
+    Smile,
+    Library,
+    Crosshair,
+    Unlink,
+    Sidebar,
 }
 
+
+export struct AssetItem {
+    id: string,
+    name: string,
+    kind-label: string,
+    icon: IconName,
+    category: int,
+    detail: string,
+    library: bool,
+    source: int,
+}
+
+export struct LibraryItem {
+    id: string,
+    name: string,
+    version: string,
+    components-label: string,
+}
+
+export struct VariableCollectionItem {
+    id: string,
+    name: string,
+    active-mode-id: string,
+    active-mode-label: string,
+    variable-count: string,
+    active: bool,
+}
+
+export struct VariableModeItem {
+    id: string,
+    collection-id: string,
+    name: string,
+    active: bool,
+    is-default: bool,
+}
+
+export struct VariableItem {
+    id: string,
+    collection-id: string,
+    name: string,
+    type: int,
+    type-label: string,
+    value: string,
+    active-mode-value: string,
+    is-alias: bool,
+    swatch: color,
+    swatch-visible: bool,
+}
+
+export struct ComponentPropertyItem {
+    id: string,
+    name: string,
+    kind: int,
+    kind-label: string,
+    value: string,
+    bool-value: bool,
+}
+
+export struct VariantItem {
+    name: string,
+    value: string,
+    options: string,
+}
+
+export struct BindingItem {
+    key: string,
+    variable-id: string,
+    variable-name: string,
+    resolved: string,
+}
+
+export struct FillItem {
+    index: int,
+    kind: int,
+    kind-label: string,
+    summary: string,
+    visible: bool,
+    swatch: color,
+}
+
+export struct StopItem {
+    index: int,
+    color-hex: string,
+    position: string,
+    swatch: color,
+}
+
+export struct StrokeItem {
+    index: int,
+    summary: string,
+    swatch: color,
+    visible: bool,
+    width: string,
+}
+
+export struct EffectItem {
+    index: int,
+    kind: int,
+    kind-label: string,
+    summary: string,
+    visible: bool,
+}
+
+export struct InteractionItem {
+    id: string,
+    source-id: string,
+    source-name: string,
+    trigger: string,
+    action: string,
+    target: string,
+    target-name: string,
+    duration: string,
+    easing: string,
+}
+
+export struct FrameItem {
+    id: string,
+    name: string,
+    kind-label: string,
+}
+
+export struct HotspotItem {
+    id: string,
+    target: string,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
+export struct MotionItem {
+    id: string,
+    node-id: string,
+    node-name: string,
+    name: string,
+    trigger: string,
+    duration: string,
+    easing: string,
+    enabled: bool,
+}
+
+export struct CommentItem {
+    id: string,
+    node-id: string,
+    author: string,
+    text: string,
+    created-label: string,
+    resolved: bool,
+    replies-text: string,
+    has-replies: bool,
+    selected: bool,
+}
+
+export struct CommentMarkerItem {
+    id: string,
+    x: float,
+    y: float,
+    resolved: bool,
+    selected: bool,
+    label: string,
+}
+
+export struct LintIssueItem {
+    index: int,
+    node-id: string,
+    severity: int,
+    severity-label: string,
+    rule: string,
+    message: string,
+    fixable: bool,
+}
 
 export enum DocKind {
     design,
@@ -100,6 +330,16 @@ export struct DesignItem {
 
 export struct TabItem {
     label: string,
+    icon: IconName,
+    has-icon: bool,
+}
+
+export struct PanelTabItem {
+    label: string,
+    icon: IconName,
+    has-icon: bool,
+    show-label: bool,
+    severity: int,
 }
 
 export struct MenuItem {
@@ -108,9 +348,21 @@ export struct MenuItem {
     destructive: bool,
     enabled: bool,
     selected: bool,
+    shortcut: string,
+    has-check: bool,
+    has-icon: bool,
+    separator-before: bool,
 }
 
-
+export struct PaletteCommandItem {
+    id: string,
+    label: string,
+    icon: IconName,
+    shortcut: string,
+    destructive: bool,
+    enabled: bool,
+    separator-before: bool,
+}
 
 export struct LayerItem {
     id: string,
@@ -121,12 +373,29 @@ export struct LayerItem {
     visible: bool,
     locked: bool,
     is-page: bool,
+    has-children: bool,
+    expanded: bool,
+    component: bool,
+    slot: bool,
 }
 
 export struct PageItem {
     id: string,
     name: string,
     active: bool,
+}
+
+export struct RulerTick {
+    offset: float,
+    label: string,
+    major: bool,
+}
+
+export struct InlineSelectionRect {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
 }
 
 export struct ChatMessageItem {
@@ -157,5 +426,11 @@ export struct ElicitationOptionItem {
     field-key: string,
     value: string,
     label: string,
+    selected: bool,
+}
+
+export struct LocaleItem {
+    id: string,
+    name: string,
     selected: bool,
 }

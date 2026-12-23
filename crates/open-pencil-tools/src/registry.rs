@@ -1,9 +1,12 @@
 //! Tool metadata, registry, schema generation, and execution.
 
+use std::time::Duration;
+
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::context::IdempotentResult;
 use crate::{ToolContext, ToolError};
 
 /// Whether a tool may modify document or editor state.
@@ -68,6 +71,26 @@ pub enum ToolCategory {
     File,
     /// Editing history.
     Edit,
+    /// Variables, collections, modes, and bindings.
+    Variable,
+    /// Components, component sets, instances, and overrides.
+    Component,
+    /// Paint, geometry, and layer styling.
+    Design,
+    /// Effects, blending, and masks.
+    Effect,
+    /// Text content and typography.
+    Text,
+    /// Font discovery and status.
+    Font,
+    /// Viewport navigation.
+    Viewport,
+    /// Structural editing and batching.
+    Structure,
+    /// Palette, typography, spacing, and overlap analysis.
+    Analyze,
+    /// Design tokens import and export.
+    Token,
 }
 
 impl ToolCategory {
@@ -83,6 +106,16 @@ impl ToolCategory {
             Self::Render => "render",
             Self::File => "file",
             Self::Edit => "edit",
+            Self::Variable => "variable",
+            Self::Component => "component",
+            Self::Design => "design",
+            Self::Effect => "effect",
+            Self::Text => "text",
+            Self::Font => "font",
+            Self::Viewport => "viewport",
+            Self::Structure => "structure",
+            Self::Analyze => "analyze",
+            Self::Token => "token",
         }
     }
 }
@@ -148,6 +181,31 @@ pub struct ToolInfo {
     pub input_schema: Value,
     /// JSON Schema for the result object.
     pub output_schema: Value,
+}
+
+/// Per-call execution options.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolExecutionOptions {
+    /// Client-provided key making successful mutating calls idempotent.
+    pub idempotency_key: Option<String>,
+    /// Optional wall-clock timeout, capped by the context's configured budget.
+    pub timeout: Option<Duration>,
+}
+
+impl ToolExecutionOptions {
+    /// Sets the idempotency key.
+    #[must_use]
+    pub fn with_idempotency_key(mut self, key: impl Into<String>) -> Self {
+        self.idempotency_key = Some(key.into());
+        self
+    }
+
+    /// Sets the execution timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
 }
 
 /// Handler function executed for one tool call.
@@ -245,6 +303,17 @@ impl ToolRegistry {
         name: &str,
         arguments: Value,
     ) -> Result<Value, ToolError> {
+        self.execute_with_options(context, name, arguments, ToolExecutionOptions::default())
+    }
+
+    /// Validates and executes a tool call with timeout and idempotency options.
+    pub fn execute_with_options(
+        &self,
+        context: &mut ToolContext,
+        name: &str,
+        arguments: Value,
+        options: ToolExecutionOptions,
+    ) -> Result<Value, ToolError> {
         let def = self
             .get(name)
             .ok_or_else(|| ToolError::UnknownTool(name.to_owned()))?;
@@ -258,7 +327,73 @@ impl ToolRegistry {
                 });
             }
         };
-        (def.handler)(context, &arguments)
+        context.begin_execution(options.timeout);
+        let outcome = self.dispatch(def, context, name, &arguments, options.idempotency_key);
+        context.end_execution();
+        outcome
+    }
+
+    fn dispatch(
+        &self,
+        def: &ToolDef,
+        context: &mut ToolContext,
+        name: &str,
+        arguments: &Value,
+        idempotency_key: Option<String>,
+    ) -> Result<Value, ToolError> {
+        context.check_budget()?;
+        let mutating = def.info.policy.access == ToolAccess::Mutating;
+        let idempotency_key = idempotency_key.filter(|key| !key.is_empty());
+        let arguments_text = if mutating && idempotency_key.is_some() {
+            Some(arguments.to_string())
+        } else {
+            None
+        };
+        if let (Some(key), Some(arguments_text)) =
+            (idempotency_key.as_deref(), arguments_text.as_deref())
+            && let Some(cached) = context.idempotent_get(key)
+        {
+            if cached.tool == name && cached.arguments == arguments_text {
+                return Ok(cached.result);
+            }
+            return Err(ToolError::InvalidInput(format!(
+                "idempotency key {key} was already used for a different request"
+            )));
+        }
+        let checkpoint = if mutating {
+            Some((context.snapshot(), context.history_len()))
+        } else {
+            None
+        };
+        match (def.handler)(context, arguments) {
+            Ok(value) => {
+                if let Err(error) = context.check_budget() {
+                    if let Some((snapshot, undo_len)) = checkpoint {
+                        let _ = context.rollback_to_snapshot(snapshot, undo_len);
+                    }
+                    return Err(error);
+                }
+                if let (Some(key), Some(arguments_text)) = (idempotency_key, arguments_text) {
+                    context.idempotent_store(
+                        key,
+                        IdempotentResult {
+                            tool: name.to_owned(),
+                            arguments: arguments_text,
+                            result: value.clone(),
+                        },
+                    );
+                }
+                Ok(value)
+            }
+            Err(error) => {
+                if error.is_budget_error()
+                    && let Some((snapshot, undo_len)) = checkpoint
+                {
+                    let _ = context.rollback_to_snapshot(snapshot, undo_len);
+                }
+                Err(error)
+            }
+        }
     }
 }
 

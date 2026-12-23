@@ -4,9 +4,11 @@
 //! Follows `parseFigBuffer` in `packages/fig/src/archive/index.ts`.
 
 use core::fmt;
+use std::io::{ErrorKind, Read};
 
 use crate::Error;
 use crate::kiwi::EncodeError;
+use crate::limits::{Budget, Limits};
 
 /// The Kiwi version Figma's own saves carry when a document has no version of its own.
 pub const FIG_KIWI_DEFAULT_VERSION: u32 = 101;
@@ -107,40 +109,58 @@ pub struct Canvas {
     pub message: Vec<u8>,
 }
 
-/// Opens a `.fig` file, zipped or bare.
+/// Opens a `.fig` file, zipped or bare, with default limits.
 pub fn read_canvas(file: &[u8]) -> Result<Canvas, Error> {
-    if Kind::of(file).is_some() {
-        return parse_canvas(file);
-    }
-    parse_canvas(&canvas_entry(file)?)
+    read_canvas_with_limits(file, &Limits::default())
 }
 
-fn parse_canvas(bytes: &[u8]) -> Result<Canvas, Error> {
-    let kind = Kind::of(bytes).ok_or(Error::NotFig)?;
-    let word = |at: usize| -> Result<u32, Error> {
-        let bytes = bytes.get(at..at + 4).ok_or(Error::Truncated)?;
-        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-    };
-    let version = word(8)?;
-    let mut chunks = Vec::new();
-    let mut at = 12;
-    while at < bytes.len() && chunks.len() < 2 {
-        let length = word(at)? as usize;
-        at += 4;
-        let end = at.checked_add(length).filter(|&end| end <= bytes.len());
-        chunks.push(&bytes[at..end.ok_or(Error::Truncated)?]);
-        at += length;
+/// Opens a `.fig` file, zipped or bare, enforcing `limits` before and during decompression.
+pub fn read_canvas_with_limits(file: &[u8], limits: &Limits) -> Result<Canvas, Error> {
+    let mut budget = Budget::new(limits);
+    if Kind::of(file).is_some() {
+        return parse_canvas(file, limits, &mut budget);
     }
-    // A recognized header with fewer than two chunks ends before its message.
-    let [schema, message] = chunks[..] else {
+    let canvas_bytes = canvas_entry(file, limits, &mut budget)?;
+    parse_canvas(&canvas_bytes, limits, &mut budget)
+}
+
+fn parse_canvas(bytes: &[u8], limits: &Limits, budget: &mut Budget<'_>) -> Result<Canvas, Error> {
+    let kind = Kind::of(bytes).ok_or(Error::NotFig)?;
+    let version = read_u32(bytes, 8)?;
+    let mut schema = None;
+    let mut message = None;
+    let mut at = 12usize;
+    let mut index = 0usize;
+    while at < bytes.len() && index < 2 {
+        let length = usize::try_from(read_u32(bytes, at)?).map_err(|_| Error::TooLarge)?;
+        let start = at.checked_add(4).ok_or(Error::Truncated)?;
+        let end = start
+            .checked_add(length)
+            .filter(|&end| end <= bytes.len())
+            .ok_or(Error::Truncated)?;
+        match index {
+            0 => schema = Some(&bytes[start..end]),
+            1 => message = Some(&bytes[start..end]),
+            _ => {}
+        }
+        index += 1;
+        at = end;
+    }
+    let (Some(schema_chunk), Some(message_chunk)) = (schema, message) else {
         return Err(Error::Truncated);
     };
     Ok(Canvas {
         kind,
         version,
-        schema: inflate(schema)?,
-        message: decompress(message)?,
+        schema: inflate_schema_within(schema_chunk, limits, budget)?,
+        message: decompress_message_within(message_chunk, limits, budget)?,
     })
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> Result<u32, Error> {
+    let end = at.checked_add(4).ok_or(Error::Truncated)?;
+    let word = bytes.get(at..end).ok_or(Error::Truncated)?;
+    Ok(u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
 }
 
 pub(crate) const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
@@ -149,26 +169,105 @@ pub(crate) const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 /// a damaged or hostile chunk must not grow its output until allocation fails.
 pub(crate) const MAX_DECOMPRESSED: usize = u32::MAX as usize;
 
-pub(crate) fn decompress(chunk: &[u8]) -> Result<Vec<u8>, Error> {
-    if !chunk.starts_with(&ZSTD_MAGIC) {
-        return inflate(chunk);
+const DECODE_CHUNK_BYTES: usize = 64 * 1024;
+
+pub(crate) fn inflate_schema_within(
+    chunk: &[u8],
+    limits: &Limits,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u8>, Error> {
+    let limit = budget.allowed(limits.max_schema_bytes.min(MAX_DECOMPRESSED));
+    let output = inflate_within(chunk, limit)?;
+    budget.charge(output.len())?;
+    Ok(output)
+}
+
+pub(crate) fn decompress_message_within(
+    chunk: &[u8],
+    limits: &Limits,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u8>, Error> {
+    let limit = budget.allowed(limits.max_message_bytes.min(MAX_DECOMPRESSED));
+    let output = if chunk.starts_with(&ZSTD_MAGIC) {
+        decode_within(chunk, limit)?
+    } else {
+        inflate_within(chunk, limit)?
+    };
+    budget.charge(output.len())?;
+    Ok(output)
+}
+
+fn check_zstd_declared(chunk: &[u8], limit: usize) -> Result<(), Error> {
+    let mut at = 0usize;
+    let mut declared = 0u64;
+    let max = u64::try_from(limit).map_err(|_| Error::TooLarge)?;
+    while at < chunk.len() {
+        let rest = chunk.get(at..).ok_or(Error::Truncated)?;
+        let size =
+            zrip_core::frame::find_frame_compressed_size(rest).map_err(|_| Error::Decompress)?;
+        if size == 0 {
+            return Err(Error::Decompress);
+        }
+        let prefix = rest.get(..4).ok_or(Error::Decompress)?;
+        let magic = u32::from_le_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]);
+        if magic == zrip_core::frame::ZSTD_MAGIC {
+            let header = zrip_core::frame::header::parse_frame_header(rest)
+                .map_err(|_| Error::Decompress)?;
+            if let Some(content_size) = header.frame_content_size {
+                declared = declared.checked_add(content_size).ok_or(Error::TooLarge)?;
+                if declared > max {
+                    return Err(Error::TooLarge);
+                }
+            }
+        }
+        at = at.checked_add(size).ok_or(Error::TooLarge)?;
     }
-    decode_within(chunk, MAX_DECOMPRESSED)
+    Ok(())
 }
 
 /// Every Zstandard frame in the chunk, in order, up to `limit` bytes in all.
 fn decode_within(chunk: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
-    zrip_decode::decompress_with_limit(chunk, limit).map_err(|error| match error {
-        zrip_core::DecompressError::OutputTooSmall => Error::TooLarge,
-        _ => Error::Decompress,
-    })
+    check_zstd_declared(chunk, limit)?;
+    let mut decoder = zrip_decode::streaming::FrameDecoder::with_limit(chunk, limit);
+    let mut output = Vec::new();
+    let mut buffer = [0u8; DECODE_CHUNK_BYTES];
+    loop {
+        match decoder.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                let next = output.len().checked_add(read).ok_or(Error::TooLarge)?;
+                if next > limit {
+                    return Err(Error::TooLarge);
+                }
+                if output.capacity() < next {
+                    let doubled = output.capacity().saturating_mul(2).max(next);
+                    let target = doubled.min(limit);
+                    output
+                        .try_reserve_exact(target.saturating_sub(output.len()))
+                        .map_err(|_| Error::TooLarge)?;
+                }
+                output.extend_from_slice(&buffer[..read]);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => {
+                let limit_hit = error
+                    .get_ref()
+                    .and_then(|inner| inner.downcast_ref::<zrip_core::DecompressError>())
+                    .is_some_and(|inner| {
+                        matches!(inner, zrip_core::DecompressError::OutputTooSmall)
+                    });
+                return Err(if limit_hit {
+                    Error::TooLarge
+                } else {
+                    Error::Decompress
+                });
+            }
+        }
+    }
+    Ok(output)
 }
 
 /// Raw deflate, without a zlib header.
-fn inflate(chunk: &[u8]) -> Result<Vec<u8>, Error> {
-    inflate_within(chunk, MAX_DECOMPRESSED)
-}
-
 pub(crate) fn inflate_within(chunk: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     use miniz_oxide::inflate::TINFLStatus;
     miniz_oxide::inflate::decompress_to_vec_with_limit(chunk, limit).map_err(|error| {
@@ -227,52 +326,10 @@ pub fn write_canvas(
 
 /// The archive entry that holds the canvas: `canvas.fig`, or `canvas` in older files, or else the
 /// largest entry that is not an image or JSON.
-fn canvas_entry(file: &[u8]) -> Result<Vec<u8>, Error> {
-    let archive = rawzip::ZipArchive::from_slice(file).map_err(|_| Error::NotFig)?;
-    let mut entries = Vec::new();
-    for entry in archive.entries() {
-        let entry = entry.map_err(|_| Error::Archive)?;
-        let name = entry.file_path().as_bytes().to_vec();
-        entries.push(Entry {
-            name,
-            size: entry.uncompressed_size_hint(),
-            method: entry.compression_method(),
-            wayfinder: entry.wayfinder(),
-        });
-    }
-    let named = |wanted: &[u8]| entries.iter().find(|entry| entry.name == wanted);
-    let chosen = named(b"canvas.fig")
-        .or_else(|| named(b"canvas"))
-        .or_else(|| {
-            let mut largest: Option<&Entry> = None;
-            for entry in entries.iter().filter(|entry| !is_likely_asset(&entry.name)) {
-                if largest.is_none_or(|largest| largest.size < entry.size) {
-                    largest = Some(entry);
-                }
-            }
-            largest
-        });
-    let chosen = chosen.ok_or(Error::NoCanvas)?;
-    let data = archive
-        .get_entry(chosen.wayfinder)
-        .map_err(|_| Error::Archive)?
-        .data();
-    match chosen.method {
-        rawzip::CompressionMethod::STORE => Ok(data.to_vec()),
-        rawzip::CompressionMethod::DEFLATE => {
-            // The directory's size bounds what the entry may inflate to.
-            let limit = usize::try_from(chosen.size).map_err(|_| Error::TooLarge)?;
-            inflate_within(data, limit)
-        }
-        _ => Err(Error::Archive),
-    }
-}
-
-struct Entry {
-    name: Vec<u8>,
-    size: u64,
-    method: rawzip::CompressionMethod,
-    wayfinder: rawzip::ZipArchiveEntryWayfinder,
+fn canvas_entry(file: &[u8], limits: &Limits, budget: &mut Budget<'_>) -> Result<Vec<u8>, Error> {
+    let (archive, entries) = crate::zip::collect_entries(file, limits)?;
+    let chosen = crate::zip::choose_canvas(&entries).ok_or(Error::NoCanvas)?;
+    crate::zip::entry_bytes(&archive, &entries[chosen], limits.max_canvas_bytes, budget)
 }
 
 pub(crate) fn is_likely_asset(name: &[u8]) -> bool {

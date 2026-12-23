@@ -22,6 +22,10 @@ pub const INTERNAL_ERROR: i64 = -32603;
 pub const SERVER_ERROR: i64 = -32000;
 /// Server error code used when a session is not initialized.
 pub const SERVER_NOT_INITIALIZED: i64 = -32002;
+/// Server error code used when HTTP bearer authentication fails.
+pub const UNAUTHORIZED: i64 = -32001;
+/// Server error code used when a pending request is cancelled.
+pub const REQUEST_CANCELLED: i64 = -32800;
 
 /// Maximum default byte length of an id string.
 pub const DEFAULT_MAX_ID_BYTES: usize = 256;
@@ -201,6 +205,31 @@ impl JsonRpcError {
             data: Some(data),
         }
     }
+}
+
+/// Builds the structured `data` payload for a tool failure.
+#[must_use]
+pub fn tool_error_data(tool: &str, kind: &str, code: i64, details: Option<Value>) -> Value {
+    let mut data = serde_json::Map::new();
+    data.insert("tool".to_owned(), Value::String(tool.to_owned()));
+    data.insert("kind".to_owned(), Value::String(kind.to_owned()));
+    data.insert("code".to_owned(), Value::from(code));
+    if let Some(details) = details {
+        data.insert("details".to_owned(), details);
+    }
+    Value::Object(data)
+}
+
+/// Maps a tool failure to a JSON-RPC error with structured `data`.
+#[must_use]
+pub fn tool_error_to_jsonrpc(
+    tool: &str,
+    kind: &str,
+    code: i64,
+    message: impl Into<String>,
+    details: Option<Value>,
+) -> JsonRpcError {
+    JsonRpcError::with_data(code, message, tool_error_data(tool, kind, code, details))
 }
 
 /// JSON-RPC response carrying either a result or an error.
@@ -654,6 +683,41 @@ mod tests {
                 .code,
             INVALID_REQUEST
         );
+    }
+
+    #[test]
+    fn tool_error_helper_serializes_and_parses_structured_data() {
+        let error = tool_error_to_jsonrpc(
+            "create_node",
+            "invalid_input",
+            INVALID_PARAMS,
+            "invalid input: bad color",
+            Some(json!({"message": "bad color"})),
+        );
+        assert_eq!(error.code, INVALID_PARAMS);
+        assert_eq!(error.message, "invalid input: bad color");
+        let data = error.data.as_ref().unwrap();
+        assert_eq!(data["tool"], json!("create_node"));
+        assert_eq!(data["kind"], json!("invalid_input"));
+        assert_eq!(data["code"], json!(INVALID_PARAMS));
+        assert_eq!(data["details"]["message"], json!("bad color"));
+
+        let response = JsonRpcResponse::error(RequestId::Number(7), error.clone());
+        let text = serde_json::to_string(&response).unwrap();
+        let parsed = parse_message(&text, &limits()).unwrap();
+        match parsed {
+            JsonRpcMessage::Response(parsed) => {
+                assert_eq!(parsed.id, RequestId::Number(7));
+                assert_eq!(parsed.error, Some(error));
+            }
+            other => panic!("expected response, got {other:?}"),
+        }
+
+        let without_details =
+            tool_error_to_jsonrpc("find_nodes", "timeout", SERVER_ERROR, "timed out", None);
+        let data = without_details.data.as_ref().unwrap();
+        assert!(data.get("details").is_none());
+        assert_eq!(data["kind"], json!("timeout"));
     }
 
     #[test]

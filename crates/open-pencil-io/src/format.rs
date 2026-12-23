@@ -17,22 +17,30 @@ pub enum DocumentFormat {
     Deck,
     /// Pencil.dev document (`.pen`), reserved for a later stage.
     Pen,
-    /// Sketch archive (`.sketch`), reserved for a later stage.
+    /// Sketch archive (`.sketch`).
     Sketch,
-    /// draw.io diagram (`.drawio`), reserved for a later stage.
+    /// draw.io diagram (`.drawio`).
     Drawio,
+    /// Mermaid diagram (`.mmd`, `.mermaid`).
+    Mermaid,
     /// SVG image (`.svg`).
     Svg,
-    /// PDF document (`.pdf`), reserved for a later stage.
+    /// PDF document (`.pdf`).
     Pdf,
-    /// `PowerPoint` presentation (`.pptx`), reserved for a later stage.
+    /// `PowerPoint` presentation (`.pptx`).
     Pptx,
-    /// Lottie animation (`.json`/`.lottie`), reserved for a later stage.
+    /// Lottie animation JSON (`.json`).
     Lottie,
-    /// HTML document (`.html`), reserved for a later stage.
+    /// dotLottie animation package (`.lottie`).
+    DotLottie,
+    /// HTML document (`.html`, `.htm`).
     Html,
-    /// Markdown document (`.md`), reserved for a later stage.
+    /// JSX component source (`.jsx`, `.tsx`).
+    Jsx,
+    /// Markdown or DESIGN.md document (`.md`, `.markdown`, `.design-md`).
     Markdown,
+    /// DTCG design tokens JSON (`.design-tokens`).
+    DesignTokens,
     /// A format that has not been identified.
     Unknown,
 }
@@ -44,8 +52,14 @@ impl DocumentFormat {
     /// Detects a format from a path or file name extension.
     #[must_use]
     pub fn from_path(path: impl AsRef<Path>) -> Option<Self> {
-        path.as_ref()
-            .extension()
+        let path = path.as_ref();
+        if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".drawio.png") || lower.ends_with(".drawio.svg") {
+                return Some(Self::Drawio);
+            }
+        }
+        path.extension()
             .and_then(|extension| extension.to_str())
             .and_then(Self::from_extension)
     }
@@ -60,13 +74,16 @@ impl DocumentFormat {
             "deck" => Self::Deck,
             "pen" => Self::Pen,
             "sketch" => Self::Sketch,
-            "drawio" | "dio" => Self::Drawio,
+            "drawio" | "dio" | "drawio.png" | "drawio.svg" => Self::Drawio,
+            "mmd" | "mermaid" => Self::Mermaid,
             "svg" => Self::Svg,
             "pdf" => Self::Pdf,
             "pptx" => Self::Pptx,
-            "lottie" => Self::Lottie,
+            "lottie" => Self::DotLottie,
             "html" | "htm" => Self::Html,
-            "md" | "markdown" | "design-md" | "design-tokens" => Self::Markdown,
+            "jsx" | "tsx" => Self::Jsx,
+            "md" | "markdown" | "design-md" => Self::Markdown,
+            "design-tokens" => Self::DesignTokens,
             _ => return None,
         };
         Some(format)
@@ -82,12 +99,16 @@ impl DocumentFormat {
             Self::Pen => "pen",
             Self::Sketch => "sketch",
             Self::Drawio => "drawio",
+            Self::Mermaid => "mmd",
             Self::Svg => "svg",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
-            Self::Lottie => "lottie",
+            Self::Lottie => "json",
+            Self::DotLottie => "lottie",
             Self::Html => "html",
+            Self::Jsx => "jsx",
             Self::Markdown => "md",
+            Self::DesignTokens => "design-tokens",
             Self::Unknown => "bin",
         }
     }
@@ -134,10 +155,28 @@ impl DocumentFormat {
         }
     }
 
-    /// Whether this stage can read and write the format.
+    /// Whether this stage can read the format or write it as a `.fig` family container.
     #[must_use]
     pub const fn is_supported(self) -> bool {
-        matches!(self, Self::Fig | Self::Jam | Self::Deck | Self::Svg)
+        matches!(
+            self,
+            Self::Fig
+                | Self::Jam
+                | Self::Deck
+                | Self::Svg
+                | Self::Pen
+                | Self::Sketch
+                | Self::Drawio
+                | Self::Mermaid
+                | Self::Markdown
+                | Self::Pdf
+                | Self::Pptx
+                | Self::Lottie
+                | Self::DotLottie
+                | Self::DesignTokens
+                | Self::Html
+                | Self::Jsx
+        )
     }
 
     /// Detects the format from magic bytes: a bare `fig-kiwi`/`fig-jam.`/`fig-deck` canvas header,
@@ -166,7 +205,18 @@ impl DocumentFormat {
             {
                 return Self::Sketch;
             }
+            if contains_near_ends(bytes, b"ppt/presentation.xml") {
+                return Self::Pptx;
+            }
+            if contains_near_ends(bytes, b"animations/")
+                && contains_near_ends(bytes, b"manifest.json")
+            {
+                return Self::DotLottie;
+            }
             return Self::Unknown;
+        }
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && contains(bytes, b"mxfile") {
+            return Self::Drawio;
         }
         let head = bytes.get(..bytes.len().min(4096)).unwrap_or(bytes);
         if bytes.starts_with(b"%PDF-") {
@@ -177,15 +227,65 @@ impl DocumentFormat {
             || ((trimmed.starts_with(b"<?xml")
                 || trimmed.starts_with(b"<!--")
                 || trimmed.starts_with(b"<!DOCTYPE svg"))
-                && contains(head, b"<svg"))
+                && contains_near_ends(bytes, b"<svg"))
         {
+            if contains(bytes, b"mxfile") {
+                return Self::Drawio;
+            }
             return Self::Svg;
         }
         if bytes.starts_with(b"<mxfile") || contains(head, b"<mxfile") {
             return Self::Drawio;
         }
-        if bytes.starts_with(b"<!DOCTYPE html") || bytes.starts_with(b"<html") {
+        if trimmed.starts_with(b"<!DOCTYPE html")
+            || trimmed.starts_with(b"<!doctype html")
+            || trimmed.starts_with(b"<html")
+            || trimmed.starts_with(b"<HTML")
+        {
             return Self::Html;
+        }
+        if let Ok(text) = std::str::from_utf8(trimmed)
+            && (text.contains("className=")
+                || text.contains("style={{")
+                || text.starts_with("export ")
+                || text.contains("export default function"))
+        {
+            return Self::Jsx;
+        }
+        if trimmed.starts_with(b"<")
+            && let Ok(text) = std::str::from_utf8(trimmed)
+            && text.contains('>')
+        {
+            return Self::Html;
+        }
+        if trimmed.starts_with(b"{")
+            && contains_near_ends(bytes, b"\"$value\"")
+            && (contains_near_ends(bytes, b"\"$type\"")
+                || contains_near_ends(bytes, b"\"$description\""))
+        {
+            return Self::DesignTokens;
+        }
+        if trimmed.starts_with(b"{")
+            && contains_near_ends(bytes, b"\"v\"")
+            && contains_near_ends(bytes, b"\"layers\"")
+            && (contains_near_ends(bytes, b"\"fr\"")
+                || contains_near_ends(bytes, b"\"ip\"")
+                || contains_near_ends(bytes, b"\"w\""))
+        {
+            return Self::Lottie;
+        }
+        if trimmed.starts_with(b"{")
+            && contains(head, b"\"children\"")
+            && contains(head, b"\"type\"")
+            && (contains(head, b"\"version\"")
+                || contains(head, b"\"variables\"")
+                || contains(head, b"\"themes\"")
+                || contains(head, b"\"fonts\""))
+        {
+            return Self::Pen;
+        }
+        if crate::mermaid::detect_bytes(bytes) {
+            return Self::Mermaid;
         }
         Self::Unknown
     }
@@ -200,12 +300,16 @@ impl fmt::Display for DocumentFormat {
             Self::Pen => "pen",
             Self::Sketch => "sketch",
             Self::Drawio => "drawio",
+            Self::Mermaid => "mermaid",
             Self::Svg => "svg",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Lottie => "lottie",
+            Self::DotLottie => "dotlottie",
             Self::Html => "html",
+            Self::Jsx => "jsx",
             Self::Markdown => "markdown",
+            Self::DesignTokens => "design-tokens",
             Self::Unknown => "unknown",
         })
     }

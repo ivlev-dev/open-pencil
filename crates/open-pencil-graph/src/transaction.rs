@@ -1,5 +1,7 @@
 //! Transactional document mutations that record reversible changes.
 
+use std::collections::BTreeSet;
+
 use smol_str::SmolStr;
 
 use crate::{
@@ -15,6 +17,7 @@ pub struct Transaction<'a> {
     pub(crate) doc: &'a mut Document,
     pub(crate) changes: Vec<Change>,
     pub(crate) finished: bool,
+    pub(crate) dirty_components: BTreeSet<NodeId>,
 }
 
 impl<'a> Transaction<'a> {
@@ -23,6 +26,7 @@ impl<'a> Transaction<'a> {
             doc,
             changes: Vec::new(),
             finished: false,
+            dirty_components: BTreeSet::new(),
         }
     }
 
@@ -46,6 +50,15 @@ impl<'a> Transaction<'a> {
 
     /// Commits the transaction and returns its change set.
     pub fn commit(mut self) -> Result<ChangeSet, DocumentError> {
+        if let Err(error) = self.flush_dirty_instance_syncs() {
+            let rollback = self.rollback_recorded();
+            return Err(match rollback {
+                Ok(()) => error,
+                Err(rollback) => DocumentError::AtomicUpdateFailed(format!(
+                    "{error}; rollback failed: {rollback}"
+                )),
+            });
+        }
         self.finished = true;
         let changes = std::mem::take(&mut self.changes);
         if !changes.is_empty() {
@@ -60,6 +73,7 @@ impl<'a> Transaction<'a> {
     }
 
     fn rollback_recorded(&mut self) -> Result<(), DocumentError> {
+        self.dirty_components.clear();
         if self.changes.is_empty() {
             self.finished = true;
             return Ok(());
@@ -67,6 +81,83 @@ impl<'a> Transaction<'a> {
         self.doc.revert_raw(&self.changes)?;
         self.changes.clear();
         self.finished = true;
+        Ok(())
+    }
+
+    pub(crate) fn mark_component_ancestors_dirty(&mut self, id: NodeId) {
+        let mut current = Some(id);
+        let mut steps = 0usize;
+        let limit = self.doc.node_count().saturating_add(1);
+        while let Some(node_id) = current {
+            if steps > limit {
+                break;
+            }
+            let Some(node) = self.doc.get(node_id) else {
+                break;
+            };
+            match node.kind {
+                NodeKind::Component => {
+                    self.dirty_components.insert(node_id);
+                }
+                NodeKind::ComponentSet => {
+                    let children = node.children.clone();
+                    for child in children {
+                        if self
+                            .doc
+                            .get(child)
+                            .is_some_and(|candidate| candidate.kind == NodeKind::Component)
+                        {
+                            self.dirty_components.insert(child);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            current = node.parent;
+            steps += 1;
+        }
+    }
+
+    fn flush_dirty_instance_syncs(&mut self) -> Result<(), DocumentError> {
+        let max_iterations = self.doc.node_count().saturating_mul(4).saturating_add(16);
+        let mut iterations = 0usize;
+        while !self.dirty_components.is_empty() {
+            if iterations >= max_iterations {
+                return Err(DocumentError::Invariant {
+                    reason: "component instance synchronization did not converge".to_owned(),
+                });
+            }
+            iterations += 1;
+            let dirty = std::mem::take(&mut self.dirty_components);
+            for component_id in dirty {
+                let Some(component) = self.doc.get(component_id) else {
+                    continue;
+                };
+                if component.kind != NodeKind::Component {
+                    continue;
+                }
+                let instances: Vec<NodeId> = self
+                    .doc
+                    .nodes()
+                    .filter(|node| {
+                        node.kind == NodeKind::Instance && node.component_id == Some(component_id)
+                    })
+                    .map(|node| node.id)
+                    .collect();
+                for instance in instances {
+                    if self.doc.is_ancestor(component_id, instance) {
+                        continue;
+                    }
+                    if self
+                        .doc
+                        .get(instance)
+                        .is_some_and(|node| node.kind == NodeKind::Instance)
+                    {
+                        self.rebuild_instance(instance)?;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -85,6 +176,7 @@ impl<'a> Transaction<'a> {
             before,
             after,
         }));
+        self.mark_component_ancestors_dirty(id);
         self.record_instance_override(id, &captured)
     }
 
@@ -256,6 +348,7 @@ impl<'a> Transaction<'a> {
                     parent: Some(parent_id),
                     index,
                 });
+                self.mark_component_ancestors_dirty(parent_id);
                 Ok(id)
             }
         }
@@ -297,6 +390,7 @@ impl<'a> Transaction<'a> {
             index: Document::u32_from_usize(index)?,
             nodes: removed,
         });
+        self.mark_component_ancestors_dirty(parent_id);
         Ok(count)
     }
 
@@ -414,6 +508,7 @@ impl<'a> Transaction<'a> {
                     parent: Some(parent_id),
                     index: index_u32,
                 });
+                self.mark_component_ancestors_dirty(parent_id);
                 id
             }
         };
@@ -453,6 +548,35 @@ impl<'a> Transaction<'a> {
             }
         }
         Ok(root_id)
+    }
+
+    /// Moves a page root to a new final index in the page list.
+    pub fn move_page(&mut self, page: NodeId, index: usize) -> Result<(), DocumentError> {
+        let old_index = self
+            .doc
+            .pages
+            .iter()
+            .position(|candidate| *candidate == page)
+            .ok_or(DocumentError::NotAPageRoot(page))?;
+        let len = self.doc.pages.len();
+        if index >= len {
+            return Err(DocumentError::InvalidChildIndex {
+                parent: page,
+                index,
+                len,
+            });
+        }
+        if old_index == index {
+            return Ok(());
+        }
+        self.doc.pages.remove(old_index);
+        self.doc.pages.insert(index, page);
+        self.changes.push(Change::PageReordered {
+            page,
+            before_index: Document::u32_from_usize(old_index)?,
+            after_index: Document::u32_from_usize(index)?,
+        });
+        Ok(())
     }
 
     /// Moves a node to a new parent and final child index.
@@ -517,6 +641,7 @@ impl<'a> Transaction<'a> {
         if old_parent == new_parent && old_index == index {
             return Ok(());
         }
+        self.mark_component_ancestors_dirty(id);
         {
             let old_parent_node = self.doc.node_mut(old_parent)?;
             old_parent_node.children.remove(old_index);
@@ -532,6 +657,7 @@ impl<'a> Transaction<'a> {
             after_parent: new_parent,
             after_index: Document::u32_from_usize(index)?,
         });
+        self.mark_component_ancestors_dirty(id);
         Ok(())
     }
 

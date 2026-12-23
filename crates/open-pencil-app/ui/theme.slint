@@ -1,11 +1,6 @@
-// Material 3 design tokens for OpenPencil.
-//
-// Every component reads colors, type sizes, shapes, spacing, and elevation from this global so
-// switching between light, dark, and system schemes updates the whole UI reactively. The
-// `preference` is pushed from Rust (`AppState.theme-mode`), while the system scheme comes from
-// Slint's `Palette.color-scheme`, which follows the desktop's light/dark setting.
-
 import { Palette } from "std-widgets.slint";
+import "../../../packages/core/assets/InterVariable.ttf";
+import "../../../packages/core/assets/InterVariable-Italic.ttf";
 
 export enum ThemePreference {
     system,
@@ -15,89 +10,86 @@ export enum ThemePreference {
 
 export global Theme {
     in property <ThemePreference> preference: ThemePreference.system;
+    in-out property <bool> reduced-motion: false;
 
     out property <bool> dark:
         preference == ThemePreference.dark
         || (preference == ThemePreference.system && Palette.color-scheme == ColorScheme.dark);
 
-    // --- Color roles: primary (OpenPencil teal) ---
-    out property <brush> primary: dark ? #82d5c8 : #006a60;
-    out property <brush> on-primary: dark ? #003731 : #ffffff;
-    out property <brush> primary-container: dark ? #005047 : #9ef2e4;
-    out property <brush> on-primary-container: dark ? #9ef2e4 : #00201c;
+    out property <string> font-family: "Inter";
 
-    // --- Color roles: secondary ---
-    out property <brush> secondary: dark ? #b1ccc6 : #4a635f;
-    out property <brush> on-secondary: dark ? #1c3531 : #ffffff;
-    out property <brush> secondary-container: dark ? #334b47 : #cce8e2;
-    out property <brush> on-secondary-container: dark ? #cce8e2 : #05201c;
+    out property <brush> color-white: #ffffff;
+    out property <brush> color-black: #000000;
+    out property <brush> color-panel: dark ? #2a2a2a : #ffffff;
+    out property <brush> color-panel-secondary: dark ? #242424 : #f7f8fa;
+    out property <brush> color-panel-field: dark ? #383838 : #f0f1f3;
+    out property <brush> color-panel-field-hover: dark ? #404040 : #e4e7ea;
+    out property <brush> color-panel-focus: dark ? #3b82f6 : #2563eb;
+    out property <brush> color-panel-selected: dark ? #2f6fdd : #2563eb;
+    out property <brush> color-panel-selected-muted: dark ? #353b46 : #e5e7eb;
+    out property <brush> color-canvas: dark ? #1e1e1e : #f3f4f6;
+    out property <brush> color-border: dark ? #3a3a3a : #d8dce3;
+    out property <brush> color-hover: dark ? #353535 : #eef1f5;
+    out property <brush> color-accent: #2563eb;
+    out property <brush> color-on-accent: #ffffff;
+    out property <brush> color-on-primary: dark ? #1f2328 : #ffffff;
+    out property <brush> color-surface: dark ? #f0f0f0 : #1f2328;
+    out property <brush> color-muted: dark ? #a6a6a6 : #5f6673;
+    out property <brush> color-input: dark ? #1e1e1e : #ffffff;
+    out property <brush> color-component: dark ? #bb8cff : #7c3aed;
+    out property <brush> color-slot: dark ? #f45cc4 : #db2777;
+    out property <brush> color-heart: dark ? #fb7185 : #e11d48;
+    out property <brush> color-board: dark ? #b38cff : #8b5cf6;
+    out property <brush> color-slides: dark ? #ff9466 : #c2410c;
+    out property <brush> color-warning: dark ? #ffb314 : #8f5500;
+    out property <brush> color-warning-bg: dark ? #f59e0b.with-alpha(0.1) : #f59e0b.with-alpha(0.14);
+    out property <brush> color-warning-border: dark ? #f59e0b.with-alpha(0.3) : #f59e0b.with-alpha(0.32);
+    out property <brush> color-warning-action: dark ? #fcd34d : #78350f;
+    out property <brush> color-success: dark ? #4ade80 : #166534;
+    out property <brush> color-primary: dark ? #60a5fa : #1d4ed8;
+    out property <brush> color-inverted: dark ? #1f2328 : #ffffff;
+    out property <brush> color-error: dark ? #fa8585 : #b91c1c;
+    out property <brush> color-error-bg: dark ? #fa8585.with-alpha(0.1) : #b91c1c.with-alpha(0.08);
+    out property <brush> color-error-border: dark ? #fa8585.with-alpha(0.4) : #b91c1c.with-alpha(0.28);
+    out property <brush> color-error-fill: #dc2626;
+    out property <brush> color-success-fill: #16a34a;
+    out property <brush> color-checkerboard: dark ? #3a3a3a : #d1d5db;
+    out property <brush> color-checkerboard-muted: dark ? #4a4a4a : #e5e7eb;
+    out property <brush> color-ruler-bg: dark ? #242424 : #fafafb;
+    out property <brush> color-ruler-tick: dark ? #666666 : #a3abb6;
+    out property <brush> color-ruler-text: dark ? #8c8c8c : #5a6370;
+    out property <brush> color-code-keyword: dark ? #c4a7e7 : #7947a7;
+    out property <brush> color-code-tag: dark ? #82aaff : #145ca4;
+    out property <brush> color-code-string: dark ? #a3d9a5 : #276b3b;
+    out property <brush> color-code-number: dark ? #e5bc8b : #965212;
+    out property <brush> color-code-comment: dark ? #969eaa : #69727f;
+    out property <brush> color-chart-1: dark ? #3987e5 : #2a78d6;
+    out property <brush> color-chart-2: dark ? #d95926 : #eb6834;
+    out property <brush> color-chart-3: dark ? #199e70 : #1baf7a;
 
-    // --- Color roles: tertiary (slides accent) ---
-    out property <brush> tertiary: dark ? #ffb77a : #8b5000;
-    out property <brush> on-tertiary: dark ? #4a2800 : #ffffff;
-    out property <brush> tertiary-container: dark ? #6a3c00 : #ffdcbe;
-    out property <brush> on-tertiary-container: dark ? #ffdcbe : #2c1600;
+    out property <brush> scrim: #000000.with-alpha(0.5);
 
-    // --- Color roles: error ---
-    out property <brush> error: dark ? #ffb4ab : #ba1a1a;
-    out property <brush> on-error: dark ? #690005 : #ffffff;
-    out property <brush> error-container: dark ? #93000a : #ffdad6;
-    out property <brush> on-error-container: dark ? #ffdad6 : #410002;
+    out property <color> floating-shadow-color: #000000.with-alpha(0.4);
+    out property <length> floating-shadow-y: 8px;
+    out property <length> floating-shadow-blur: 30px;
+    out property <color> bar-shadow-color: dark ? #000000.with-alpha(0.5) : #000000.with-alpha(0.1);
+    out property <length> bar-shadow-y: 3px;
+    out property <length> bar-shadow-blur: 8px;
+    out property <color> composer-shadow-color: #000000.with-alpha(0.12);
+    out property <length> composer-shadow-y: 4px;
+    out property <length> composer-shadow-blur: 14px;
 
-    // --- Surface roles ---
-    out property <brush> surface: dark ? #101413 : #f7faf8;
-    out property <brush> on-surface: dark ? #e0e3e1 : #191c1b;
-    out property <brush> on-surface-variant: dark ? #bfc9c6 : #3f4947;
-    out property <brush> surface-container-lowest: dark ? #0b0f0e : #ffffff;
-    out property <brush> surface-container-low: dark ? #191d1c : #f1f5f3;
-    out property <brush> surface-container: dark ? #1d2120 : #ebefed;
-    out property <brush> surface-container-high: dark ? #272b2a : #e5e9e7;
-    out property <brush> surface-container-highest: dark ? #323634 : #e0e3e1;
-    out property <brush> surface-variant: dark ? #3f4947 : #dbe5e2;
-    out property <brush> outline: dark ? #899391 : #6f7977;
-    out property <brush> outline-variant: dark ? #3f4947 : #bfc9c6;
-    out property <brush> scrim: #000000.with-alpha(0.55);
-
-    // --- Inverse roles (snackbar, tooltip) ---
-    out property <brush> inverse-surface: dark ? #e0e3e1 : #2d3130;
-    out property <brush> inverse-on-surface: dark ? #2d3130 : #eff1ef;
-    out property <brush> inverse-primary: dark ? #006a60 : #82d5c8;
-
-    // --- Editor canvas backdrop ---
-    out property <brush> canvas: dark ? #0b0f0e : #e3e8e6;
-    out property <brush> canvas-grid: dark ? #1c2321 : #d3dbd8;
-
-    // --- Document kind accents ---
-    out property <brush> kind-design: primary;
-    out property <brush> kind-board: dark ? #d3b8ff : #7a4bd1;
-    out property <brush> kind-board-container: dark ? #3b2a59 : #eadcff;
-    out property <brush> kind-slides: dark ? #ffb77a : #b4571a;
-    out property <brush> kind-slides-container: dark ? #5a3214 : #ffe3d1;
-
-    // --- State layers ---
-    out property <color> hover-layer: dark ? #ffffff.with-alpha(0.08) : #000000.with-alpha(0.07);
-    out property <color> pressed-layer: dark ? #ffffff.with-alpha(0.14) : #000000.with-alpha(0.12);
-    out property <color> focus-ring: dark ? #9ef2e4 : #006a60;
-    out property <color> success: dark ? #8ddba4 : #146c3c;
-
-    // --- Elevation (Material 3 levels 0-3) ---
-    out property <color> shadow-color: dark ? #000000.with-alpha(0.55) : #000000.with-alpha(0.16);
-    out property <length> elevation-1-y: 1px;
-    out property <length> elevation-1-blur: 3px;
-    out property <length> elevation-2-y: 2px;
-    out property <length> elevation-2-blur: 6px;
-    out property <length> elevation-3-y: 4px;
-    out property <length> elevation-3-blur: 12px;
-
-    // --- Shape (corner radii) ---
-    out property <length> radius-xs: 4px;
-    out property <length> radius-sm: 8px;
-    out property <length> radius-md: 12px;
-    out property <length> radius-lg: 16px;
-    out property <length> radius-xl: 28px;
+    out property <length> radius-xs: 2px;
+    out property <length> radius-sm: 4px;
+    out property <length> radius-md: 6px;
+    out property <length> radius-lg: 8px;
+    out property <length> radius-xl: 12px;
+    out property <length> radius-2xl: 16px;
+    out property <length> radius-3xl: 24px;
     out property <length> radius-full: 999px;
 
-    // --- Spacing scale (4px grid) ---
+
+
     out property <length> space-1: 4px;
     out property <length> space-2: 8px;
     out property <length> space-3: 12px;
@@ -105,19 +97,50 @@ export global Theme {
     out property <length> space-5: 20px;
     out property <length> space-6: 24px;
     out property <length> space-8: 32px;
+    out property <length> space-0-5: 2px;
+    out property <length> space-1-5: 6px;
+    out property <length> space-2-5: 10px;
+    out property <length> space-3-5: 14px;
+    out property <length> space-7: 28px;
+    out property <length> space-10: 40px;
+    out property <length> space-12: 48px;
 
-    // --- Typography scale ---
-    out property <length> text-display: 30px;
-    out property <length> text-headline: 24px;
-    out property <length> text-title-large: 20px;
-    out property <length> text-title: 16px;
-    out property <length> text-body: 14px;
-    out property <length> text-body-small: 13px;
-    out property <length> text-label: 13px;
-    out property <length> text-caption: 12px;
-    out property <length> text-overline: 11px;
+    out property <length> control-xs: 24px;
+    out property <length> control-sm: 28px;
+    out property <length> control-md: 32px;
+    out property <length> control-lg: 36px;
+    out property <length> control-xl: 40px;
+    out property <length> control-comfortable: 48px;
 
-    // --- Motion ---
-    out property <duration> motion-fast: 120ms;
-    out property <duration> motion-normal: 180ms;
+    out property <length> icon-2xs: 10px;
+    out property <length> icon-xs: 12px;
+    out property <length> icon-sm: 14px;
+    out property <length> icon-md: 16px;
+    out property <length> icon-lg: 20px;
+    out property <length> icon-2xl: 32px;
+    out property <length> icon-3xl: 40px;
+    out property <length> icon-4xl: 48px;
+
+    out property <length> text-5xs: 8px;
+    out property <length> text-4xs: 9px;
+    out property <length> text-3xs: 10px;
+    out property <length> text-2xs: 11px;
+    out property <length> text-xs: 12px;
+    out property <length> text-sm: 14px;
+    out property <length> text-base: 16px;
+    out property <length> text-lg: 18px;
+    out property <length> text-xl: 20px;
+    out property <length> text-2xl: 24px;
+    out property <length> text-3xl: 30px;
+    out property <length> text-4xl: 36px;
+    out property <length> text-5xl: 48px;
+
+    out property <duration> motion-fast: reduced-motion ? 0ms : 120ms;
+    out property <duration> motion-normal: reduced-motion ? 0ms : 180ms;
+    out property <duration> motion-quick: reduced-motion ? 0ms : 150ms;
+    out property <duration> motion-leave: reduced-motion ? 0ms : 100ms;
+    out property <duration> motion-swap: reduced-motion ? 0ms : 75ms;
+    out property <duration> motion-colors: reduced-motion ? 0ms : 150ms;
+    out property <duration> motion-reveal: reduced-motion ? 0ms : 150ms;
+    out property <duration> motion-preview: reduced-motion ? 0ms : 200ms;
 }

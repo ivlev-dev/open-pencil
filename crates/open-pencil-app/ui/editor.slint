@@ -2,116 +2,338 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
 import { AppActions, AppState } from "state.slint";
-import { DocKind, FillKind, LayerItem, TabItem } from "types.slint";
-import { M3Button, ButtonVariant } from "components/m3_button.slint";
-import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
-import { M3TextField } from "components/m3_text_field.slint";
-import { M3Tabs } from "components/m3_tabs.slint";
-import { M3ListItem } from "components/m3_list_item.slint";
-import { M3Dialog } from "components/m3_dialog.slint";
-import { M3Chip } from "components/m3_chip.slint";
+import { I18n } from "i18n.slint";
+import {
+    DocKind,
+    FillKind,
+    LayerItem,
+    MenuItem,
+    PageItem,
+    PanelTabItem,
+    RulerTick,
+    TabItem,
+} from "types.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "components/app_button.slint";
+import { IconButton, IconButtonSize } from "components/icon_button.slint";
+import { TextField, FieldSize } from "components/text_field.slint";
+import { PropertiesTabs } from "components/tabs.slint";
+import { ListItem } from "components/list_item.slint";
+import { Dialog, DialogSize } from "components/dialog.slint";
+import { SegmentedControl, SegmentedSize } from "components/segmented_control.slint";
+import { Splitter } from "components/splitter.slint";
+import { Menu } from "components/menu.slint";
+import { ZoomDropdown } from "zoom_dropdown.slint";
+import { Tip } from "components/tooltip.slint";
 import { CanvasView } from "canvas_view.slint";
 import { UiFocus } from "ui_focus.slint";
 
 component InspectorSection inherits Rectangle {
     in property <string> title;
+    in property <bool> show-action: false;
+    in property <IconName> action-icon: IconName.Plus;
+    in property <string> action-label: I18n.t("Add");
+    callback actioned();
 
     height: section-layout.preferred-height;
-    border-radius: Theme.radius-md;
-    background: Theme.surface-container-lowest;
-    border-width: 1px;
-    border-color: Theme.outline-variant;
+    background: transparent;
 
     section-layout := VerticalLayout {
-        padding: 12px;
-        spacing: 10px;
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-bottom: 12px;
+        spacing: 0px;
 
-        Text {
-            text: root.title;
-            color: Theme.on-surface;
-            font-size: Theme.text-label;
-            font-weight: 700;
+        HorizontalLayout {
+            height: 32px;
+            cross-axis-alignment: center;
+            spacing: 6px;
+
+            Text {
+                text: root.title;
+                color: Theme.color-surface;
+                font-size: Theme.text-2xs;
+                font-weight: 600;
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+            }
+
+            if root.show-action : IconButton {
+                icon: root.action-icon;
+                label: root.action-label;
+                size: IconButtonSize.xs;
+                clicked => { root.actioned(); }
+            }
         }
 
-        @children
+        VerticalLayout {
+            spacing: 0px;
+            @children
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.color-border;
+    }
+}
+
+component CanvasRuler inherits Rectangle {
+    in property <bool> horizontal: true;
+    in property <[RulerTick]> ticks;
+
+    property <length> origin-offset: root.horizontal ? 20px : 0px;
+    property <float> sel-start:
+        AppState.selection-overlay-active
+            ? (root.horizontal ? AppState.selection-overlay-x : AppState.selection-overlay-y)
+            : -1.0;
+    property <float> sel-size:
+        AppState.selection-overlay-active
+            ? (root.horizontal ? AppState.selection-overlay-w : AppState.selection-overlay-h)
+            : 0.0;
+
+    background: Theme.color-ruler-bg;
+
+    if AppState.selection-overlay-active : Rectangle {
+        x: root.horizontal ? root.origin-offset + root.sel-start * 1px : 0px;
+        y: root.horizontal ? 0px : root.sel-start * 1px;
+        width: root.horizontal ? root.sel-size * 1px : root.width;
+        height: root.horizontal ? root.height : root.sel-size * 1px;
+        background: Theme.color-accent.with-alpha(0.18);
+    }
+
+    for tick in root.ticks : Rectangle {
+        x: root.horizontal ? root.origin-offset + tick.offset * 1px : (tick.major ? 6px : 11px);
+        y: root.horizontal ? (tick.major ? 6px : 11px) : tick.offset * 1px;
+        width: root.horizontal ? 1px : (tick.major ? 14px : 9px);
+        height: root.horizontal ? (tick.major ? 14px : 9px) : 1px;
+        background: Theme.color-ruler-tick;
+    }
+
+    for tick in root.ticks : Text {
+        visible: tick.major && tick.label != "";
+        x: root.horizontal ? root.origin-offset + tick.offset * 1px + 3px : 2px;
+        y: root.horizontal ? 1px : tick.offset * 1px + 2px;
+        text: tick.label;
+        color: Theme.color-ruler-text;
+        font-size: 10px;
+    }
+
+    if root.horizontal : Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: Theme.color-border;
+    }
+
+    if !root.horizontal : Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: 100%;
+        background: Theme.color-border;
+    }
+}
+
+component PanelSelect inherits Rectangle {
+    in property <string> value;
+
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: select-ta.has-hover ? Theme.color-panel-field-hover : Theme.color-panel-field;
+    animate background { duration: Theme.motion-colors; }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.value;
+            color: Theme.color-surface;
+            font-size: Theme.text-2xs;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            name: IconName.ChevronDown;
+            icon-size: Theme.icon-xs;
+            colorize: Theme.color-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    select-ta := TouchArea {
+        mouse-cursor: pointer;
+    }
+}
+
+component SwatchField inherits Rectangle {
+    in property <string> value;
+
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: Theme.color-panel-field;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 6px;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            background: #f5f5f5;
+            border-width: 1px;
+            border-color: Theme.color-border;
+        }
+        Text {
+            text: root.value;
+            color: Theme.color-surface;
+            font-size: Theme.text-2xs;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: "100%";
+            color: Theme.color-muted;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
     }
 }
 
 component LayerRow inherits Rectangle {
     in property <LayerItem> item;
-    callback selected();
+    in property <bool> focused: false;
+    callback activated();
     callback toggle-visible();
     callback toggle-locked();
 
-    height: 32px;
-    border-radius: Theme.radius-sm;
-    background: item.selected ? Theme.secondary-container
-        : row-ta.has-hover ? Theme.hover-layer
+    property <bool> selected: root.item.selected;
+    property <bool> selected-focused: root.selected && root.focused;
+    property <bool> row-hover: row-ta.has-hover;
+    property <bool> show-actions: root.row-hover || root.item.locked || !root.item.visible;
+    property <brush> row-background:
+        root.selected-focused ? Theme.color-panel-selected
+        : root.selected ? Theme.color-panel-selected-muted
+        : root.row-hover ? Theme.color-hover
         : transparent;
-    opacity: item.visible ? 1.0 : 0.55;
+    property <brush> row-foreground:
+        root.selected-focused ? Theme.color-on-accent
+        : Theme.color-surface;
+
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: root.row-background;
+    opacity: !root.item.visible && !root.selected ? 0.65 : 1.0;
+    animate background { duration: Theme.motion-colors; }
 
     accessible-role: AccessibleRole.button;
-    accessible-label: item.name;
-    accessible-action-default => { root.selected(); }
+    accessible-label: root.item.name;
+    accessible-action-default => { root.activated(); }
 
     HorizontalLayout {
-        padding-left: 8px + item.depth * 14px;
+        height: 24px;
+        padding-left: 4px + root.item.depth * 16px;
         padding-right: 4px;
-        spacing: 6px;
+        spacing: 4px;
         cross-axis-alignment: center;
 
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            background: transparent;
+
+            if root.item.has-children : Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.ChevronRight;
+                icon-size: Theme.icon-xs;
+                transform-rotation: root.item.expanded ? 90deg : 0deg;
+                colorize: root.row-foreground;
+                opacity: 0.7;
+            }
+        }
+
         Icon {
-            name: item.icon;
-            icon-size: 15px;
-            colorize: item.selected ? Theme.on-secondary-container : Theme.on-surface-variant;
+            name: root.item.icon;
+            icon-size: Theme.icon-xs;
+            colorize: root.item.component && !root.selected-focused ? Theme.color-component
+                : root.item.slot && !root.selected-focused ? Theme.color-slot
+                : root.selected-focused ? Theme.color-on-accent
+                : root.item.component ? Theme.color-component
+                : root.item.slot ? Theme.color-slot
+                : Theme.color-muted;
+            opacity: root.selected && !root.item.visible ? 0.5
+                : root.item.component || root.item.slot ? 1.0
+                : root.selected-focused ? 1.0
+                : 0.7;
             vertical-alignment: center;
         }
+
         Text {
-            text: item.name;
-            color: item.selected ? Theme.on-secondary-container : Theme.on-surface;
-            font-size: Theme.text-body-small;
-            font-weight: item.selected ? 600 : 400;
+            text: root.item.name;
+            color: root.row-foreground;
+            font-size: Theme.text-2xs;
+            font-weight: 400;
             horizontal-stretch: 1;
             vertical-alignment: center;
             overflow: elide;
         }
 
         Rectangle {
-            width: 24px;
-            height: 24px;
-            border-radius: 12px;
-            background: eye-ta.has-hover ? Theme.hover-layer : transparent;
+            width: 16px;
+            height: 16px;
+            border-radius: Theme.radius-sm;
+            background: eye-ta.has-hover ? (root.selected-focused ? Theme.color-on-accent.with-alpha(0.16) : Theme.color-hover) : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
-            accessible-label: item.visible ? "Hide layer" : "Show layer";
+            accessible-label: root.item.visible ? I18n.t("Hide layer") : I18n.t("Show layer");
             accessible-action-default => { root.toggle-visible(); }
+
             Icon {
-                name: IconName.Eye;
-                icon-size: 13px;
-                colorize: item.visible ? Theme.on-surface-variant : Theme.outline;
-                opacity: item.visible ? 0.9 : 0.35;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: root.item.visible ? IconName.Eye : IconName.Eye;
+                icon-size: Theme.icon-xs;
+                colorize: root.row-foreground;
+                opacity: root.item.visible ? 0.75 : 0.35;
             }
             eye-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.toggle-visible(); }
+                Tooltip { Tip { text: root.item.visible ? I18n.t("Hide layer") : I18n.t("Show layer"); } }
             }
         }
+
         Rectangle {
-            width: 24px;
-            height: 24px;
-            border-radius: 12px;
-            background: lock-ta.has-hover ? Theme.hover-layer : transparent;
+            width: 16px;
+            height: 16px;
+            border-radius: Theme.radius-sm;
+            background: lock-ta.has-hover ? (root.selected-focused ? Theme.color-on-accent.with-alpha(0.16) : Theme.color-hover) : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
-            accessible-label: item.locked ? "Unlock layer" : "Lock layer";
+            accessible-label: root.item.locked ? I18n.t("Unlock layer") : I18n.t("Lock layer");
             accessible-action-default => { root.toggle-locked(); }
+
             Icon {
-                name: IconName.Lock;
-                icon-size: 13px;
-                colorize: item.locked ? Theme.primary : Theme.on-surface-variant;
-                opacity: item.locked ? 1.0 : 0.25;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: root.item.locked ? IconName.Lock : IconName.LockOpen;
+                icon-size: Theme.icon-xs;
+                colorize: root.row-foreground;
+                opacity: root.item.locked ? 1.0 : 0.45;
             }
             lock-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.toggle-locked(); }
+                Tooltip { Tip { text: root.item.locked ? I18n.t("Unlock layer") : I18n.t("Lock layer"); } }
             }
         }
     }
@@ -119,10 +341,174 @@ component LayerRow inherits Rectangle {
     row-ta := TouchArea {
         x: 0;
         y: 0;
-        width: root.width - 56px;
+        width: root.width - 34px;
         height: 100%;
         mouse-cursor: pointer;
-        clicked => { root.selected(); }
+        clicked => { root.activated(); }
+    }
+}
+
+component PageRow inherits Rectangle {
+    in property <PageItem> item;
+    callback activated();
+    callback rename-requested();
+    callback delete-requested();
+
+    property <bool> show-actions: row-ta.has-hover;
+
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: root.item.active || row-ta.has-hover ? Theme.color-hover : transparent;
+    animate background { duration: Theme.motion-colors; }
+
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.name;
+    accessible-action-default => { root.activated(); }
+
+    HorizontalLayout {
+        height: 24px;
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Icon {
+            name: IconName.FileText;
+            icon-size: 12px;
+            opacity: 0.7;
+            colorize: root.item.active ? Theme.color-surface : Theme.color-muted;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.item.name;
+            font-size: Theme.text-2xs;
+            color: root.item.active || row-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: Theme.radius-sm;
+            background: rename-ta.has-hover ? Theme.color-panel-field : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
+            accessible-role: AccessibleRole.button;
+            accessible-label: I18n.t("Rename page");
+            accessible-action-default => { root.rename-requested(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.Pencil;
+                icon-size: 12px;
+                colorize: Theme.color-muted;
+            }
+            rename-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.rename-requested(); }
+                Tooltip { Tip { text: I18n.t("Rename page"); } }
+            }
+        }
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: Theme.radius-sm;
+            background: delete-ta.has-hover ? Theme.color-panel-field : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
+            accessible-role: AccessibleRole.button;
+            accessible-label: I18n.t("Delete page");
+            accessible-action-default => { root.delete-requested(); }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.Trash2;
+                icon-size: 12px;
+                colorize: Theme.color-muted;
+            }
+            delete-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.delete-requested(); }
+                Tooltip { Tip { text: I18n.t("Delete page"); } }
+            }
+        }
+    }
+
+    row-ta := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width - 34px;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+}
+
+component ToolbarTool inherits Rectangle {
+    in property <IconName> icon;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> flyout: false;
+    callback clicked();
+    callback flyout-clicked();
+
+    width: root.flyout ? 44px : 32px;
+    height: 32px;
+    background: transparent;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: Theme.radius-lg;
+        background: root.active ? Theme.color-accent
+            : button-ta.has-hover ? Theme.color-hover
+            : transparent;
+        accessible-role: AccessibleRole.button;
+        accessible-label: root.label;
+        accessible-action-default => { root.clicked(); }
+        animate background { duration: Theme.motion-colors; }
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            icon-size: Theme.icon-md;
+            colorize: root.active ? Theme.color-on-accent
+                : button-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+        }
+
+        button-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+            Tooltip { Tip { text: root.label; } }
+        }
+    }
+
+    if root.flyout : Rectangle {
+        x: 32px;
+        y: 0;
+        width: 12px;
+        height: 32px;
+        border-radius: Theme.radius-lg;
+        background: flyout-ta.has-hover ? Theme.color-hover : transparent;
+        accessible-role: AccessibleRole.button;
+        accessible-label: I18n.tf("More {0} tools", root.label);
+        accessible-action-default => { root.flyout-clicked(); }
+        animate background { duration: Theme.motion-colors; }
+
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            name: IconName.ChevronDown;
+            icon-size: Theme.icon-2xs;
+            colorize: flyout-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+        }
+        flyout-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.flyout-clicked(); }
+            Tooltip { Tip { text: I18n.tf("More {0} tools", root.label); } }
+        }
     }
 }
 
@@ -130,48 +516,103 @@ component ChatRow inherits Rectangle {
     in property <int> role: 0;
     in property <string> message-text: "";
 
-    height: max(28px, message-layout.preferred-height + 12px);
+    property <bool> is-user: root.role == 0;
+    property <bool> is-assistant: root.role == 1 || root.role == 2;
+    property <bool> is-error: root.role == 4;
+    property <bool> is-tool: root.role == 3;
+    property <string> content: root.message-text;
+
+    height: bubble-layout.preferred-height + 8px;
+    background: transparent;
 
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        spacing: 8px;
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        alignment: root.is-user ? end : start;
 
-        Rectangle {
-            width: 4px;
-            height: 100%;
-            border-radius: 2px;
-            background: root.role == 0 ? Theme.primary
-                : root.role == 2 ? Theme.outline
-                : root.role == 3 ? Theme.tertiary
-                : root.role == 4 ? Theme.error
-                : root.role == 5 ? Theme.outline-variant
-                : Theme.secondary;
-        }
+        bubble-layout := VerticalLayout {
+            spacing: 0px;
 
-        message-layout := VerticalLayout {
-            spacing: 2px;
-            horizontal-stretch: 1;
+            if root.is-error : Rectangle {
+                width: 224px;
+                height: error-text.preferred-height + 16px;
+                border-radius: Theme.radius-lg;
+                background: Theme.color-error-bg;
+                border-width: 1px;
+                border-color: Theme.color-error-border;
 
-            Text {
-                text: root.role == 0 ? "You"
-                    : root.role == 2 ? "Thinking"
-                    : root.role == 3 ? "Tool"
-                    : root.role == 4 ? "Error"
-                    : root.role == 5 ? "Info"
-                    : "Assistant";
-                color: root.role == 4 ? Theme.error : Theme.on-surface-variant;
-                font-size: 10px;
-                font-weight: 700;
+                error-text := Text {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    text: root.content;
+                    color: Theme.color-error;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                }
             }
-            Text {
-                text: root.message-text;
-                color: root.role == 4 ? Theme.error : Theme.on-surface;
-                font-size: Theme.text-body-small;
+
+            if root.is-tool : Rectangle {
+                width: 224px;
+                height: tool-text.preferred-height + 16px;
+                border-radius: Theme.radius-lg;
+                background: Theme.color-canvas;
+                border-width: 1px;
+                border-color: Theme.color-border;
+
+                tool-text := Text {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    text: root.content;
+                    color: Theme.color-surface;
+                    font-size: Theme.text-2xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.is-user : Rectangle {
+                width: 224px;
+                height: user-text.preferred-height + 16px;
+                border-radius: Theme.radius-xl;
+                background: Theme.color-accent;
+
+                user-text := Text {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    text: root.content;
+                    color: Theme.color-on-accent;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.is-assistant : Rectangle {
+                width: 224px;
+                height: assistant-text.preferred-height + 16px;
+                border-radius: Theme.radius-xl;
+                background: root.role == 2 ? Theme.color-panel-field.with-alpha(0.5) : Theme.color-hover;
+
+                assistant-text := Text {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    text: root.content;
+                    color: root.role == 2 ? Theme.color-muted : Theme.color-surface;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            if root.role == 5 : Text {
+                width: 224px;
+                text: root.content;
+                color: Theme.color-muted;
+                font-size: Theme.text-2xs;
                 wrap: word-wrap;
-                horizontal-stretch: 1;
             }
         }
     }
@@ -188,90 +629,74 @@ component AiPanel inherits Rectangle {
         }
     }
 
-    height: 260px;
-    background: Theme.surface-container-lowest;
-
-    Rectangle {
-        y: 0;
-        height: 1px;
-        width: 100%;
-        background: Theme.outline-variant;
-    }
+    background: transparent;
 
     VerticalLayout {
         spacing: 0;
 
-        HorizontalLayout {
-            padding-left: 16px;
+        FlexboxLayout {
+            flex-direction: I18n.rtl ? row-reverse : row;
+            flex-wrap: no-wrap;
+            alignment: stretch;
+            height: 36px;
+            padding-left: 8px;
             padding-right: 8px;
-            padding-top: 8px;
-            padding-bottom: 4px;
-            spacing: 8px;
+            spacing: 4px;
             cross-axis-alignment: center;
 
-            Icon {
-                name: IconName.Sparkles;
-                icon-size: 16px;
-                colorize: Theme.primary;
-                vertical-alignment: center;
-            }
             Text {
-                text: "AI assistant";
-                color: Theme.on-surface;
-                font-size: Theme.text-body;
+                text: AppState.ai-connected ? I18n.t("AI") : I18n.t("AI assistant");
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
                 font-weight: 600;
+                horizontal-stretch: 1;
                 vertical-alignment: center;
+                overflow: elide;
             }
-            Rectangle {
-                width: status-text.preferred-width + 18px;
-                height: 22px;
-                border-radius: Theme.radius-full;
-                background: AppState.ai-connected ? Theme.secondary-container : Theme.surface-container-high;
-                status-text := Text {
-                    text: AppState.ai-status;
-                    color: AppState.ai-connected ? Theme.on-secondary-container : Theme.on-surface-variant;
-                    font-size: 11px;
-                    font-weight: 500;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            M3Button {
-                label: AppState.ai-connected ? "Reconnect" : "Connect";
-                variant: ButtonVariant.text;
+            if !AppState.ai-connected : AppButton {
+                label: I18n.t("Connect");
+                tone: ButtonColor.neutral;
+                variant: ButtonVariant.ghost;
+                size: ButtonSize.xs;
                 enabled: !AppState.ai-busy;
-                height: 30px;
                 clicked => { AppActions.ai-connect(); }
             }
-            M3IconButton {
-                icon: IconName.PanelBottom;
-                label: "Hide AI assistant";
-                button-size: 28px;
-                icon-size: 15px;
-                clicked => { root.closed(); }
+            AppButton {
+                label: AppState.ai-connected ? I18n.t("Reconnect") : I18n.t("Settings");
+                tone: ButtonColor.neutral;
+                variant: ButtonVariant.ghost;
+                size: ButtonSize.xs;
+                enabled: !AppState.ai-busy;
+                clicked => { AppActions.ai-connect(); }
             }
+        }
+
+        Rectangle {
+            height: 1px;
+            width: 100%;
+            background: Theme.color-border;
         }
 
         if AppState.ai-messages.length == 0 : VerticalLayout {
             vertical-stretch: 1;
             alignment: center;
-            padding-left: 24px;
-            padding-right: 24px;
-            spacing: 6px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 8px;
 
-            Text {
-                text: "Ask opencode about this design. Sending connects to the local ACP agent.";
-                color: Theme.on-surface-variant;
-                font-size: Theme.text-body-small;
-                wrap: word-wrap;
-                horizontal-alignment: center;
+            Icon {
+                name: IconName.Sparkles;
+                icon-size: 20px;
+                colorize: Theme.color-muted;
+                opacity: 0.6;
             }
             Text {
-                text: "Permission and form requests appear as native dialogs.";
-                color: Theme.on-surface-variant.with-alpha(0.75);
-                font-size: 11px;
+                text: AppState.ai-connected
+                    ? I18n.t("Ask opencode to edit this design.")
+                    : I18n.t("Connect opencode to edit the canvas with AI.");
+                color: Theme.color-muted;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
                 horizontal-alignment: center;
             }
         }
@@ -281,7 +706,7 @@ component AiPanel inherits Rectangle {
             horizontal-scrollbar-policy: always-off;
 
             VerticalLayout {
-                spacing: 2px;
+                spacing: 0px;
                 alignment: start;
                 for message in AppState.ai-messages : ChatRow {
                     role: message.role;
@@ -291,84 +716,182 @@ component AiPanel inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 6px;
-            padding-bottom: 12px;
-            spacing: 8px;
-            cross-axis-alignment: center;
+        Rectangle {
+            height: 1px;
+            width: 100%;
+            background: Theme.color-border;
+        }
 
-            M3TextField {
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 8px;
+            padding-bottom: 10px;
+
+            Rectangle {
                 horizontal-stretch: 1;
-                placeholder: "Ask opencode to edit or inspect this design…";
-                has-leading-icon: true;
-                leading-icon: IconName.MessageSquare;
-                enabled: !AppState.ai-busy;
-                field-height: 38px;
-                text <=> root.draft;
-                accepted(text) => {
-                    root.draft = text;
-                    root.send-current();
+                height: composer-layout.preferred-height;
+                border-radius: Theme.radius-xl;
+                background: Theme.color-input;
+                border-width: 1px;
+                border-color: composer-input.has-focus ? Theme.color-panel-focus : Theme.color-border;
+                drop-shadow-color: Theme.composer-shadow-color;
+                drop-shadow-offset-y: Theme.composer-shadow-y;
+                drop-shadow-blur: Theme.composer-shadow-blur;
+
+                composer-layout := VerticalLayout {
+                spacing: 0px;
+
+                Rectangle {
+                    height: 48px;
+                    background: transparent;
+
+                    composer-input := TextInput {
+                        x: 12px;
+                        y: 10px;
+                        width: parent.width - 24px;
+                        height: parent.height - 14px;
+                        text <=> root.draft;
+                        enabled: !AppState.ai-busy;
+                        single-line: false;
+                        wrap: TextWrap.word-wrap;
+                        color: Theme.color-surface;
+                        font-size: Theme.text-xs;
+                        vertical-alignment: top;
+                        selection-background-color: Theme.color-accent.with-alpha(0.3);
+                        selection-foreground-color: Theme.color-surface;
+                        edited => { root.draft = self.text; }
+                        accepted => {
+                            root.draft = self.text;
+                            root.send-current();
+                        }
+                        changed has-focus => {
+                            if (self.has-focus) {
+                                UiFocus.text-input-focus-count += 1;
+                            } else if (UiFocus.text-input-focus-count > 0) {
+                                UiFocus.text-input-focus-count -= 1;
+                            }
+                        }
+                    }
+
+                    if root.draft.is-empty : Text {
+                        x: 12px;
+                        y: 10px;
+                        width: parent.width - 24px;
+                        text: I18n.t("Ask opencode…");
+                        color: Theme.color-muted;
+                        font-size: Theme.text-xs;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 28px;
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    padding-bottom: 6px;
+                    spacing: 4px;
+                    cross-axis-alignment: center;
+
+                    IconButton {
+                        icon: IconName.ImagePlus;
+                        label: I18n.t("Attach images");
+                        size: IconButtonSize.sm;
+                        enabled: false;
+                    }
+                    IconButton {
+                        icon: IconName.MousePointer2;
+                        label: I18n.t("Mention selection");
+                        size: IconButtonSize.sm;
+                        enabled: false;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    if AppState.ai-busy : AppButton {
+                        label: I18n.t("Stop");
+                        tone: ButtonColor.neutral;
+                        variant: ButtonVariant.outline;
+                        size: ButtonSize.sm;
+                        has-icon: true;
+                        icon: IconName.Square;
+                        clicked => { AppActions.ai-stop(); }
+                    }
+                    IconButton {
+                        icon: IconName.Send;
+                        label: I18n.t("Send message");
+                        size: IconButtonSize.sm;
+                        selected: root.draft != "" && !AppState.ai-busy;
+                        filled: root.draft != "" && !AppState.ai-busy;
+                        enabled: !AppState.ai-busy && root.draft != "";
+                        clicked => { root.send-current(); }
+                    }
                 }
             }
-            if AppState.ai-busy : M3Button {
-                label: "Stop";
-                variant: ButtonVariant.outlined;
-                destructive: true;
-                clicked => { AppActions.ai-stop(); }
-            }
-            M3IconButton {
-                icon: IconName.Send;
-                label: "Send message";
-                variant: IconButtonVariant.filled;
-                enabled: !AppState.ai-busy && root.draft != "";
-                button-size: 38px;
-                icon-size: 17px;
-                clicked => { root.send-current(); }
             }
         }
     }
 }
 
-// Editor shell around the live canvas: Material top bar with tools/history/save/zoom, Layers and
-// Design inspector panels, AI assistant transcript, and native ACP question dialogs in the window.
 export component EditorView inherits Rectangle {
     property <int> left-tab: 0;
     property <int> right-tab: 0;
-    property <bool> ai-panel-open: true;
+    property <float> left-fraction: 0.18;
+    property <float> right-width-px: 256;
+    property <float> pages-ratio: 0.30;
+    property <bool> tree-focused: false;
+    property <bool> header-menu-open: false;
+    property <bool> zoom-menu-open: false;
     property <bool> page-rename-open: false;
     property <string> page-rename-id: "";
     property <string> page-rename-value: "";
+    property <bool> palette-open: AppState.command-palette-open;
+    changed palette-open => {
+        if !root.palette-open && AppState.editor-open {
+            editor-focus.focus();
+        }
+    }
+    property <bool> inline-editing: AppState.inline-edit-active;
+    changed inline-editing => {
+        if (root.inline-editing) {
+            UiFocus.text-input-focus-count += 1;
+        } else {
+            if (UiFocus.text-input-focus-count > 0) {
+                UiFocus.text-input-focus-count -= 1;
+            }
+            editor-focus.focus();
+        }
+    }
+
+    property <length> left-width: max(root.width * 0.10, min(root.width * 0.30, root.width * root.left-fraction));
+    property <length> right-width: max(root.width * 0.10, min(root.width * 0.30, root.right-width-px * 1px));
+    property <length> pages-area-height: max(72px, (root.height - 74px) * root.pages-ratio);
+
+    property <[TabItem]> left-tabs: [
+        { label: I18n.t("File"), icon: IconName.FileText, has-icon: false },
+        { label: I18n.t("Assets"), icon: IconName.Blocks, has-icon: false },
+    ];
+    property <[PanelTabItem]> right-tabs: [
+        { label: I18n.t("Design"), icon: IconName.Square, has-icon: false, show-label: true, severity: 0 },
+        { label: I18n.t("Motion"), icon: IconName.Diamond, has-icon: true, show-label: false, severity: 0 },
+        { label: I18n.t("Code"), icon: IconName.Code, has-icon: true, show-label: false, severity: 0 },
+        { label: I18n.t("AI"), icon: IconName.Sparkles, has-icon: true, show-label: false, severity: 0 },
+        { label: I18n.t("Lint"), icon: IconName.ListChecks, has-icon: true, show-label: false, severity: 0 },
+    ];
+    property <[MenuItem]> header-menu-items: [
+        { label: I18n.t("Duplicate"), icon: IconName.Copy, destructive: false, enabled: true, selected: false, shortcut: "Ctrl D", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Group"), icon: IconName.Group, destructive: false, enabled: true, selected: false, shortcut: "Ctrl G", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Ungroup"), icon: IconName.SquaresIntersect, destructive: false, enabled: true, selected: false, shortcut: "Ctrl Shift G", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Bring to front"), icon: IconName.ArrowUp, destructive: false, enabled: true, selected: false, shortcut: "Ctrl ]", has-check: false, has-icon: true, separator-before: true },
+        { label: I18n.t("Send to back"), icon: IconName.ArrowDown, destructive: false, enabled: true, selected: false, shortcut: "Ctrl [", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Delete"), icon: IconName.Trash2, destructive: true, enabled: true, selected: false, shortcut: "Del", has-check: false, has-icon: true, separator-before: true },
+    ];
 
     property <IconName> kind-icon:
         AppState.editor-kind == DocKind.board ? IconName.StickyNote
         : AppState.editor-kind == DocKind.slides ? IconName.Presentation
         : IconName.PenTool;
-    property <brush> kind-foreground:
-        AppState.editor-kind == DocKind.board ? Theme.kind-board
-        : AppState.editor-kind == DocKind.slides ? Theme.kind-slides
-        : Theme.kind-design;
-    property <brush> kind-background:
-        AppState.editor-kind == DocKind.board ? Theme.kind-board-container
-        : AppState.editor-kind == DocKind.slides ? Theme.kind-slides-container
-        : Theme.primary-container;
-    property <string> kind-label:
-        AppState.editor-kind == DocKind.board ? "Board"
-        : AppState.editor-kind == DocKind.slides ? "Slides"
-        : "Design";
 
-    property <[TabItem]> left-tabs: [
-        { label: "Layers" },
-        { label: "Assets" },
-    ];
-    property <[TabItem]> right-tabs: [
-        { label: "Design" },
-        { label: "Prototype" },
-        { label: "Variables" },
-    ];
-
-    background: Theme.surface;
+    background: Theme.color-canvas;
 
     editor-focus := FocusScope {
         x: 0;
@@ -377,6 +900,16 @@ export component EditorView inherits Rectangle {
         height: 100%;
 
         init => { editor-focus.focus(); }
+
+        capture-key-pressed(event) => {
+            if !AppState.command-palette-open
+                && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "k" || event.text == "K") {
+                AppActions.command-palette-open();
+                return accept;
+            }
+            return reject;
+        }
 
         key-pressed(event) => {
             if root.page-rename-open {
@@ -393,10 +926,21 @@ export component EditorView inherits Rectangle {
                 }
                 return reject;
             }
+            if AppState.command-palette-open {
+                if event.text == Key.Escape {
+                    AppActions.command-palette-close();
+                    return accept;
+                }
+                return reject;
+            }
             if UiFocus.text-input-focused {
                 return reject;
             }
             if event.modifiers.control || event.modifiers.meta {
+                if event.text == "k" || event.text == "K" {
+                    AppActions.command-palette-open();
+                    return accept;
+                }
                 if event.text == "s" || event.text == "S" {
                     AppActions.save-document();
                     return accept;
@@ -411,6 +955,18 @@ export component EditorView inherits Rectangle {
                 }
                 if event.text == "y" || event.text == "Y" {
                     AppActions.redo();
+                    return accept;
+                }
+                if event.text == "c" || event.text == "C" {
+                    AppActions.copy-selection();
+                    return accept;
+                }
+                if event.text == "x" || event.text == "X" {
+                    AppActions.cut-selection();
+                    return accept;
+                }
+                if event.text == "v" || event.text == "V" {
+                    AppActions.paste-clipboard();
                     return accept;
                 }
                 if event.text == "d" || event.text == "D" {
@@ -462,6 +1018,13 @@ export component EditorView inherits Rectangle {
                 }
                 return accept;
             }
+            if event.text == Key.Return {
+                if AppState.has-selection && AppState.selection-has-text {
+                    AppActions.start-inline-edit();
+                    return accept;
+                }
+                return reject;
+            }
             if event.text == Key.Backspace || event.text == Key.Delete {
                 if AppState.has-selection {
                     AppActions.delete-selection();
@@ -470,6 +1033,14 @@ export component EditorView inherits Rectangle {
             }
             if event.text == "v" || event.text == "V" {
                 AppActions.set-tool(0);
+                return accept;
+            }
+            if event.text == "k" || event.text == "K" {
+                AppActions.set-tool(1);
+                return accept;
+            }
+            if event.text == "a" || event.text == "A" {
+                AppActions.set-tool(2);
                 return accept;
             }
             if event.text == "h" || event.text == "H" {
@@ -497,7 +1068,11 @@ export component EditorView inherits Rectangle {
                 return accept;
             }
             if event.text == "s" || event.text == "S" {
-                AppActions.set-tool(10);
+                if event.modifiers.shift {
+                    AppActions.set-tool(3);
+                } else {
+                    AppActions.set-tool(10);
+                }
                 return accept;
             }
             if event.text == "p" || event.text == "P" {
@@ -531,902 +1106,1290 @@ export component EditorView inherits Rectangle {
             return reject;
         }
 
-        VerticalLayout {
+        FlexboxLayout {
+            flex-direction: I18n.rtl ? row-reverse : row;
+            flex-wrap: no-wrap;
+            alignment: stretch;
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
             spacing: 0;
 
-            // ======================= Top bar =======================
             Rectangle {
-                height: 56px;
-                background: Theme.surface-container-low;
+                width: root.left-width;
+                height: 100%;
+                background: Theme.color-panel;
 
                 VerticalLayout {
                     spacing: 0;
 
-                    HorizontalLayout {
-                        height: 55px;
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 6px;
-                        cross-axis-alignment: center;
+                    Rectangle {
+                        height: 37px;
+                        background: transparent;
 
-                        M3IconButton {
-                            icon: IconName.ArrowLeft;
-                            label: "Back to library";
-                            clicked => { AppActions.close-editor(); }
-                        }
+                        FlexboxLayout {
+                            flex-direction: I18n.rtl ? row-reverse : row;
+                            flex-wrap: no-wrap;
+                            alignment: stretch;
+                            height: 36px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 8px;
+                            cross-axis-alignment: center;
 
-                        Rectangle {
-                            width: 1px;
-                            height: 24px;
-                            background: Theme.outline-variant;
-                        }
-
-                        Rectangle {
-                            width: 32px;
-                            height: 32px;
-                            border-radius: Theme.radius-sm;
-                            background: root.kind-background;
-                            Icon {
-                                name: root.kind-icon;
-                                icon-size: 17px;
-                                colorize: root.kind-foreground;
+                            Image {
+                                source: @image-url("assets/brand-mark.svg");
+                                width: 24px;
+                                height: 24px;
                             }
-                        }
-
-                        VerticalLayout {
-                            spacing: 0px;
-                            max-width: 190px;
-                            alignment: center;
                             Text {
                                 text: AppState.editor-design-name;
-                                color: Theme.on-surface;
-                                font-size: Theme.text-body;
-                                font-weight: 600;
+                                color: Theme.color-surface;
+                                font-size: Theme.text-xs;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
                                 overflow: elide;
                             }
-                            Text {
-                                text: "\{root.kind-label} · \{AppState.editor-project-name} · \{AppState.editor-dirty ? "Unsaved" : "Saved"}";
-                                color: AppState.editor-dirty ? Theme.tertiary : Theme.on-surface-variant;
-                                font-size: 11px;
-                                overflow: elide;
+                            IconButton {
+                                icon: IconName.Settings;
+                                label: I18n.t("Settings");
+                                size: IconButtonSize.xs;
                             }
-                        }
-
-                        Rectangle { horizontal-stretch: 1; }
-
-                        // Primary tool strip (indices into `Tool::ALL`).
-                        Rectangle {
-                            height: 40px;
-                            border-radius: Theme.radius-md;
-                            background: Theme.surface-container;
-                            border-width: 1px;
-                            border-color: Theme.outline-variant;
-
-                            HorizontalLayout {
-                                padding: 3px;
-                                spacing: 1px;
-                                alignment: center;
-
-                                M3IconButton { icon: IconName.MousePointer2; label: "Select tool (V)"; selected: AppState.active-tool == 0; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(0); } }
-                                M3IconButton { icon: IconName.Frame; label: "Frame tool (F)"; selected: AppState.active-tool == 2; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(2); } }
-                                M3IconButton { icon: IconName.Square; label: "Rectangle tool (R)"; selected: AppState.active-tool == 4; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(4); } }
-                                M3IconButton { icon: IconName.Square; label: "Ellipse tool (O)"; selected: AppState.active-tool == 5; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(5); } }
-                                M3IconButton { icon: IconName.Type; label: "Text tool (T)"; selected: AppState.active-tool == 9; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(9); } }
-                                M3IconButton { icon: IconName.StickyNote; label: "Sticky note tool (S)"; selected: AppState.active-tool == 10; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(10); } }
-                                M3IconButton { icon: IconName.PenTool; label: "Line tool (L)"; selected: AppState.active-tool == 6; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(6); } }
-                                M3IconButton { icon: IconName.MousePointer2; label: "Hand tool (H)"; selected: AppState.active-tool == 16; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(16); } }
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom tool (Z)"; selected: AppState.active-tool == 19; button-size: 30px; icon-size: 16px; clicked => { AppActions.set-tool(19); } }
+                            IconButton {
+                                icon: IconName.Sidebar;
+                                label: I18n.t("Toggle UI");
+                                size: IconButtonSize.xs;
                             }
-                        }
-
-                        Rectangle { horizontal-stretch: 1; }
-
-                        M3IconButton {
-                            icon: IconName.Undo2;
-                            label: "Undo (Ctrl+Z)";
-                            enabled: AppState.can-undo;
-                            button-size: 32px;
-                            icon-size: 17px;
-                            clicked => { AppActions.undo(); }
-                        }
-                        M3IconButton {
-                            icon: IconName.Redo2;
-                            label: "Redo (Ctrl+Shift+Z)";
-                            enabled: AppState.can-redo;
-                            button-size: 32px;
-                            icon-size: 17px;
-                            clicked => { AppActions.redo(); }
-                        }
-                        M3IconButton {
-                            icon: IconName.Check;
-                            label: "Save design (Ctrl+S)";
-                            selected: AppState.editor-dirty;
-                            variant: AppState.editor-dirty ? IconButtonVariant.tonal : IconButtonVariant.standard;
-                            button-size: 32px;
-                            icon-size: 17px;
-                            clicked => { AppActions.save-document(); }
                         }
 
                         Rectangle {
-                            height: 32px;
-                            width: zoom-chip.preferred-width;
-                            border-radius: Theme.radius-sm;
-                            background: Theme.surface-container;
-                            zoom-chip := HorizontalLayout {
-                                padding-left: 4px;
-                                padding-right: 4px;
-                                spacing: 0px;
-                                alignment: center;
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom out (-)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-out(); } }
-                                Text {
-                                    text: AppState.editor-zoom-label;
-                                    color: Theme.on-surface;
-                                    font-size: Theme.text-caption;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                    min-width: 42px;
-                                    horizontal-alignment: center;
-                                }
-                                M3IconButton { icon: IconName.ZoomIn; label: "Zoom in (+)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.zoom-in(); } }
-                                M3IconButton { icon: IconName.Frame; label: "Fit to page (0)"; button-size: 26px; icon-size: 14px; clicked => { AppActions.fit-view(); } }
-                            }
-                        }
-
-                        M3IconButton {
-                            icon: IconName.Sparkles;
-                            label: root.ai-panel-open ? "Hide AI assistant" : "Show AI assistant";
-                            selected: root.ai-panel-open;
-                            clicked => { root.ai-panel-open = !root.ai-panel-open; }
+                            y: parent.height - 1px;
+                            width: 100%;
+                            height: 1px;
+                            background: Theme.color-border;
                         }
                     }
 
                     Rectangle {
-                        height: 1px;
-                        width: 100%;
-                        background: Theme.outline-variant;
+                        height: 37px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            height: 36px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+
+                            SegmentedControl {
+                                horizontal-stretch: 1;
+                                options: root.left-tabs;
+                                current: root.left-tab;
+                                size: SegmentedSize.md;
+                                selected(index) => { root.left-tab = index; }
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: 100%;
+                            height: 1px;
+                            background: Theme.color-border;
+                        }
+                    }
+
+                    if root.left-tab == 0 : Rectangle {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        background: transparent;
+
+                        VerticalLayout {
+                            spacing: 0;
+
+                            Rectangle {
+                                height: root.pages-area-height;
+                                background: transparent;
+
+                                VerticalLayout {
+                                    spacing: 0;
+
+                                    FlexboxLayout {
+                                        flex-direction: I18n.rtl ? row-reverse : row;
+                                        flex-wrap: no-wrap;
+                                        alignment: stretch;
+                                        height: 36px;
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 2px;
+                                        cross-axis-alignment: center;
+
+                                        Text {
+                                            text: I18n.t("Pages");
+                                            color: Theme.color-surface;
+                                            font-size: Theme.text-2xs;
+                                            font-weight: 600;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        IconButton {
+                                            icon: IconName.Plus;
+                                            label: I18n.t("Add page");
+                                            size: IconButtonSize.xs;
+                                            clicked => { AppActions.add-page(); }
+                                        }
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1;
+                                        horizontal-scrollbar-policy: always-off;
+
+                                        VerticalLayout {
+                                            padding-left: 4px;
+                                            padding-right: 4px;
+                                            padding-bottom: 4px;
+                                            spacing: 0px;
+                                            alignment: start;
+
+                                            for page in AppState.pages : PageRow {
+                                                item: page;
+                                                horizontal-stretch: 1;
+                                                activated => {
+                                                    AppActions.switch-page(page.id);
+                                                }
+                                                rename-requested => {
+                                                    root.page-rename-id = page.id;
+                                                    root.page-rename-value = page.name;
+                                                    root.page-rename-open = true;
+                                                }
+                                                delete-requested => { AppActions.delete-page(page.id); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                vertical-stretch: 1;
+                                background: transparent;
+
+                                VerticalLayout {
+                                    spacing: 0;
+
+                                    HorizontalLayout {
+                                        height: 29px;
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        padding-top: 8px;
+                                        padding-bottom: 8px;
+                                        cross-axis-alignment: center;
+
+                                        Text {
+                                            text: I18n.t("Layers");
+                                            color: Theme.color-surface;
+                                            font-size: Theme.text-2xs;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    ScrollView {
+                                        vertical-stretch: 1;
+                                        horizontal-scrollbar-policy: always-off;
+
+                                        VerticalLayout {
+                                            spacing: 0px;
+                                            alignment: start;
+
+                                            for layer in AppState.layers : Rectangle {
+                                                visible: !layer.is-page;
+                                                height: layer.is-page ? 0px : 24px;
+                                                background: transparent;
+
+                                                if !layer.is-page : LayerRow {
+                                                    item: layer;
+                                                    focused: root.tree-focused;
+                                                    horizontal-stretch: 1;
+                                                    activated => {
+                                                        root.tree-focused = true;
+                                                        AppActions.select-layer(layer.id);
+                                                    }
+                                                    toggle-visible => { AppActions.toggle-layer-visible(layer.id); }
+                                                    toggle-locked => { AppActions.toggle-layer-locked(layer.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.left-tab == 1 : VerticalLayout {
+                        alignment: center;
+                        padding: 20px;
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        Icon {
+                            name: IconName.Blocks;
+                            icon-size: 24px;
+                            colorize: Theme.color-muted;
+                        }
+                        Text {
+                            text: I18n.t("Assets");
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: I18n.t("Components, styles, and images from this document will appear here.");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-2xs;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }
 
-            // ======================= Body =======================
-            HorizontalLayout {
-                spacing: 0;
-                vertical-stretch: 1;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 100%;
+                background: Theme.color-canvas;
                 max-width: 100000px;
+                max-height: 100000px;
 
-                // -------- Left panel: Layers / Assets --------
-                Rectangle {
-                    width: 248px;
-                    background: Theme.surface-container-low;
-
-                    VerticalLayout {
-                        spacing: 0;
-
-                        M3Tabs {
-                            tabs: root.left-tabs;
-                            current: root.left-tab;
-                            selected(index) => { root.left-tab = index; }
-                        }
-
-                        if root.left-tab == 0 : VerticalLayout {
-                            padding: 12px;
-                            spacing: 8px;
-                            horizontal-stretch: 1;
-                            alignment: start;
-
-                            HorizontalLayout {
-                                spacing: 4px;
-                                cross-axis-alignment: center;
-                                Text {
-                                    text: "PAGES";
-                                    color: Theme.on-surface-variant;
-                                    font-size: Theme.text-overline;
-                                    font-weight: 700;
-                                    letter-spacing: 0.8px;
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
-                                }
-                                M3IconButton {
-                                    icon: IconName.Plus;
-                                    label: "Add page";
-                                    button-size: 26px;
-                                    icon-size: 14px;
-                                    clicked => { AppActions.add-page(); }
-                                }
-                            }
-
-                            for page in AppState.pages : M3ListItem {
-                                title: page.name;
-                                icon: IconName.FileText;
-                                active: page.active;
-                                item-height: 32px;
-                                horizontal-stretch: 1;
-                                has-trailing: true;
-                                trailing-icon: IconName.Pencil;
-                                trailing-label: "Rename page";
-                                has-secondary-trailing: true;
-                                secondary-trailing-icon: IconName.Trash2;
-                                secondary-trailing-label: "Delete page";
-                                clicked => { AppActions.switch-page(page.id); }
-                                trailing-clicked => {
-                                    root.page-rename-id = page.id;
-                                    root.page-rename-value = page.name;
-                                    root.page-rename-open = true;
-                                }
-                                secondary-trailing-clicked => { AppActions.delete-page(page.id); }
-                            }
-
-                            Rectangle {
-                                height: 1px;
-                                background: Theme.outline-variant;
-                            }
-
-                            Text {
-                                text: "LAYERS";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-overline;
-                                font-weight: 700;
-                                letter-spacing: 0.8px;
-                            }
-
-                            if AppState.layers.length == 0 : Text {
-                                text: "No layers yet.";
-                                color: Theme.on-surface-variant;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-
-                            for layer in AppState.layers : LayerRow {
-                                item: layer;
-                                horizontal-stretch: 1;
-                                selected => { AppActions.select-layer(layer.id); }
-                                toggle-visible => { AppActions.toggle-layer-visible(layer.id); }
-                                toggle-locked => { AppActions.toggle-layer-locked(layer.id); }
-                            }
-                        }
-                        if root.left-tab == 1 : VerticalLayout {
-                            alignment: center;
-                            padding: 24px;
-                            spacing: 10px;
-                            horizontal-stretch: 1;
-                            vertical-stretch: 1;
-
-                            Icon {
-                                name: IconName.Blocks;
-                                icon-size: 30px;
-                                colorize: Theme.on-surface-variant;
-                            }
-                            Text {
-                                text: "Assets";
-                                color: Theme.on-surface;
-                                font-size: Theme.text-title;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: "Components, styles, and images from this document will appear here.";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-caption;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        x: parent.width - 1px;
-                        y: 0;
-                        width: 1px;
-                        height: 100%;
-                        background: Theme.outline-variant;
-                    }
-                }
-
-                // -------- Center: canvas slot + AI panel --------
                 VerticalLayout {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
-                    max-width: 100000px;
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
                     spacing: 0;
 
-                    CanvasView {
-                        horizontal-stretch: 1;
-                        vertical-stretch: 1;
-                        max-width: 100000px;
-                        ready: AppState.canvas-ready;
-                        canvas-image: AppState.canvas-image;
-                        kind: AppState.editor-kind;
-                        document-name: AppState.editor-design-name;
-                        page-label: AppState.editor-page-label;
-                        zoom-label: AppState.editor-zoom-label;
-                        cursor-mode: AppState.canvas-cursor-mode;
-                        tool-hint: AppState.tool-hint;
-                        selection-active: AppState.selection-overlay-active;
-                        selection-x: AppState.selection-overlay-x;
-                        selection-y: AppState.selection-overlay-y;
-                        selection-w: AppState.selection-overlay-w;
-                        selection-h: AppState.selection-overlay-h;
-                        selection-rotation: AppState.selection-overlay-rotation;
-                        marquee-active: AppState.marquee-active;
-                        marquee-x: AppState.marquee-x;
-                        marquee-y: AppState.marquee-y;
-                        marquee-w: AppState.marquee-w;
-                        marquee-h: AppState.marquee-h;
-                        resized(width, height) => { AppActions.canvas-resized(width, height); }
-                        canvas-pressed(x, y, button) => {
-                            editor-focus.focus();
-                            AppActions.canvas-pressed(x, y, button);
-                        }
-                        canvas-dragged(x, y) => { AppActions.canvas-dragged(x, y); }
-                        canvas-released(x, y, button) => { AppActions.canvas-released(x, y, button); }
-                        canvas-scrolled(x, y, dx, dy) => { AppActions.canvas-scrolled(x, y, dx, dy); }
+                    CanvasRuler {
+                        horizontal: true;
+                        width: 100%;
+                        height: 20px;
+                        ticks: AppState.ruler-ticks-x;
                     }
 
-                    if root.ai-panel-open : AiPanel {
-                        max-width: 100000px;
-                        closed => { root.ai-panel-open = false; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+                        spacing: 0;
+
+                        CanvasRuler {
+                            horizontal: false;
+                            width: 20px;
+                            height: 100%;
+                            ticks: AppState.ruler-ticks-y;
+                        }
+
+                        CanvasView {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            ready: AppState.canvas-ready;
+                            canvas-image: AppState.canvas-image;
+                            kind: AppState.editor-kind;
+                            document-name: AppState.editor-design-name;
+                            page-label: AppState.editor-page-label;
+                            zoom-label: AppState.editor-zoom-label;
+                            cursor-mode: AppState.canvas-cursor-mode;
+                            tool-hint: AppState.tool-hint;
+                            selection-active: AppState.selection-overlay-active;
+                            selection-x: AppState.selection-overlay-x;
+                            selection-y: AppState.selection-overlay-y;
+                            selection-w: AppState.selection-overlay-w;
+                            selection-h: AppState.selection-overlay-h;
+                            selection-rotation: AppState.selection-overlay-rotation;
+                            marquee-active: AppState.marquee-active;
+                            marquee-x: AppState.marquee-x;
+                            marquee-y: AppState.marquee-y;
+                            marquee-w: AppState.marquee-w;
+                            marquee-h: AppState.marquee-h;
+                            resized(width, height) => { AppActions.canvas-resized(width, height); }
+                            canvas-pressed(x, y, button) => {
+                                root.tree-focused = false;
+                                editor-focus.focus();
+                                AppActions.canvas-pressed(x, y, button);
+                            }
+                            canvas-double-clicked(x, y) => { AppActions.canvas-double-clicked(x, y); }
+                            canvas-dragged(x, y) => { AppActions.canvas-dragged(x, y); }
+                            canvas-released(x, y, button) => { AppActions.canvas-released(x, y, button); }
+                            canvas-scrolled(x, y, dx, dy) => { AppActions.canvas-scrolled(x, y, dx, dy); }
+                            canvas-hovered(x, y, shift) => { AppActions.canvas-hovered(x, y, shift); }
+                        }
                     }
                 }
 
-                // -------- Right panel: Design inspector --------
                 Rectangle {
-                    width: 288px;
-                    background: Theme.surface-container-low;
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height - 16px;
+                    width: min(toolbar-layout.preferred-width, parent.width - 48px);
+                    height: 40px;
+                    border-radius: Theme.radius-xl;
+                    background: Theme.color-panel;
+                    drop-shadow-color: Theme.bar-shadow-color;
+                    drop-shadow-offset-y: Theme.bar-shadow-y;
+                    drop-shadow-blur: Theme.bar-shadow-blur;
 
-                    VerticalLayout {
-                        spacing: 0;
+                    toolbar-layout := HorizontalLayout {
+                        padding: 4px;
+                        spacing: 2px;
+                        cross-axis-alignment: center;
 
-                        M3Tabs {
-                            tabs: root.right-tabs;
-                            current: root.right-tab;
-                            selected(index) => { root.right-tab = index; }
+                        ToolbarTool {
+                            icon: IconName.MousePointer2;
+                            label: I18n.t("Move");
+                            active: AppState.active-tool == 0;
+                            flyout: true;
+                            clicked => { AppActions.set-tool(0); }
+                            flyout-clicked => { AppActions.set-tool(1); }
                         }
-
-                        if root.right-tab == 0 && !AppState.has-selection : VerticalLayout {
-                            alignment: center;
-                            padding: 24px;
-                            spacing: 10px;
-                            horizontal-stretch: 1;
-                            vertical-stretch: 1;
-
-                            Icon {
-                                name: IconName.MousePointer2;
-                                icon-size: 28px;
-                                colorize: Theme.on-surface-variant;
-                            }
-                            Text {
-                                text: "Nothing selected";
-                                color: Theme.on-surface;
-                                font-size: Theme.text-title;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: "Select a layer on the canvas or in the Layers panel to edit its properties.";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-caption;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
+                        ToolbarTool {
+                            icon: IconName.Frame;
+                            label: I18n.t("Frame");
+                            active: AppState.active-tool == 2;
+                            flyout: true;
+                            clicked => { AppActions.set-tool(2); }
+                            flyout-clicked => { AppActions.set-tool(3); }
                         }
-
-                        if root.right-tab == 0 && AppState.has-selection : ScrollView {
-                            vertical-stretch: 1;
-                            horizontal-scrollbar-policy: always-off;
-
-                            VerticalLayout {
-                                padding: 12px;
-                                spacing: 12px;
-                                alignment: start;
-
-                                InspectorSection {
-                                    title: "Layer";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        Text {
-                                            text: AppState.selection-kind-label;
-                                            color: Theme.on-surface-variant;
-                                            font-size: Theme.text-caption;
-                                            font-weight: 600;
-                                        }
-                                        M3TextField {
-                                            placeholder: "Layer name";
-                                            text <=> AppState.selection-name-edit;
-                                            clearable: false;
-                                            field-height: 34px;
-                                            accepted(text) => { AppActions.rename-selected(text); }
-                                        }
-                                    }
-                                }
-
-                                InspectorSection {
-                                    title: "Position & size";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3TextField { horizontal-stretch: 1; placeholder: "X"; text <=> AppState.selection-x-edit; clearable: false; field-height: 34px; accepted(text) => { AppActions.set-selected-position(text, AppState.selection-y-edit); } }
-                                            M3TextField { horizontal-stretch: 1; placeholder: "Y"; text <=> AppState.selection-y-edit; clearable: false; field-height: 34px; accepted(text) => { AppActions.set-selected-position(AppState.selection-x-edit, text); } }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3TextField { horizontal-stretch: 1; placeholder: "W"; text <=> AppState.selection-w-edit; clearable: false; field-height: 34px; accepted(text) => { AppActions.set-selected-size(text, AppState.selection-h-edit); } }
-                                            M3TextField { horizontal-stretch: 1; placeholder: "H"; text <=> AppState.selection-h-edit; clearable: false; field-height: 34px; accepted(text) => { AppActions.set-selected-size(AppState.selection-w-edit, text); } }
-                                        }
-                                    }
-                                }
-
-                                InspectorSection {
-                                    title: "Appearance";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        M3TextField {
-                                            placeholder: "Opacity %";
-                                            text <=> AppState.selection-opacity-edit;
-                                            clearable: false;
-                                            field-height: 34px;
-                                            accepted(text) => { AppActions.set-selected-opacity(text); }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Rotation °";
-                                                text <=> AppState.selection-rotation-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-rotation(text); }
-                                            }
-                                            if AppState.selection-supports-radius : M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Corner radius";
-                                                text <=> AppState.selection-corner-radius-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-corner-radius(text); }
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3Button {
-                                                label: AppState.selection-visible ? "Visible" : "Hidden";
-                                                variant: AppState.selection-visible ? ButtonVariant.tonal : ButtonVariant.outlined;
-                                                has-icon: true;
-                                                icon: IconName.Eye;
-                                                height: 34px;
-                                                horizontal-stretch: 1;
-                                                clicked => { AppActions.toggle-selected-visible(); }
-                                            }
-                                            M3Button {
-                                                label: AppState.selection-locked ? "Locked" : "Unlocked";
-                                                variant: AppState.selection-locked ? ButtonVariant.tonal : ButtonVariant.outlined;
-                                                has-icon: true;
-                                                icon: IconName.Lock;
-                                                height: 34px;
-                                                horizontal-stretch: 1;
-                                                clicked => { AppActions.toggle-selected-locked(); }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                InspectorSection {
-                                    title: "Fill";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        HorizontalLayout {
-                                            spacing: 4px;
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "Solid";
-                                                selected: AppState.selection-fill-kind == FillKind.solid;
-                                                clicked => { AppActions.set-selected-fill-kind(FillKind.solid); }
-                                            }
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "Linear";
-                                                selected: AppState.selection-fill-kind == FillKind.linear;
-                                                clicked => { AppActions.set-selected-fill-kind(FillKind.linear); }
-                                            }
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "Radial";
-                                                selected: AppState.selection-fill-kind == FillKind.radial;
-                                                clicked => { AppActions.set-selected-fill-kind(FillKind.radial); }
-                                            }
-                                        }
-                                        if AppState.selection-fill-kind == FillKind.solid : HorizontalLayout {
-                                            spacing: 8px;
-                                            cross-axis-alignment: center;
-                                            Rectangle {
-                                                width: 28px;
-                                                height: 34px;
-                                                border-radius: Theme.radius-sm;
-                                                background: AppState.selection-fill-swatch;
-                                                border-width: 1px;
-                                                border-color: Theme.outline-variant;
-                                            }
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Fill #RRGGBB";
-                                                text <=> AppState.selection-fill-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-fill(text); }
-                                            }
-                                        }
-                                        if AppState.selection-fill-kind != FillKind.solid : VerticalLayout {
-                                            spacing: 8px;
-                                            HorizontalLayout {
-                                                spacing: 6px;
-                                                cross-axis-alignment: center;
-                                                Rectangle {
-                                                    width: 24px;
-                                                    height: 34px;
-                                                    border-radius: Theme.radius-sm;
-                                                    background: AppState.selection-gradient-stop1-swatch;
-                                                    border-width: 1px;
-                                                    border-color: Theme.outline-variant;
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Stop 1 #RRGGBB";
-                                                    text <=> AppState.selection-gradient-stop1-color-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(0, text, AppState.selection-gradient-stop1-position-edit);
-                                                    }
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Pos %";
-                                                    text <=> AppState.selection-gradient-stop1-position-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(0, AppState.selection-gradient-stop1-color-edit, text);
-                                                    }
-                                                }
-                                            }
-                                            HorizontalLayout {
-                                                spacing: 6px;
-                                                cross-axis-alignment: center;
-                                                Rectangle {
-                                                    width: 24px;
-                                                    height: 34px;
-                                                    border-radius: Theme.radius-sm;
-                                                    background: AppState.selection-gradient-stop2-swatch;
-                                                    border-width: 1px;
-                                                    border-color: Theme.outline-variant;
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Stop 2 #RRGGBB";
-                                                    text <=> AppState.selection-gradient-stop2-color-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(1, text, AppState.selection-gradient-stop2-position-edit);
-                                                    }
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Pos %";
-                                                    text <=> AppState.selection-gradient-stop2-position-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(1, AppState.selection-gradient-stop2-color-edit, text);
-                                                    }
-                                                }
-                                            }
-                                            if AppState.selection-gradient-stop3-enabled : HorizontalLayout {
-                                                spacing: 6px;
-                                                cross-axis-alignment: center;
-                                                Rectangle {
-                                                    width: 24px;
-                                                    height: 34px;
-                                                    border-radius: Theme.radius-sm;
-                                                    background: AppState.selection-gradient-stop3-swatch;
-                                                    border-width: 1px;
-                                                    border-color: Theme.outline-variant;
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Stop 3 #RRGGBB";
-                                                    text <=> AppState.selection-gradient-stop3-color-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(2, text, AppState.selection-gradient-stop3-position-edit);
-                                                    }
-                                                }
-                                                M3TextField {
-                                                    horizontal-stretch: 1;
-                                                    placeholder: "Pos %";
-                                                    text <=> AppState.selection-gradient-stop3-position-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => {
-                                                        AppActions.set-selected-gradient-stop(2, AppState.selection-gradient-stop3-color-edit, text);
-                                                    }
-                                                }
-                                            }
-                                            M3Button {
-                                                label: AppState.selection-gradient-stop3-enabled ? "Remove stop 3" : "Add stop 3";
-                                                variant: ButtonVariant.outlined;
-                                                height: 30px;
-                                                clicked => {
-                                                    AppActions.set-selected-gradient-stop-enabled(2, !AppState.selection-gradient-stop3-enabled);
-                                                }
-                                            }
-                                            if AppState.selection-fill-kind == FillKind.linear : M3TextField {
-                                                placeholder: "Angle °";
-                                                text <=> AppState.selection-gradient-angle-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-gradient-angle(text); }
-                                            }
-                                            if AppState.selection-fill-kind == FillKind.radial : VerticalLayout {
-                                                spacing: 8px;
-                                                HorizontalLayout {
-                                                    spacing: 8px;
-                                                    M3TextField {
-                                                        horizontal-stretch: 1;
-                                                        placeholder: "Center X %";
-                                                        text <=> AppState.selection-gradient-center-x-edit;
-                                                        clearable: false;
-                                                        field-height: 34px;
-                                                        accepted(text) => {
-                                                            AppActions.set-selected-gradient-center(text, AppState.selection-gradient-center-y-edit);
-                                                        }
-                                                    }
-                                                    M3TextField {
-                                                        horizontal-stretch: 1;
-                                                        placeholder: "Center Y %";
-                                                        text <=> AppState.selection-gradient-center-y-edit;
-                                                        clearable: false;
-                                                        field-height: 34px;
-                                                        accepted(text) => {
-                                                            AppActions.set-selected-gradient-center(AppState.selection-gradient-center-x-edit, text);
-                                                        }
-                                                    }
-                                                }
-                                                M3TextField {
-                                                    placeholder: "Radius px";
-                                                    text <=> AppState.selection-gradient-radius-edit;
-                                                    clearable: false;
-                                                    field-height: 34px;
-                                                    accepted(text) => { AppActions.set-selected-gradient-radius(text); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                InspectorSection {
-                                    title: "Stroke";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        M3Chip {
-                                            horizontal-stretch: 1;
-                                            label: AppState.selection-stroke-enabled ? "Stroke enabled" : "Stroke off";
-                                            selected: AppState.selection-stroke-enabled;
-                                            show-check: true;
-                                            clicked => { AppActions.set-selected-stroke-enabled(!AppState.selection-stroke-enabled); }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            cross-axis-alignment: center;
-                                            Rectangle {
-                                                width: 28px;
-                                                height: 34px;
-                                                border-radius: Theme.radius-sm;
-                                                background: AppState.selection-stroke-swatch;
-                                                border-width: 1px;
-                                                border-color: Theme.outline-variant;
-                                                opacity: AppState.selection-stroke-enabled ? 1.0 : 0.4;
-                                            }
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Stroke #RRGGBB";
-                                                text <=> AppState.selection-stroke-color-edit;
-                                                clearable: false;
-                                                enabled: AppState.selection-stroke-enabled;
-                                                field-height: 34px;
-                                                accepted(text) => { AppActions.set-selected-stroke-color(text); }
-                                            }
-                                        }
-                                        M3TextField {
-                                            placeholder: "Stroke width px";
-                                            text <=> AppState.selection-stroke-width-edit;
-                                            clearable: false;
-                                            enabled: AppState.selection-stroke-enabled;
-                                            field-height: 34px;
-                                            accepted(text) => { AppActions.set-selected-stroke-width(text); }
-                                        }
-                                    }
-                                }
-
-                                if AppState.selection-has-text : InspectorSection {
-                                    title: "Text";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        M3TextField {
-                                            placeholder: "Text content";
-                                            text <=> AppState.selection-text-edit;
-                                            clearable: false;
-                                            multiline: true;
-                                            field-height: 76px;
-                                            accepted(text) => { AppActions.set-selected-text(text); }
-                                        }
-                                        M3Button {
-                                            label: "Apply text";
-                                            variant: ButtonVariant.outlined;
-                                            height: 30px;
-                                            clicked => { AppActions.set-selected-text(AppState.selection-text-edit); }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Font size";
-                                                text <=> AppState.selection-text-size-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => {
-                                                    AppActions.set-selected-text-style(text, AppState.selection-text-weight-edit);
-                                                }
-                                            }
-                                            M3TextField {
-                                                horizontal-stretch: 1;
-                                                placeholder: "Weight";
-                                                text <=> AppState.selection-text-weight-edit;
-                                                clearable: false;
-                                                field-height: 34px;
-                                                accepted(text) => {
-                                                    AppActions.set-selected-text-style(AppState.selection-text-size-edit, text);
-                                                }
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 4px;
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "400";
-                                                selected: AppState.selection-text-weight == 400;
-                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "400"); }
-                                            }
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "500";
-                                                selected: AppState.selection-text-weight == 500;
-                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "500"); }
-                                            }
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "600";
-                                                selected: AppState.selection-text-weight == 600;
-                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "600"); }
-                                            }
-                                            M3Chip {
-                                                horizontal-stretch: 1;
-                                                label: "700";
-                                                selected: AppState.selection-text-weight == 700;
-                                                clicked => { AppActions.set-selected-text-style(AppState.selection-text-size-edit, "700"); }
-                                            }
-                                        }
-                                        Text {
-                                            text: "Family: \{AppState.selection-text-family} · Align: \{AppState.selection-text-align} · Line height: \{AppState.selection-text-line-height}";
-                                            color: Theme.on-surface-variant;
-                                            font-size: Theme.text-caption;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-
-                                InspectorSection {
-                                    title: "Arrange";
-                                    VerticalLayout {
-                                        spacing: 8px;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3Button { horizontal-stretch: 1; label: "Duplicate"; variant: ButtonVariant.outlined; height: 34px; clicked => { AppActions.duplicate-selection(); } }
-                                            M3Button { horizontal-stretch: 1; label: "Delete"; variant: ButtonVariant.outlined; destructive: true; height: 34px; clicked => { AppActions.delete-selection(); } }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3Button { horizontal-stretch: 1; label: "Group"; variant: ButtonVariant.tonal; height: 34px; clicked => { AppActions.group-selection(); } }
-                                            M3Button { horizontal-stretch: 1; label: "Ungroup"; variant: ButtonVariant.outlined; height: 34px; clicked => { AppActions.ungroup-selection(); } }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            M3Button { horizontal-stretch: 1; label: "Bring to front"; variant: ButtonVariant.outlined; height: 34px; clicked => { AppActions.bring-selection-front(); } }
-                                            M3Button { horizontal-stretch: 1; label: "Send to back"; variant: ButtonVariant.outlined; height: 34px; clicked => { AppActions.send-selection-back(); } }
-                                        }
-                                    }
-                                }
-                            }
+                        ToolbarTool {
+                            icon: IconName.Square;
+                            label: I18n.t("Rectangle");
+                            active: AppState.active-tool == 4 || AppState.active-tool == 5 || AppState.active-tool == 6;
+                            flyout: true;
+                            clicked => { AppActions.set-tool(4); }
+                            flyout-clicked => { AppActions.set-tool(5); }
                         }
-                        if root.right-tab == 1 : VerticalLayout {
-                            alignment: center;
-                            padding: 24px;
-                            spacing: 10px;
-                            horizontal-stretch: 1;
-                            vertical-stretch: 1;
-
-                            Icon {
-                                name: IconName.Play;
-                                icon-size: 28px;
-                                colorize: Theme.on-surface-variant;
-                            }
-                            Text {
-                                text: "Prototype";
-                                color: Theme.on-surface;
-                                font-size: Theme.text-title;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: "Connections, flows, and presentation playback will be configured here.";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-caption;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
+                        ToolbarTool {
+                            icon: IconName.PenTool;
+                            label: I18n.t("Pen");
+                            active: AppState.active-tool == 14;
+                            flyout: true;
+                            clicked => { AppActions.set-tool(14); }
+                            flyout-clicked => { AppActions.set-tool(15); }
                         }
-                        if root.right-tab == 2 : VerticalLayout {
-                            alignment: center;
-                            padding: 24px;
-                            spacing: 10px;
-                            horizontal-stretch: 1;
-                            vertical-stretch: 1;
-
-                            Icon {
-                                name: IconName.SlidersHorizontal;
-                                icon-size: 28px;
-                                colorize: Theme.on-surface-variant;
-                            }
-                            Text {
-                                text: "Variables";
-                                color: Theme.on-surface;
-                                font-size: Theme.text-title;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: "Variable collections, modes, and token bindings will appear here.";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-caption;
-                                horizontal-alignment: center;
-                                wrap: word-wrap;
-                            }
+                        ToolbarTool {
+                            icon: IconName.Type;
+                            label: I18n.t("Text");
+                            active: AppState.active-tool == 9;
+                            clicked => { AppActions.set-tool(9); }
+                        }
+                        ToolbarTool {
+                            icon: IconName.StickyNote;
+                            label: I18n.t("Sticky note");
+                            active: AppState.active-tool == 10;
+                            clicked => { AppActions.set-tool(10); }
+                        }
+                        ToolbarTool {
+                            icon: IconName.Hand;
+                            label: I18n.t("Hand");
+                            active: AppState.active-tool == 16;
+                            clicked => { AppActions.set-tool(16); }
+                        }
+                        ToolbarTool {
+                            icon: IconName.MessageCircle;
+                            label: I18n.t("Comment");
+                            active: AppState.active-tool == 17;
+                            clicked => { AppActions.set-tool(17); }
+                        }
+                        ToolbarTool {
+                            icon: IconName.Sparkles;
+                            label: I18n.t("Insert icon");
+                            active: AppState.active-tool == 18;
+                            clicked => { AppActions.set-tool(18); }
                         }
                     }
+                }
+            }
+
+            Rectangle {
+                width: root.right-width;
+                height: 100%;
+                background: Theme.color-panel;
+
+                VerticalLayout {
+                    spacing: 0;
 
                     Rectangle {
-                        x: 0;
-                        y: 0;
-                        width: 1px;
-                        height: 100%;
-                        background: Theme.outline-variant;
+                        height: 36px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            height: 36px;
+                            padding-left: 6px;
+                            padding-right: 6px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 4px;
+                            cross-axis-alignment: center;
+
+                            Rectangle { horizontal-stretch: 1; }
+
+                            AppButton {
+                                label: I18n.t("Share");
+                                tone: ButtonColor.primary;
+                                variant: ButtonVariant.solid;
+                                size: ButtonSize.sm;
+                                has-icon: true;
+                                icon: IconName.Share;
+                            }
+                            IconButton {
+                                icon: IconName.Play;
+                                label: I18n.t("Start preview");
+                                size: IconButtonSize.xs;
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: 100%;
+                            height: 1px;
+                            background: Theme.color-border;
+                        }
                     }
+
+                    PropertiesTabs {
+                        tabs: root.right-tabs;
+                        current: root.right-tab;
+                        selected(index) => { root.right-tab = index; }
+
+                        ZoomDropdown {
+                            zoom-label: AppState.editor-zoom-label;
+                            menu-open <=> root.zoom-menu-open;
+                            zoom-in => { AppActions.zoom-in(); }
+                            zoom-out => { AppActions.zoom-out(); }
+                            fit-view => { AppActions.fit-view(); }
+                            zoom-preset(percent) => { AppActions.zoom-preset(percent); }
+                        }
+                    }
+
+                    if root.right-tab == 0 && !AppState.has-selection : ScrollView {
+                        vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
+
+                        VerticalLayout {
+                            spacing: 0px;
+                            alignment: start;
+
+                            InspectorSection { title: I18n.t("Page");
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    SwatchField { value: "F5F5F5"; horizontal-stretch: 1; }
+                                }
+                            }
+                            InspectorSection { title: I18n.t("Variables"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open variables");
+                                Text {
+                                    text: I18n.t("No local variables");
+                                    color: Theme.color-muted;
+                                    font-size: Theme.text-xs;
+                                }
+                            }
+                            InspectorSection { title: I18n.t("Components"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open components");
+                                Text {
+                                    text: I18n.t("No components");
+                                    color: Theme.color-muted;
+                                    font-size: Theme.text-xs;
+                                }
+                            }
+                            InspectorSection { title: I18n.t("Statuses"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open statuses");
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    cross-axis-alignment: center;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        cross-axis-alignment: center;
+                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.color-success; }
+                                        Text { text: I18n.t("Ready for dev"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        cross-axis-alignment: center;
+                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.color-muted; }
+                                        Text { text: I18n.t("Completed"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                            InspectorSection { title: I18n.t("Document");
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        Text { text: I18n.t("Compression"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                        PanelSelect { value: I18n.t("Fast"); horizontal-stretch: 1; }
+                                    }
+                                    VerticalLayout {
+                                        spacing: 4px;
+                                        Text { text: I18n.t("Color profile"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                        PanelSelect { value: "sRGB"; horizontal-stretch: 1; }
+                                    }
+                                }
+                            }
+                            InspectorSection { title: I18n.t("Export"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("Add export");
+                            }
+                        }
+                    }
+
+                    if root.right-tab == 0 && AppState.has-selection : ScrollView {
+                        vertical-stretch: 1;
+                        horizontal-scrollbar-policy: always-off;
+
+                        VerticalLayout {
+                            spacing: 0px;
+                            alignment: start;
+
+                            Rectangle {
+                                height: 40px;
+
+                                HorizontalLayout {
+                                    height: 40px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    spacing: 6px;
+                                    cross-axis-alignment: center;
+
+                                    Icon {
+                                        name: AppState.selection-icon;
+                                        icon-size: Theme.icon-sm;
+                                        colorize: Theme.color-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: AppState.selection-name-edit;
+                                        color: Theme.color-surface;
+                                        font-size: Theme.text-xs;
+                                        font-weight: 600;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    IconButton {
+                                        icon: IconName.Shapes;
+                                        label: I18n.t("Mask or boolean operation");
+                                        size: IconButtonSize.xs;
+                                    }
+                                    IconButton {
+                                        icon: IconName.Ellipsis;
+                                        label: I18n.t("Selection actions");
+                                        size: IconButtonSize.xs;
+                                        expanded: root.header-menu-open;
+                                        clicked => { root.header-menu-open = !root.header-menu-open; }
+                                    }
+                                }
+
+                                Rectangle {
+                                    y: parent.height - 1px;
+                                    width: 100%;
+                                    height: 1px;
+                                    background: Theme.color-border;
+                                }
+                            }
+
+                            InspectorSection { title: I18n.t("Position");
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        cross-axis-alignment: center;
+
+                                        Rectangle { horizontal-stretch: 1; }
+                                        IconButton { icon: IconName.SquareDashed; label: I18n.t("Align left"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.Columns2; label: I18n.t("Align horizontal centers"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.SquareDashed; label: I18n.t("Align right"); size: IconButtonSize.xs; }
+                                        Rectangle { horizontal-stretch: 1; }
+                                        IconButton { icon: IconName.Rows2; label: I18n.t("Align top"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.Rows2; label: I18n.t("Align vertical centers"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.SquareDashed; label: I18n.t("Align bottom"); size: IconButtonSize.xs; }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "X";
+                                            text <=> AppState.selection-x-edit;
+                                            accepted(text) => { AppActions.set-selected-position(text, AppState.selection-y-edit); }
+                                        }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "Y";
+                                            text <=> AppState.selection-y-edit;
+                                            accepted(text) => { AppActions.set-selected-position(AppState.selection-x-edit, text); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        cross-axis-alignment: center;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            has-leading-icon: true;
+                                            leading-icon: IconName.RotateCcw;
+                                            suffix: "°";
+                                            text <=> AppState.selection-rotation-edit;
+                                            accepted(text) => { AppActions.set-selected-rotation(text); }
+                                        }
+                                        IconButton { icon: IconName.SquareDashed; label: I18n.t("Flip horizontal"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.SquareDashed; label: I18n.t("Flip vertical"); size: IconButtonSize.xs; }
+                                        IconButton { icon: IconName.RotateCcw; label: I18n.t("Rotate 90°"); size: IconButtonSize.xs; }
+                                    }
+                                }
+                            }
+
+                            InspectorSection { title: I18n.t("Layout");
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    Text { text: I18n.t("Dimensions"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        panel-field: true;
+                                        clearable: false;
+                                        prefix: "W";
+                                        suffix: "";
+                                        text <=> AppState.selection-w-edit;
+                                        accepted(text) => { AppActions.set-selected-size(text, AppState.selection-h-edit); }
+                                    }
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        panel-field: true;
+                                        clearable: false;
+                                        prefix: "H";
+                                        text <=> AppState.selection-h-edit;
+                                        accepted(text) => { AppActions.set-selected-size(AppState.selection-w-edit, text); }
+                                    }
+                                }
+                            }
+
+                            InspectorSection { title: I18n.t("Appearance"); show-action: true; action-icon: IconName.Eye; action-label: AppState.selection-visible ? I18n.t("Hide layer") : I18n.t("Show layer"); actioned => { AppActions.toggle-selected-visible(); };
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        cross-axis-alignment: end;
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 4px;
+                                            Text { text: I18n.t("Blend mode"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                            PanelSelect { value: I18n.t("Pass through"); horizontal-stretch: 1; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 4px;
+                                            Text { text: I18n.t("Opacity"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                suffix: "%";
+                                                text <=> AppState.selection-opacity-edit;
+                                                accepted(text) => { AppActions.set-selected-opacity(text); }
+                                            }
+                                        }
+                                    }
+
+                                    if AppState.selection-supports-radius : VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        Text { text: I18n.t("Radius"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            text <=> AppState.selection-corner-radius-edit;
+                                            accepted(text) => { AppActions.set-selected-corner-radius(text); }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 4px;
+                                        Text { text: I18n.t("Corner smoothing"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            suffix: "%";
+                                            text: "0";
+                                        }
+                                    }
+                                }
+                            }
+
+                            if AppState.selection-has-text : InspectorSection { title: I18n.t("Typography");
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    Text { text: I18n.t("Content"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        multiline: true;
+                                        field-height: 72px;
+                                        clearable: false;
+                                        text <=> AppState.selection-text-edit;
+                                        edited(text) => { AppActions.set-selected-text(text); }
+                                    }
+
+                                    Text { text: I18n.t("Font family"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        cross-axis-alignment: center;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "A";
+                                            text <=> AppState.selection-text-family;
+                                            accepted(text) => { AppActions.set-selected-text-family(text); }
+                                        }
+                                        IconButton {
+                                            icon: IconName.Type;
+                                            label: I18n.t("Italic");
+                                            size: IconButtonSize.xs;
+                                            selected: AppState.selection-text-italic;
+                                            clicked => { AppActions.set-selected-text-italic(!AppState.selection-text-italic); }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "T";
+                                            text <=> AppState.selection-text-size-edit;
+                                            accepted(text) => {
+                                                AppActions.set-selected-text-style(text, AppState.selection-text-weight-edit);
+                                            }
+                                        }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "W";
+                                            text <=> AppState.selection-text-weight-edit;
+                                            accepted(text) => {
+                                                AppActions.set-selected-text-style(AppState.selection-text-size-edit, text);
+                                            }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "↕";
+                                            placeholder: I18n.t("Auto");
+                                            text <=> AppState.selection-text-line-height;
+                                            accepted(text) => { AppActions.set-selected-text-line-height(text); }
+                                        }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            prefix: "↔";
+                                            suffix: "px";
+                                            text <=> AppState.selection-text-letter-spacing-edit;
+                                            accepted(text) => { AppActions.set-selected-text-letter-spacing(text); }
+                                        }
+                                    }
+
+                                    Text { text: I18n.t("Horizontal alignment"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                    SegmentedControl {
+                                        horizontal-stretch: 1;
+                                        options: [
+                                            { label: I18n.t("Left"), icon: IconName.Type, has-icon: false },
+                                            { label: I18n.t("Center"), icon: IconName.Type, has-icon: false },
+                                            { label: I18n.t("Right"), icon: IconName.Type, has-icon: false },
+                                            { label: I18n.t("Justify"), icon: IconName.Type, has-icon: false },
+                                        ];
+                                        current: AppState.selection-text-align == "Center" ? 1
+                                            : AppState.selection-text-align == "Right" ? 2
+                                            : AppState.selection-text-align == "Justify" ? 3 : 0;
+                                        size: SegmentedSize.sm;
+                                        selected(index) => {
+                                            if index == 0 { AppActions.set-selected-text-align("Left"); }
+                                            if index == 1 { AppActions.set-selected-text-align("Center"); }
+                                            if index == 2 { AppActions.set-selected-text-align("Right"); }
+                                            if index == 3 { AppActions.set-selected-text-align("Justify"); }
+                                        }
+                                    }
+
+                                    Text { text: I18n.t("Vertical alignment"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                    SegmentedControl {
+                                        horizontal-stretch: 1;
+                                        options: [
+                                            { label: I18n.t("Top"), icon: IconName.Type, has-icon: false },
+                                            { label: I18n.t("Middle"), icon: IconName.Type, has-icon: false },
+                                            { label: I18n.t("Bottom"), icon: IconName.Type, has-icon: false },
+                                        ];
+                                        current: AppState.selection-text-vertical-align == "Center" ? 1
+                                            : AppState.selection-text-vertical-align == "Bottom" ? 2 : 0;
+                                        size: SegmentedSize.sm;
+                                        selected(index) => {
+                                            if index == 0 { AppActions.set-selected-text-vertical-align("Top"); }
+                                            if index == 1 { AppActions.set-selected-text-vertical-align("Center"); }
+                                            if index == 2 { AppActions.set-selected-text-vertical-align("Bottom"); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            InspectorSection { title: I18n.t("Fill"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("Add fill");
+                                VerticalLayout {
+                                    spacing: 6px;
+
+                                    SegmentedControl {
+                                        horizontal-stretch: 1;
+                                        options: [
+                                            { label: I18n.t("Solid"), icon: IconName.Square, has-icon: false },
+                                            { label: I18n.t("Linear"), icon: IconName.Square, has-icon: false },
+                                            { label: I18n.t("Radial"), icon: IconName.Square, has-icon: false },
+                                        ];
+                                        current: AppState.selection-fill-kind == FillKind.solid ? 0
+                                            : AppState.selection-fill-kind == FillKind.linear ? 1 : 2;
+                                        size: SegmentedSize.sm;
+                                        selected(index) => {
+                                            if index == 0 { AppActions.set-selected-fill-kind(FillKind.solid); }
+                                            if index == 1 { AppActions.set-selected-fill-kind(FillKind.linear); }
+                                            if index == 2 { AppActions.set-selected-fill-kind(FillKind.radial); }
+                                        }
+                                    }
+
+                                    if AppState.selection-fill-kind == FillKind.solid : HorizontalLayout {
+                                        spacing: 4px;
+                                        cross-axis-alignment: center;
+
+                                        Rectangle {
+                                            width: 24px;
+                                            height: 24px;
+                                            border-radius: Theme.radius-sm;
+                                            background: AppState.selection-fill-swatch;
+                                            border-width: 1px;
+                                            border-color: Theme.color-border;
+                                        }
+                                        TextField {
+                                            horizontal-stretch: 1;
+                                            panel-field: true;
+                                            clearable: false;
+                                            placeholder: I18n.t("Fill #RRGGBB");
+                                            text <=> AppState.selection-fill-edit;
+                                            accepted(text) => { AppActions.set-selected-fill(text); }
+                                        }
+                                        Rectangle {
+                                            width: 34px;
+                                            height: 24px;
+                                            border-radius: Theme.radius-sm;
+                                            background: Theme.color-panel-field;
+                                            Text {
+                                                text: "100%";
+                                                color: Theme.color-surface;
+                                                font-size: Theme.text-2xs;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+
+                                    if AppState.selection-fill-kind != FillKind.solid : VerticalLayout {
+                                        spacing: 6px;
+
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 24px;
+                                                height: 24px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-gradient-stop1-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.color-border;
+                                            }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                text <=> AppState.selection-gradient-stop1-color-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(0, text, AppState.selection-gradient-stop1-position-edit);
+                                                }
+                                            }
+                                            TextField {
+                                                width: 60px;
+                                                panel-field: true;
+                                                clearable: false;
+                                                suffix: "%";
+                                                text <=> AppState.selection-gradient-stop1-position-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(0, AppState.selection-gradient-stop1-color-edit, text);
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: 4px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 24px;
+                                                height: 24px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-gradient-stop2-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.color-border;
+                                            }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                text <=> AppState.selection-gradient-stop2-color-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(1, text, AppState.selection-gradient-stop2-position-edit);
+                                                }
+                                            }
+                                            TextField {
+                                                width: 60px;
+                                                panel-field: true;
+                                                clearable: false;
+                                                suffix: "%";
+                                                text <=> AppState.selection-gradient-stop2-position-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(1, AppState.selection-gradient-stop2-color-edit, text);
+                                                }
+                                            }
+                                        }
+
+                                        if AppState.selection-gradient-stop3-enabled : HorizontalLayout {
+                                            spacing: 4px;
+                                            cross-axis-alignment: center;
+                                            Rectangle {
+                                                width: 24px;
+                                                height: 24px;
+                                                border-radius: Theme.radius-sm;
+                                                background: AppState.selection-gradient-stop3-swatch;
+                                                border-width: 1px;
+                                                border-color: Theme.color-border;
+                                            }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                text <=> AppState.selection-gradient-stop3-color-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(2, text, AppState.selection-gradient-stop3-position-edit);
+                                                }
+                                            }
+                                            TextField {
+                                                width: 60px;
+                                                panel-field: true;
+                                                clearable: false;
+                                                suffix: "%";
+                                                text <=> AppState.selection-gradient-stop3-position-edit;
+                                                accepted(text) => {
+                                                    AppActions.set-selected-gradient-stop(2, AppState.selection-gradient-stop3-color-edit, text);
+                                                }
+                                            }
+                                        }
+
+                                        AppButton {
+                                            label: AppState.selection-gradient-stop3-enabled ? I18n.t("Remove stop 3") : I18n.t("Add stop 3");
+                                            tone: ButtonColor.neutral;
+                                            variant: ButtonVariant.outline;
+                                            size: ButtonSize.xs;
+                                            clicked => {
+                                                AppActions.set-selected-gradient-stop-enabled(2, !AppState.selection-gradient-stop3-enabled);
+                                            }
+                                        }
+
+                                        if AppState.selection-fill-kind == FillKind.linear : HorizontalLayout {
+                                            spacing: 6px;
+                                            cross-axis-alignment: center;
+                                            Text { text: I18n.t("Angle"); color: Theme.color-muted; font-size: Theme.text-2xs; }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                suffix: "°";
+                                                text <=> AppState.selection-gradient-angle-edit;
+                                                accepted(text) => { AppActions.set-selected-gradient-angle(text); }
+                                            }
+                                        }
+
+                                        if AppState.selection-fill-kind == FillKind.radial : VerticalLayout {
+                                            spacing: 6px;
+                                            HorizontalLayout {
+                                                spacing: 6px;
+                                                TextField {
+                                                    horizontal-stretch: 1;
+                                                    panel-field: true;
+                                                    clearable: false;
+                                                    prefix: "X";
+                                                    suffix: "%";
+                                                    text <=> AppState.selection-gradient-center-x-edit;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-center(text, AppState.selection-gradient-center-y-edit);
+                                                    }
+                                                }
+                                                TextField {
+                                                    horizontal-stretch: 1;
+                                                    panel-field: true;
+                                                    clearable: false;
+                                                    prefix: "Y";
+                                                    suffix: "%";
+                                                    text <=> AppState.selection-gradient-center-y-edit;
+                                                    accepted(text) => {
+                                                        AppActions.set-selected-gradient-center(AppState.selection-gradient-center-x-edit, text);
+                                                    }
+                                                }
+                                            }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                panel-field: true;
+                                                clearable: false;
+                                                prefix: "R";
+                                                suffix: "px";
+                                                text <=> AppState.selection-gradient-radius-edit;
+                                                accepted(text) => { AppActions.set-selected-gradient-radius(text); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            InspectorSection {
+                                title: I18n.t("Stroke");
+                                show-action: true;
+                                action-icon: AppState.selection-stroke-enabled ? IconName.Minus : IconName.Plus;
+                                action-label: AppState.selection-stroke-enabled ? I18n.t("Remove stroke") : I18n.t("Add stroke");
+                                actioned => { AppActions.set-selected-stroke-enabled(!AppState.selection-stroke-enabled); }
+                                if AppState.selection-stroke-enabled : HorizontalLayout {
+                                    spacing: 4px;
+                                    cross-axis-alignment: center;
+
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        border-radius: Theme.radius-sm;
+                                        background: AppState.selection-stroke-swatch;
+                                        border-width: 1px;
+                                        border-color: Theme.color-border;
+                                    }
+                                    TextField {
+                                        horizontal-stretch: 1;
+                                        panel-field: true;
+                                        clearable: false;
+                                        placeholder: I18n.t("Stroke #RRGGBB");
+                                        text <=> AppState.selection-stroke-color-edit;
+                                        accepted(text) => { AppActions.set-selected-stroke-color(text); }
+                                    }
+                                    TextField {
+                                        width: 64px;
+                                        panel-field: true;
+                                        clearable: false;
+                                        prefix: "W";
+                                        text <=> AppState.selection-stroke-width-edit;
+                                        accepted(text) => { AppActions.set-selected-stroke-width(text); }
+                                    }
+                                }
+                            }
+
+                            InspectorSection { title: I18n.t("Effects"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("Add effect");
+                            }
+                        }
+                    }
+
+                    if root.right-tab == 1 : VerticalLayout {
+                        alignment: center;
+                        padding: 20px;
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        Icon {
+                            name: IconName.Play;
+                            icon-size: 22px;
+                            colorize: Theme.color-muted;
+                        }
+                        Text {
+                            text: I18n.t("Motion");
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: I18n.t("Motion, animation, and presentation playback will be configured here.");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-2xs;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.right-tab == 2 : VerticalLayout {
+                        alignment: center;
+                        padding: 20px;
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        Icon {
+                            name: IconName.FileText;
+                            icon-size: 22px;
+                            colorize: Theme.color-muted;
+                        }
+                        Text {
+                            text: I18n.t("Code");
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: I18n.t("Document code and JSX export will appear here.");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-2xs;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.right-tab == 3 : AiPanel {
+                        vertical-stretch: 1;
+                        closed => { root.right-tab = 0; }
+                    }
+                    if root.right-tab == 4 : VerticalLayout {
+                        alignment: center;
+                        padding: 20px;
+                        spacing: 8px;
+                        horizontal-stretch: 1;
+                        vertical-stretch: 1;
+
+                        Icon {
+                            name: IconName.CircleAlert;
+                            icon-size: 22px;
+                            colorize: Theme.color-muted;
+                        }
+                        Text {
+                            text: I18n.t("Lint");
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: I18n.t("Design checks for this page will appear here.");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-2xs;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.header-menu-open : Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+
+            TouchArea {
+                mouse-cursor: default;
+                clicked => { root.header-menu-open = false; }
+            }
+
+            hmenu := Menu {
+                x: root.width - self.width - 8px;
+                y: 112px;
+                menu-min-width: 184px;
+                check-gutter: false;
+                items: root.header-menu-items;
+                selected(index) => {
+                    root.header-menu-open = false;
+                    if index == 0 { AppActions.duplicate-selection(); }
+                    if index == 1 { AppActions.group-selection(); }
+                    if index == 2 { AppActions.ungroup-selection(); }
+                    if index == 3 { AppActions.bring-selection-front(); }
+                    if index == 4 { AppActions.send-selection-back(); }
+                    if index == 5 { AppActions.delete-selection(); }
                 }
             }
         }
     }
 
-    M3Dialog {
+    left-splitter := Splitter {
+        x: root.left-width - 4px;
+        y: 0px;
+        width: 8px;
+        height: 100%;
+        vertical: false;
+        dragged(delta) => {
+            let usable = max(1.0, root.width / 1px);
+            let next = root.left-fraction + delta / usable;
+            root.left-fraction = max(0.10, min(0.30, next));
+        }
+    }
+
+    right-splitter := Splitter {
+        x: root.width - root.right-width - 4px;
+        y: 0px;
+        width: 8px;
+        height: 100%;
+        vertical: false;
+        dragged(delta) => {
+            let min-px = root.width / 1px * 0.10;
+            let max-px = root.width / 1px * 0.30;
+            let next = root.right-width-px - delta;
+            root.right-width-px = max(min-px, min(max-px, next));
+        }
+    }
+
+    pages-splitter := Splitter {
+        x: 0px;
+        y: 74px + root.pages-area-height - 4px;
+        width: root.left-width;
+        height: 8px;
+        vertical: true;
+        dragged(delta) => {
+            let usable = max(1.0, (root.height - 74px) / 1px);
+            root.pages-ratio = max(0.10, min(0.60, root.pages-ratio + delta / usable));
+        }
+    }
+
+    Dialog {
         open: root.page-rename-open;
-        title: "Rename page";
-        confirm-label: "Rename";
+        title: I18n.t("Rename page");
+        confirm-label: I18n.t("Rename");
+        dialog-size: DialogSize.sm;
         cancelled => { root.page-rename-open = false; }
         confirmed => {
             AppActions.rename-page(root.page-rename-id, root.page-rename-value);
             root.page-rename-open = false;
         }
-        M3TextField {
-            placeholder: "Page name";
+        TextField {
+            placeholder: I18n.t("Page name");
             text <=> root.page-rename-value;
             clearable: false;
-            field-height: 40px;
+            size: FieldSize.sm;
             accepted(text) => {
                 root.page-rename-value = text;
                 AppActions.rename-page(root.page-rename-id, root.page-rename-value);

@@ -10,10 +10,20 @@ use open_pencil_acp::{
     QuestionResponse, StringFormat, ToolCallInfo,
 };
 use open_pencil_editor::Viewport;
-use open_pencil_graph::{Color, PaintKind, StrokeAlign, StrokeCap, StrokeJoin, TextAlign};
+use open_pencil_graph::{
+    Color, PaintKind, StrokeAlign, StrokeCap, StrokeJoin, TextAlign, VerticalAlign,
+};
 use slint::{ComponentHandle, Model};
 
-use crate::{AppActions, AppController, AppState, AppWindow, DocKind, FillKind as UiFillKind};
+use crate::i18n::Locale;
+use crate::selection::ROTATE_HANDLE_OFFSET_PX;
+use crate::session::{
+    CURSOR_DEFAULT, CURSOR_EW_RESIZE, CURSOR_GRAB, CURSOR_GRABBING, CURSOR_NESW_RESIZE,
+    CURSOR_NS_RESIZE, CURSOR_NWSE_RESIZE,
+};
+use crate::{
+    AppActions, AppController, AppState, AppWindow, DocKind, FillKind as UiFillKind, I18n,
+};
 
 fn init() {
     i_slint_backend_testing::init_no_event_loop();
@@ -1122,6 +1132,243 @@ fn typography_inspector_updates_size_weight_content_and_undo() {
 }
 
 #[test]
+fn typography_inspector_applies_family_italic_alignment_line_height_and_letter_spacing() {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_create_project("Typography".into());
+    actions.invoke_create_design("Styles".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(40.0, 60.0, 0);
+    actions.invoke_canvas_released(40.0, 60.0, 0);
+
+    actions.invoke_set_selected_text_family("Georgia".into());
+    actions.invoke_set_selected_text_italic(true);
+    actions.invoke_set_selected_text_align("Center".into());
+    actions.invoke_set_selected_text_vertical_align("Center".into());
+    actions.invoke_set_selected_text_line_height("28".into());
+    actions.invoke_set_selected_text_letter_spacing("1.5".into());
+    assert_eq!(state.get_selection_text_family().as_str(), "Georgia");
+    assert!(state.get_selection_text_italic());
+    assert_eq!(state.get_selection_text_align().as_str(), "Center");
+    assert_eq!(state.get_selection_text_vertical_align().as_str(), "Center");
+    assert!(state.get_selection_text_line_height().contains("28"));
+    assert_eq!(
+        state.get_selection_text_letter_spacing_edit().as_str(),
+        "1.5"
+    );
+    let payload = app
+        .active_selected_node()
+        .unwrap()
+        .text
+        .as_deref()
+        .cloned()
+        .unwrap();
+    assert_eq!(payload.font_family.as_str(), "Georgia");
+    assert!(payload.italic);
+    assert_eq!(payload.align, TextAlign::Center);
+    assert_eq!(payload.vertical_align, VerticalAlign::Center);
+    assert_eq!(payload.line_height, Some(28.0));
+    assert_eq!(payload.letter_spacing, 1.5);
+
+    actions.invoke_set_selected_text_line_height("Auto".into());
+    assert_eq!(state.get_selection_text_line_height().as_str(), "Auto");
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .line_height,
+        None
+    );
+    actions.invoke_set_selected_text_line_height("28 px".into());
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .line_height,
+        Some(28.0)
+    );
+
+    actions.invoke_set_selected_text_family("   ".into());
+    assert!(state.get_status_error());
+    assert_eq!(state.get_selection_text_family().as_str(), "Georgia");
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_text_align("Diagonal".into());
+    assert!(state.get_status_error());
+    assert_eq!(state.get_selection_text_align().as_str(), "Center");
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_text_line_height("0".into());
+    assert!(state.get_status_error());
+    actions.invoke_dismiss_status();
+    actions.invoke_set_selected_text_letter_spacing("wide".into());
+    assert!(state.get_status_error());
+    assert_eq!(
+        state.get_selection_text_letter_spacing_edit().as_str(),
+        "1.5"
+    );
+    actions.invoke_dismiss_status();
+
+    actions.invoke_set_selected_text_vertical_align("Bottom".into());
+    assert_eq!(state.get_selection_text_vertical_align().as_str(), "Bottom");
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_text_vertical_align().as_str(), "Center");
+    actions.invoke_set_selected_text_letter_spacing("2.5".into());
+    assert_eq!(
+        state.get_selection_text_letter_spacing_edit().as_str(),
+        "2.5"
+    );
+    actions.invoke_undo();
+    assert_eq!(
+        state.get_selection_text_letter_spacing_edit().as_str(),
+        "1.5"
+    );
+    actions.invoke_redo();
+    assert_eq!(
+        state.get_selection_text_letter_spacing_edit().as_str(),
+        "2.5"
+    );
+
+    actions.invoke_set_selected_text_align("Justify".into());
+    assert_eq!(state.get_selection_text_align().as_str(), "Justify");
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .align,
+        TextAlign::Justified
+    );
+}
+
+#[test]
+fn inline_text_editing_commits_cancels_selects_words_and_uses_text_layout() {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_create_project("Inline".into());
+    actions.invoke_create_design("Editing".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(50.0, 60.0, 0);
+    actions.invoke_canvas_released(50.0, 60.0, 0);
+    actions.invoke_set_selected_text("one two".into());
+
+    actions.invoke_start_inline_edit();
+    assert!(state.get_inline_edit_active());
+    assert_eq!(state.get_inline_edit_text().as_str(), "one two");
+    assert_eq!(state.get_inline_edit_anchor(), 7);
+    assert_eq!(state.get_inline_edit_focus(), 7);
+    assert_eq!(state.get_inline_edit_font_family().as_str(), "Inter");
+    assert!((state.get_inline_edit_font_size() - 16.0).abs() < 0.01);
+    assert_eq!(state.get_inline_edit_font_weight(), 400);
+    assert!(!state.get_inline_edit_font_italic());
+    assert!((state.get_inline_edit_line_height_factor() - 1.0).abs() < 0.01);
+    assert_eq!(state.get_inline_edit_selection_rects().row_count(), 0);
+    assert!(state.get_inline_edit_rotation().abs() < 0.01);
+
+    actions.invoke_inline_edit_selection_changed(0, 3);
+    assert_eq!(state.get_inline_edit_anchor(), 0);
+    assert_eq!(state.get_inline_edit_focus(), 3);
+    assert!(state.get_inline_edit_selection_rects().row_count() >= 1);
+
+    actions.invoke_inline_edit_changed("one two three".into(), 13, 13);
+    assert_eq!(state.get_inline_edit_text().as_str(), "one two three");
+    assert_eq!(state.get_inline_edit_focus(), 13);
+    assert_eq!(state.get_inline_edit_selection_rects().row_count(), 0);
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .content
+            .as_ref(),
+        "one two"
+    );
+
+    actions.invoke_inline_edit_cancel();
+    assert!(!state.get_inline_edit_active());
+    assert_eq!(state.get_selection_text_edit().as_str(), "one two");
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .content
+            .as_ref(),
+        "one two"
+    );
+
+    actions.invoke_start_inline_edit();
+    actions.invoke_inline_edit_changed("Hello\nworld".into(), 11, 11);
+    actions.invoke_inline_edit_commit();
+    assert!(!state.get_inline_edit_active());
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello\nworld");
+    assert_eq!(
+        app.active_selected_node()
+            .unwrap()
+            .text
+            .as_deref()
+            .unwrap()
+            .content
+            .as_ref(),
+        "Hello\nworld"
+    );
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_text_edit().as_str(), "one two");
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello\nworld");
+
+    actions.invoke_select_none();
+    actions.invoke_canvas_double_clicked(55.0, 68.0);
+    assert!(state.get_inline_edit_active());
+    assert!(state.get_inline_edit_focus() > state.get_inline_edit_anchor());
+    assert_eq!(state.get_inline_edit_anchor(), 0);
+    assert_eq!(state.get_inline_edit_focus(), 5);
+    assert!(state.get_inline_edit_selection_rects().row_count() >= 1);
+    actions.invoke_inline_edit_changed("Hello friend".into(), 12, 12);
+    actions.invoke_canvas_pressed(500.0, 400.0, 0);
+    assert!(!state.get_inline_edit_active());
+
+    actions.invoke_canvas_double_clicked(500.0, 400.0);
+    assert!(!state.get_inline_edit_active());
+
+    let text_layer_id = state
+        .get_layers()
+        .iter()
+        .find(|layer| layer.name.as_str() == "Text")
+        .map(|layer| layer.id.clone())
+        .unwrap();
+    actions.invoke_select_layer(text_layer_id);
+    assert_eq!(state.get_selection_text_edit().as_str(), "Hello friend");
+    actions.invoke_set_selected_text_style("28".into(), "700".into());
+    actions.invoke_set_selected_text_align("Right".into());
+    actions.invoke_start_inline_edit();
+    assert!(state.get_inline_edit_active());
+    assert!((state.get_inline_edit_font_size() - 28.0).abs() < 0.01);
+    assert_eq!(state.get_inline_edit_font_weight(), 700);
+    assert_eq!(state.get_inline_edit_horizontal_align(), 2);
+    actions.invoke_inline_edit_cancel();
+}
+
+#[test]
 fn gradient_fill_linear_and_radial_edits_render_undo_and_persist() {
     init();
     let dir = tempfile::tempdir().unwrap();
@@ -1554,4 +1801,318 @@ fn keyboard_shortcuts_tools_edit_commands_zoom_and_text_focus_guard() {
     settle();
     assert_eq!(state.get_active_tool(), 0);
     assert_ne!(state.get_selection_fill_edit().as_str(), before);
+}
+
+fn open_editor_with_rect(label: &str) -> (AppController, tempfile::TempDir) {
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_create_design(label.into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(100.0, 100.0, 0);
+    actions.invoke_canvas_dragged(220.0, 180.0);
+    actions.invoke_canvas_released(220.0, 180.0, 0);
+    assert!(state.get_has_selection());
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    (app, dir)
+}
+
+#[test]
+fn selection_handles_resize_from_corner_undo_redo_once_and_show_cursors() {
+    let (app, _dir) = open_editor_with_rect("Handle resize");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_canvas_hovered(220.0, 180.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NWSE_RESIZE);
+    actions.invoke_canvas_hovered(220.0, 100.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NESW_RESIZE);
+    actions.invoke_canvas_hovered(220.0, 140.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_EW_RESIZE);
+    actions.invoke_canvas_hovered(160.0, 100.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NS_RESIZE);
+    actions.invoke_canvas_hovered(160.0, 78.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_GRAB);
+    actions.invoke_canvas_hovered(160.0, 140.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_DEFAULT);
+
+    actions.invoke_canvas_pressed(220.0, 180.0, 0);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NWSE_RESIZE);
+    actions.invoke_canvas_dragged(240.0, 200.0);
+    actions.invoke_canvas_dragged(260.0, 220.0);
+    assert_eq!(state.get_selection_w_edit().as_str(), "160");
+    assert_eq!(state.get_selection_h_edit().as_str(), "120");
+    actions.invoke_canvas_released(260.0, 220.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "160");
+    assert_eq!(state.get_selection_h_edit().as_str(), "120");
+
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    actions.invoke_undo();
+    assert!(!state.get_has_selection());
+    actions.invoke_redo();
+    assert!(state.get_has_selection());
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_w_edit().as_str(), "160");
+    assert_eq!(state.get_selection_h_edit().as_str(), "120");
+}
+
+#[test]
+fn selection_resize_top_left_edge_and_tiny_node_are_bounded() {
+    let (app, _dir) = open_editor_with_rect("Handle edges");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_canvas_pressed(100.0, 100.0, 0);
+    actions.invoke_canvas_dragged(80.0, 70.0);
+    actions.invoke_canvas_released(80.0, 70.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "80");
+    assert_eq!(state.get_selection_y_edit().as_str(), "70");
+    assert_eq!(state.get_selection_w_edit().as_str(), "140");
+    assert_eq!(state.get_selection_h_edit().as_str(), "110");
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+
+    actions.invoke_canvas_pressed(220.0, 140.0, 0);
+    actions.invoke_canvas_dragged(250.0, 140.0);
+    actions.invoke_canvas_released(250.0, 140.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "150");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+
+    actions.invoke_set_selected_size("2".into(), "2".into());
+    assert_eq!(state.get_selection_w_edit().as_str(), "2");
+    actions.invoke_canvas_pressed(100.0, 100.0, 0);
+    actions.invoke_canvas_dragged(300.0, 300.0);
+    actions.invoke_canvas_released(300.0, 300.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "101");
+    assert_eq!(state.get_selection_y_edit().as_str(), "101");
+    assert_eq!(state.get_selection_w_edit().as_str(), "1");
+    assert_eq!(state.get_selection_h_edit().as_str(), "1");
+}
+
+#[test]
+fn selection_resize_of_rotated_node_preserves_opposite_corner_and_rotation() {
+    let (app, _dir) = open_editor_with_rect("Rotated resize");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_set_selected_rotation("90".into());
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "90");
+    assert!((state.get_selection_overlay_rotation() - 90.0).abs() < 0.01);
+
+    actions.invoke_canvas_hovered(120.0, 200.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NESW_RESIZE);
+    actions.invoke_canvas_pressed(120.0, 200.0, 0);
+    actions.invoke_canvas_dragged(120.0, 220.0);
+    actions.invoke_canvas_released(120.0, 220.0, 0);
+
+    assert_eq!(state.get_selection_x_edit().as_str(), "90");
+    assert_eq!(state.get_selection_y_edit().as_str(), "110");
+    assert_eq!(state.get_selection_w_edit().as_str(), "140");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "90");
+
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "90");
+}
+
+#[test]
+fn selection_rotation_handle_rotates_snaps_and_undoes_in_one_step() {
+    let (app, _dir) = open_editor_with_rect("Rotate handle");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    let knob_y = 100.0 - ROTATE_HANDLE_OFFSET_PX;
+    let center = (160.0, 140.0);
+
+    actions.invoke_canvas_hovered(center.0, knob_y, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_GRAB);
+    actions.invoke_canvas_pressed(center.0, knob_y, 0);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_GRABBING);
+    actions.invoke_canvas_dragged(center.0 + 40.0, center.1);
+    actions.invoke_canvas_released(center.0 + 40.0, center.1, 0);
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "90");
+    assert!((state.get_selection_overlay_rotation() - 90.0).abs() < 0.01);
+
+    actions.invoke_undo();
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "0");
+    actions.invoke_undo();
+    assert!(!state.get_has_selection());
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "0");
+    actions.invoke_redo();
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "90");
+    actions.invoke_undo();
+
+    actions.invoke_canvas_pressed(center.0, knob_y, 0);
+    actions.invoke_canvas_hovered(center.0 + 23.0, knob_y + 4.0, true);
+    actions.invoke_canvas_dragged(center.0 + 23.0, knob_y + 4.0);
+    actions.invoke_canvas_released(center.0 + 23.0, knob_y + 4.0, 0);
+    actions.invoke_canvas_hovered(center.0 + 23.0, knob_y + 4.0, false);
+    assert_eq!(state.get_selection_rotation_edit().as_str(), "15");
+}
+
+#[test]
+fn selection_handle_click_is_noop_body_moves_and_outside_clears() {
+    let (app, _dir) = open_editor_with_rect("Selection clicks");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_canvas_pressed(220.0, 180.0, 0);
+    actions.invoke_canvas_released(220.0, 180.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+    actions.invoke_undo();
+    assert!(!state.get_has_selection());
+    actions.invoke_redo();
+    assert!(state.get_has_selection());
+
+    actions.invoke_canvas_pressed(160.0, 140.0, 0);
+    actions.invoke_canvas_dragged(180.0, 160.0);
+    actions.invoke_canvas_released(180.0, 160.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "120");
+    assert_eq!(state.get_selection_y_edit().as_str(), "120");
+    assert_eq!(state.get_selection_w_edit().as_str(), "120");
+    assert_eq!(state.get_selection_h_edit().as_str(), "80");
+
+    actions.invoke_canvas_pressed(600.0, 500.0, 0);
+    actions.invoke_canvas_released(600.0, 500.0, 0);
+    assert!(!state.get_has_selection());
+    assert!(!state.get_selection_overlay_active());
+}
+
+#[test]
+fn locale_switch_updates_strings_rtl_and_persists() {
+    use i_slint_backend_testing::ElementHandle;
+
+    init();
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let app = AppController::new_inline(dir.path()).unwrap();
+        let window = app.window();
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(1280.0, 800.0));
+        let actions = window.global::<AppActions>();
+        let state = window.global::<AppState>();
+        let i18n = window.global::<I18n>();
+        app.show().unwrap();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+
+        assert_eq!(state.get_locale().as_str(), "en");
+        assert_eq!(state.get_locales().row_count(), 12);
+        assert!(!i18n.get_rtl());
+
+        let settings = ElementHandle::find_by_accessible_label(window, "Settings")
+            .next()
+            .unwrap();
+        settings.mock_single_click(slint::platform::PointerEventButton::Left);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        let russian = ElementHandle::find_by_accessible_label(window, "Русский")
+            .next()
+            .unwrap();
+        russian.mock_single_click(slint::platform::PointerEventButton::Left);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        let close = ElementHandle::find_by_accessible_label(window, "Закрыть")
+            .next()
+            .unwrap();
+        close.mock_single_click(slint::platform::PointerEventButton::Left);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+        assert_eq!(state.get_locale().as_str(), "ru");
+        assert_eq!(state.get_section_title().as_str(), "Недавние файлы");
+        assert_eq!(state.get_locales().row_count(), 12);
+        assert_eq!(i18n.get_locale().as_str(), "ru");
+        assert!(!i18n.get_rtl());
+        assert!(
+            ElementHandle::find_by_accessible_label(window, "Новый проект")
+                .next()
+                .is_some()
+        );
+        assert!(
+            ElementHandle::find_by_accessible_label(window, "New project")
+                .next()
+                .is_none()
+        );
+        assert_eq!(app.snapshot().unwrap().locale, Locale::Ru);
+
+        actions.invoke_locale_changed("ar".into());
+        assert_eq!(state.get_locale().as_str(), "ar");
+        assert!(i18n.get_rtl());
+        assert_eq!(state.get_section_title().as_str(), "الملفات الأخيرة");
+        let ar_selected = state
+            .get_locales()
+            .iter()
+            .find(|item| item.id.as_str() == "ar")
+            .is_some_and(|item| item.selected);
+        assert!(ar_selected);
+        assert_eq!(app.snapshot().unwrap().locale, Locale::Ar);
+
+        actions.invoke_command_palette_open();
+        let first_command = state
+            .get_command_palette_commands()
+            .row_data(0)
+            .unwrap()
+            .label
+            .to_string();
+        assert!(!first_command.is_empty());
+        actions.invoke_command_palette_close();
+        drop(actions);
+        drop(state);
+        drop(i18n);
+    }
+
+    let restored = AppController::new_inline(dir.path()).unwrap();
+    let state = restored.window().global::<AppState>();
+    assert_eq!(state.get_locale().as_str(), "ar");
+    assert!(restored.window().global::<I18n>().get_rtl());
+    assert_eq!(state.get_section_title().as_str(), "الملفات الأخيرة");
+}
+
+#[test]
+fn selection_handles_follow_zoom_and_offsets() {
+    let (app, _dir) = open_editor_with_rect("Zoomed handles");
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+
+    actions.invoke_zoom_preset(200);
+    assert_eq!(state.get_editor_zoom_label().as_str(), "200%");
+    actions.invoke_canvas_hovered(440.0, 360.0, false);
+    assert_eq!(state.get_canvas_cursor_mode(), CURSOR_NWSE_RESIZE);
+    actions.invoke_canvas_pressed(440.0, 360.0, 0);
+    actions.invoke_canvas_dragged(480.0, 400.0);
+    actions.invoke_canvas_released(480.0, 400.0, 0);
+    assert_eq!(state.get_selection_x_edit().as_str(), "100");
+    assert_eq!(state.get_selection_y_edit().as_str(), "100");
+    assert_eq!(state.get_selection_w_edit().as_str(), "140");
+    assert_eq!(state.get_selection_h_edit().as_str(), "100");
 }

@@ -114,6 +114,7 @@ fn render_png(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
         args.scale,
         args.background.as_deref(),
     )?;
+    context.check_budget()?;
     let base64 = STANDARD.encode(&rendered.png);
     let mut value = render_metadata_json(&rendered, page, node, scale);
     if let Some(object) = value.as_object_mut() {
@@ -125,6 +126,7 @@ fn render_png(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
             }),
         );
     }
+    context.check_budget()?;
     Ok(value)
 }
 
@@ -137,8 +139,11 @@ fn export_png(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
         args.scale,
         args.background.as_deref(),
     )?;
+    context.check_budget()?;
     let resolved = context.path_policy().resolve_write(&args.output)?;
+    context.check_budget()?;
     write_atomic(&resolved, &rendered.png)?;
+    context.check_budget()?;
     let mut value = render_metadata_json(&rendered, page, node, scale);
     if let Some(object) = value.as_object_mut() {
         object.insert(
@@ -164,6 +169,7 @@ fn render_from_args(
     ),
     ToolError,
 > {
+    context.check_budget()?;
     let document = context.document();
     let page = resolve_page_arg(document, context.current_page(), page_arg)?;
     let node = match node_arg {
@@ -182,7 +188,9 @@ fn render_from_args(
         background,
         max_pixels: context.limits().max_render_pixels,
     };
+    context.charge_operation()?;
     let rendered = render_document_png(document, &options)?;
+    context.check_budget()?;
     Ok((rendered, page, node, scale))
 }
 

@@ -1,6 +1,14 @@
-//! CPU pixel buffers and PNG encoding.
+//! CPU pixel buffers, image decoding, and PNG encoding.
 
+use std::collections::HashMap;
+use std::fmt;
+use std::io::Cursor;
 use std::path::Path;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+use image::{ImageFormat, ImageReader, Limits};
+use tiny_skia as sk;
 
 use crate::error::RenderError;
 
@@ -8,6 +16,8 @@ use crate::error::RenderError;
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum allowed pixel count for a single rendered image.
 pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
+/// Maximum allowed encoded image size in bytes.
+pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A straight-alpha RGBA8 image.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +121,263 @@ impl RgbaImage {
         let bytes = self.to_png()?;
         std::fs::write(path, bytes).map_err(|error| RenderError::Png(error.to_string()))
     }
+}
+
+/// A decoded image stored in premultiplied RGBA8 form for the rasterizers.
+#[derive(Clone)]
+pub struct DecodedImage {
+    width: u32,
+    height: u32,
+    pixmap: sk::Pixmap,
+}
+
+impl fmt::Debug for DecodedImage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DecodedImage")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DecodedImage {
+    /// Converts a straight-alpha image into a premultiplied render image.
+    pub fn from_rgba(image: &RgbaImage) -> Result<Self, RenderError> {
+        let width = image.width();
+        let height = image.height();
+        let mut pixmap = sk::Pixmap::new(width, height).ok_or_else(|| {
+            RenderError::Image(format!(
+                "could not allocate a {width}x{height} image pixmap"
+            ))
+        })?;
+        for (target, pixel) in pixmap
+            .pixels_mut()
+            .iter_mut()
+            .zip(image.pixels().as_chunks::<4>().0)
+        {
+            *target = sk::ColorU8::from_rgba(pixel[0], pixel[1], pixel[2], pixel[3]).premultiply();
+        }
+        Ok(Self {
+            width,
+            height,
+            pixmap,
+        })
+    }
+
+    /// Decodes PNG, JPEG, or WebP bytes into a render image.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, RenderError> {
+        let image = decode_image_bytes(bytes)?;
+        Self::from_rgba(&image)
+    }
+
+    /// Image width in pixels.
+    #[must_use]
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Image height in pixels.
+    #[must_use]
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub(crate) const fn pixmap(&self) -> &sk::Pixmap {
+        &self.pixmap
+    }
+}
+
+/// Decodes PNG, JPEG, or WebP bytes into a straight-alpha RGBA8 image.
+pub fn decode_image_bytes(bytes: &[u8]) -> Result<RgbaImage, RenderError> {
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(RenderError::Image(format!(
+            "encoded image of {} bytes exceeds the {} byte limit",
+            bytes.len(),
+            MAX_IMAGE_BYTES
+        )));
+    }
+    let format = image::guess_format(bytes)
+        .map_err(|error| RenderError::Image(format!("unrecognized image format: {error}")))?;
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
+        return Err(RenderError::Image(format!(
+            "unsupported image format {format:?}"
+        )));
+    }
+    let probe = ImageReader::with_format(Cursor::new(bytes), format);
+    let (width, height) = probe
+        .into_dimensions()
+        .map_err(|error| RenderError::Image(format!("could not read image dimensions: {error}")))?;
+    validate_dimensions(width, height)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(decode_limits());
+    let dynamic = reader
+        .decode()
+        .map_err(|error| RenderError::Image(format!("could not decode image: {error}")))?;
+    let rgba = dynamic.to_rgba8();
+    let width = rgba.width();
+    let height = rgba.height();
+    validate_dimensions(width, height)?;
+    RgbaImage::from_pixels(width, height, rgba.into_raw())
+}
+
+/// Decodes a base64 image data URL (`data:image/...;base64,...`).
+pub fn decode_image_data_url(data_url: &str) -> Result<RgbaImage, RenderError> {
+    decode_image_bytes(&decode_data_url_bytes(data_url)?)
+}
+
+/// Reads and decodes an image from a filesystem path.
+pub fn decode_image_path(path: impl AsRef<Path>) -> Result<RgbaImage, RenderError> {
+    let bytes = read_image_file(path.as_ref())?;
+    decode_image_bytes(&bytes)
+}
+
+/// Resolves and decodes an image reference given as a data URL, `base64:`
+/// payload, filesystem path, or raw base64 string.
+pub fn decode_image_ref(reference: &str) -> Result<RgbaImage, RenderError> {
+    decode_image_reference(reference, &HashMap::new())
+}
+
+pub(crate) fn decode_image_reference(
+    reference: &str,
+    assets: &HashMap<String, String>,
+) -> Result<RgbaImage, RenderError> {
+    let bytes = resolve_image_bytes(reference, assets)?;
+    decode_image_bytes(&bytes)
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_PIXELS.saturating_mul(8));
+    limits
+}
+
+fn resolve_image_bytes(
+    reference: &str,
+    assets: &HashMap<String, String>,
+) -> Result<Vec<u8>, RenderError> {
+    let reference = reference.trim();
+    if reference.is_empty() {
+        return Err(RenderError::Image(String::from("image reference is empty")));
+    }
+    if reference.starts_with("data:") {
+        return decode_data_url_bytes(reference);
+    }
+    if let Some(payload) = reference.strip_prefix("base64:") {
+        return decode_base64_payload(payload);
+    }
+    let path_text = reference.strip_prefix("file://").unwrap_or(reference);
+    let path = Path::new(path_text);
+    if path.is_file() {
+        return read_image_file(path);
+    }
+    if let Some(payload) = assets.get(reference) {
+        return decode_base64_payload(payload);
+    }
+    if looks_like_base64(reference)
+        && let Ok(bytes) = decode_base64_payload(reference)
+    {
+        return Ok(bytes);
+    }
+    Err(RenderError::Image(format!(
+        "image reference `{reference}` could not be resolved"
+    )))
+}
+
+fn decode_data_url_bytes(data_url: &str) -> Result<Vec<u8>, RenderError> {
+    let Some(rest) = data_url.strip_prefix("data:") else {
+        return Err(RenderError::Image(String::from(
+            "not a data URL image reference",
+        )));
+    };
+    let Some((header, payload)) = rest.split_once(',') else {
+        return Err(RenderError::Image(String::from(
+            "data URL is missing its comma separator",
+        )));
+    };
+    if !header
+        .split(';')
+        .any(|part| part.trim().eq_ignore_ascii_case("base64"))
+    {
+        return Err(RenderError::Image(String::from(
+            "image data URL must be base64 encoded",
+        )));
+    }
+    decode_base64_payload(payload)
+}
+
+fn decode_base64_payload(payload: &str) -> Result<Vec<u8>, RenderError> {
+    if payload.len() > MAX_IMAGE_BYTES.saturating_mul(2) {
+        return Err(RenderError::Image(String::from(
+            "base64 image payload exceeds the byte limit",
+        )));
+    }
+    let cleaned: String = payload
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .collect();
+    let bytes = STANDARD
+        .decode(cleaned.as_bytes())
+        .or_else(|_| STANDARD_NO_PAD.decode(cleaned.trim_end_matches('=').as_bytes()))
+        .map_err(|error| RenderError::Image(format!("invalid base64 image: {error}")))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(RenderError::Image(format!(
+            "decoded image of {} bytes exceeds the {} byte limit",
+            bytes.len(),
+            MAX_IMAGE_BYTES
+        )));
+    }
+    Ok(bytes)
+}
+
+fn looks_like_base64(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.len() >= 16
+        && trimmed.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_' | b'\n' | b'\r')
+        })
+}
+
+fn read_image_file(path: &Path) -> Result<Vec<u8>, RenderError> {
+    let metadata = std::fs::metadata(path).map_err(|error| {
+        RenderError::Image(format!(
+            "could not stat image `{}`: {error}",
+            path.display()
+        ))
+    })?;
+    if !metadata.is_file() {
+        return Err(RenderError::Image(format!(
+            "image path `{}` is not a file",
+            path.display()
+        )));
+    }
+    if metadata.len() > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
+        return Err(RenderError::Image(format!(
+            "image file `{}` exceeds the {} byte limit",
+            path.display(),
+            MAX_IMAGE_BYTES
+        )));
+    }
+    let bytes = std::fs::read(path).map_err(|error| {
+        RenderError::Image(format!(
+            "could not read image `{}`: {error}",
+            path.display()
+        ))
+    })?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(RenderError::Image(format!(
+            "image file `{}` exceeds the {} byte limit",
+            path.display(),
+            MAX_IMAGE_BYTES
+        )));
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn validate_dimensions(width: u32, height: u32) -> Result<(), RenderError> {

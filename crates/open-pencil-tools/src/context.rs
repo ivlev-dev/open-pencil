@@ -1,10 +1,14 @@
 //! Tool execution context, document ownership, path policy, and undo history.
 
 use std::io::Read;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use open_pencil_editor::Editor;
 use open_pencil_graph::{Document, DocumentKind, NodeId, Transaction};
 use open_pencil_io::{DocumentFormat, IoLimits, IoRegistry};
+use serde_json::Value;
 
 use crate::{PathPolicy, ToolError};
 
@@ -24,6 +28,14 @@ pub const DEFAULT_MAX_FIND_RESULTS: usize = 1_000;
 pub const DEFAULT_MAX_HISTORY: usize = 100;
 /// Default maximum rendered pixel count for the render tool.
 pub const DEFAULT_MAX_RENDER_PIXELS: u64 = 16_000_000;
+/// Default wall-clock budget for one tool execution.
+pub const DEFAULT_MAX_EXECUTION_MS: u64 = 30_000;
+/// Default operation budget for one tool execution.
+pub const DEFAULT_MAX_OPERATIONS: u64 = 1_000_000;
+/// Default maximum number of cached idempotent results.
+pub const DEFAULT_MAX_IDEMPOTENT_ENTRIES: usize = 256;
+/// Default maximum serialized byte size of one cached idempotent result.
+pub const DEFAULT_MAX_IDEMPOTENT_RESULT_BYTES: usize = 256 * 1024;
 
 /// Limits applied to tool arguments and results.
 #[derive(Debug, Clone)]
@@ -44,6 +56,14 @@ pub struct ToolLimits {
     pub max_history: usize,
     /// Maximum pixel count rendered by the PNG tool.
     pub max_render_pixels: u64,
+    /// Maximum wall-clock time of one tool execution in milliseconds.
+    pub max_execution_ms: u64,
+    /// Maximum number of budgeted operations in one tool execution.
+    pub max_operations: u64,
+    /// Maximum number of cached idempotent results.
+    pub max_idempotent_entries: usize,
+    /// Maximum serialized byte size of one cached idempotent result.
+    pub max_idempotent_result_bytes: usize,
     /// Limits applied when reading and writing document archives.
     pub io_limits: IoLimits,
 }
@@ -59,8 +79,202 @@ impl Default for ToolLimits {
             max_find_results: DEFAULT_MAX_FIND_RESULTS,
             max_history: DEFAULT_MAX_HISTORY,
             max_render_pixels: DEFAULT_MAX_RENDER_PIXELS,
+            max_execution_ms: DEFAULT_MAX_EXECUTION_MS,
+            max_operations: DEFAULT_MAX_OPERATIONS,
+            max_idempotent_entries: DEFAULT_MAX_IDEMPOTENT_ENTRIES,
+            max_idempotent_result_bytes: DEFAULT_MAX_IDEMPOTENT_RESULT_BYTES,
             io_limits: IoLimits::default(),
         }
+    }
+}
+
+const NO_DEADLINE: u64 = u64::MAX;
+
+struct BudgetState {
+    origin: Instant,
+    deadline_nanos: AtomicU64,
+    operations: AtomicU64,
+    max_operations: AtomicU64,
+}
+
+#[derive(Clone)]
+pub(crate) struct BudgetHandle {
+    state: Arc<BudgetState>,
+}
+
+impl BudgetState {
+    fn new(max_operations: u64) -> Self {
+        Self {
+            origin: Instant::now(),
+            deadline_nanos: AtomicU64::new(NO_DEADLINE),
+            operations: AtomicU64::new(0),
+            max_operations: AtomicU64::new(max_operations),
+        }
+    }
+
+    fn elapsed_nanos(&self) -> u64 {
+        u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        let nanos = self.deadline_nanos.load(Ordering::Relaxed);
+        if nanos == NO_DEADLINE {
+            None
+        } else {
+            self.origin.checked_add(Duration::from_nanos(nanos))
+        }
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        let nanos = self.deadline_nanos.load(Ordering::Relaxed);
+        if nanos == NO_DEADLINE {
+            None
+        } else {
+            Some(Duration::from_nanos(
+                nanos.saturating_sub(self.elapsed_nanos()),
+            ))
+        }
+    }
+
+    fn check_deadline(&self) -> Result<(), ToolError> {
+        let nanos = self.deadline_nanos.load(Ordering::Relaxed);
+        if nanos != NO_DEADLINE && self.elapsed_nanos() >= nanos {
+            return Err(ToolError::Timeout(
+                "tool execution exceeded its time budget".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_operations(&self, operations: u64) -> Result<(), ToolError> {
+        let max = self.max_operations.load(Ordering::Relaxed);
+        if max == 0 || operations > max {
+            return Err(ToolError::BudgetExceeded(format!(
+                "tool execution exceeded the {max}-operation budget"
+            )));
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), ToolError> {
+        self.check_deadline()?;
+        self.check_operations(self.operations.load(Ordering::Relaxed))
+    }
+
+    fn charge(&self, count: u64) -> Result<(), ToolError> {
+        self.check_deadline()?;
+        let previous = self.operations.fetch_add(count, Ordering::Relaxed);
+        let next = previous.saturating_add(count);
+        self.check_deadline()?;
+        self.check_operations(next)
+    }
+}
+
+impl BudgetHandle {
+    fn begin(&self, timeout: Duration, max_operations: u64) {
+        self.state
+            .max_operations
+            .store(max_operations, Ordering::Relaxed);
+        self.state.operations.store(0, Ordering::Relaxed);
+        let offset = u128::from(self.state.elapsed_nanos());
+        let extra = timeout.as_nanos();
+        let nanos = offset
+            .saturating_add(extra)
+            .min(u128::from(NO_DEADLINE - 1));
+        self.state.deadline_nanos.store(
+            u64::try_from(nanos).unwrap_or(NO_DEADLINE - 1),
+            Ordering::Relaxed,
+        );
+    }
+
+    fn end(&self) {
+        self.state
+            .deadline_nanos
+            .store(NO_DEADLINE, Ordering::Relaxed);
+        self.state.operations.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn check(&self) -> Result<(), ToolError> {
+        self.state.check()
+    }
+
+    pub(crate) fn charge(&self, count: u64) -> Result<(), ToolError> {
+        self.state.charge(count)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct IdempotentResult {
+    pub(crate) tool: String,
+    pub(crate) arguments: String,
+    pub(crate) result: Value,
+}
+
+struct IdempotentCacheEntry {
+    key: String,
+    entry: IdempotentResult,
+    bytes: usize,
+}
+
+struct IdempotencyCache {
+    entries: Vec<IdempotentCacheEntry>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl IdempotencyCache {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            total_bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.total_bytes = 0;
+    }
+
+    fn get(&mut self, key: &str) -> Option<IdempotentResult> {
+        let index = self.entries.iter().position(|entry| entry.key == key)?;
+        let entry = self.entries.remove(index);
+        let result = entry.entry.clone();
+        self.entries.push(entry);
+        Some(result)
+    }
+
+    fn put(&mut self, key: String, entry: IdempotentResult) -> bool {
+        if self.max_entries == 0 || self.max_bytes == 0 {
+            return false;
+        }
+        let bytes = serde_json::to_vec(&entry.result)
+            .map(|bytes| bytes.len())
+            .unwrap_or(self.max_bytes.saturating_add(1));
+        if bytes > self.max_bytes {
+            return false;
+        }
+        if let Some(index) = self.entries.iter().position(|existing| existing.key == key) {
+            let old = self.entries.remove(index);
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.max_entries
+                || self.total_bytes.saturating_add(bytes) > self.max_bytes)
+        {
+            let oldest = self.entries.remove(0);
+            self.total_bytes = self.total_bytes.saturating_sub(oldest.bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.entries
+            .push(IdempotentCacheEntry { key, entry, bytes });
+        true
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -148,6 +362,8 @@ pub struct ToolContext {
     history: ToolHistory,
     path_policy: PathPolicy,
     limits: ToolLimits,
+    budget: BudgetHandle,
+    idempotency: IdempotencyCache,
 }
 
 impl ToolContext {
@@ -159,6 +375,13 @@ impl ToolContext {
             editor: Editor::new(kind),
             history: ToolHistory::new(limits.max_history),
             path_policy: PathPolicy::explicit(),
+            budget: BudgetHandle {
+                state: Arc::new(BudgetState::new(limits.max_operations)),
+            },
+            idempotency: IdempotencyCache::new(
+                limits.max_idempotent_entries,
+                limits.max_idempotent_result_bytes,
+            ),
             limits,
         }
     }
@@ -171,6 +394,13 @@ impl ToolContext {
             editor,
             history: ToolHistory::new(limits.max_history),
             path_policy: PathPolicy::explicit(),
+            budget: BudgetHandle {
+                state: Arc::new(BudgetState::new(limits.max_operations)),
+            },
+            idempotency: IdempotencyCache::new(
+                limits.max_idempotent_entries,
+                limits.max_idempotent_result_bytes,
+            ),
             limits,
         })
     }
@@ -186,8 +416,76 @@ impl ToolContext {
     #[must_use]
     pub fn with_limits(mut self, limits: ToolLimits) -> Self {
         self.history.limit = limits.max_history;
+        self.budget
+            .state
+            .max_operations
+            .store(limits.max_operations, Ordering::Relaxed);
+        self.idempotency = IdempotencyCache::new(
+            limits.max_idempotent_entries,
+            limits.max_idempotent_result_bytes,
+        );
         self.limits = limits;
         self
+    }
+
+    pub(crate) fn begin_execution(&mut self, timeout: Option<Duration>) {
+        let limit = Duration::from_millis(self.limits.max_execution_ms);
+        let effective = timeout.map_or(limit, |timeout| timeout.min(limit));
+        self.budget.begin(effective, self.limits.max_operations);
+    }
+
+    pub(crate) fn end_execution(&mut self) {
+        self.budget.end();
+    }
+
+    pub(crate) fn budget(&self) -> BudgetHandle {
+        self.budget.clone()
+    }
+
+    /// Returns the active execution deadline, when one is set.
+    #[must_use]
+    pub fn deadline(&self) -> Option<Instant> {
+        self.budget.state.deadline()
+    }
+
+    /// Returns the remaining wall-clock budget, when one is set.
+    #[must_use]
+    pub fn remaining_budget(&self) -> Option<Duration> {
+        self.budget.state.remaining()
+    }
+
+    /// Checks the active wall-clock and operation budgets.
+    pub fn check_budget(&self) -> Result<(), ToolError> {
+        self.budget.check()
+    }
+
+    /// Charges one operation against the active execution budget.
+    pub fn charge_operation(&self) -> Result<(), ToolError> {
+        self.budget.charge(1)
+    }
+
+    /// Charges several operations against the active execution budget.
+    pub fn charge_operations(&self, count: u64) -> Result<(), ToolError> {
+        self.budget.charge(count)
+    }
+
+    pub(crate) fn idempotent_get(&mut self, key: &str) -> Option<IdempotentResult> {
+        self.idempotency.get(key)
+    }
+
+    pub(crate) fn idempotent_store(&mut self, key: String, entry: IdempotentResult) -> bool {
+        self.idempotency.put(key, entry)
+    }
+
+    /// Number of cached idempotent results.
+    #[must_use]
+    pub fn idempotency_cache_len(&self) -> usize {
+        self.idempotency.len()
+    }
+
+    /// Clears all cached idempotent results.
+    pub fn clear_idempotency_cache(&mut self) {
+        self.idempotency.clear();
     }
 
     /// Returns the path policy.
@@ -262,37 +560,66 @@ impl ToolContext {
 
     /// Restores document, page, and selection from a snapshot and clears history.
     pub fn restore_snapshot(&mut self, snapshot: ContextSnapshot) -> Result<(), ToolError> {
+        self.check_budget()?;
         self.editor = build_editor(
             snapshot.document,
             snapshot.current_page,
             &snapshot.selection,
         )?;
         self.history.clear();
+        self.idempotency.clear();
         Ok(())
     }
 
     /// Replaces the document with a newly read document and clears history.
     pub fn replace_document(&mut self, document: Document) -> Result<(), ToolError> {
+        self.check_budget()?;
         self.editor = Editor::with_document(document)?;
         self.history.clear();
+        self.idempotency.clear();
         Ok(())
     }
 
     /// Reads and replaces the document from a path allowed by the path policy.
     pub fn open_document_path(&mut self, raw_path: &str) -> Result<std::path::PathBuf, ToolError> {
+        self.check_budget()?;
         let resolved = self.path_policy.resolve_read(raw_path)?;
+        self.check_budget()?;
         let file = std::fs::File::open(&resolved)
             .map_err(|error| ToolError::io_from("open document", &error))?;
         let bytes =
             read_bounded_bytes(file, self.limits.io_limits.max_input_bytes, "read document")?;
+        self.check_budget()?;
         let registry = IoRegistry::with_limits(self.limits.io_limits.clone());
         let document = registry.read_document(&bytes)?;
+        self.check_budget()?;
         self.replace_document(document)?;
+        self.check_budget()?;
         Ok(resolved)
+    }
+
+    pub(crate) fn history_len(&self) -> usize {
+        self.history.undo.len()
+    }
+
+    pub(crate) fn rollback_to_snapshot(
+        &mut self,
+        snapshot: ContextSnapshot,
+        undo_len: usize,
+    ) -> Result<(), ToolError> {
+        self.editor = build_editor(
+            snapshot.document,
+            snapshot.current_page,
+            &snapshot.selection,
+        )?;
+        self.history.undo.truncate(undo_len);
+        self.history.redo.clear();
+        Ok(())
     }
 
     /// Undoes the latest snapshot step.
     pub fn undo(&mut self) -> HistoryOutcome {
+        self.idempotency.clear();
         let Some(entry) = self.history.undo.pop() else {
             return HistoryOutcome {
                 changed: false,
@@ -328,6 +655,7 @@ impl ToolContext {
 
     /// Redoes the most recently undone snapshot step.
     pub fn redo(&mut self) -> HistoryOutcome {
+        self.idempotency.clear();
         let Some(entry) = self.history.redo.pop() else {
             return HistoryOutcome {
                 changed: false,
@@ -374,6 +702,7 @@ impl ToolContext {
         label: &str,
         action: impl FnOnce(&mut Transaction<'_>) -> Result<T, ToolError>,
     ) -> Result<T, ToolError> {
+        self.check_budget()?;
         let before = self.snapshot();
         let placeholder = Editor::new(before.document.kind());
         let editor = std::mem::replace(&mut self.editor, placeholder);
@@ -383,7 +712,9 @@ impl ToolContext {
         let result = (|| -> Result<T, ToolError> {
             let mut transaction = document.transaction();
             let value = action(&mut transaction)?;
+            self.check_budget()?;
             transaction.commit()?;
+            self.check_budget()?;
             Ok(value)
         })();
         match result {
@@ -395,6 +726,51 @@ impl ToolContext {
             Err(error) => {
                 let _ = self.restore_editor(before);
                 Err(error)
+            }
+        }
+    }
+
+    /// Runs an editor-state command that does not touch document history.
+    pub(crate) fn apply_editor_state<T>(
+        &mut self,
+        action: impl FnOnce(&mut Editor) -> Result<T, open_pencil_editor::EditorError>,
+    ) -> Result<T, ToolError> {
+        self.check_budget()?;
+        let before = self.snapshot();
+        match action(&mut self.editor) {
+            Ok(value) => match self.check_budget() {
+                Ok(()) => Ok(value),
+                Err(error) => {
+                    let _ = self.restore_editor(before);
+                    Err(error)
+                }
+            },
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Runs an editor command and records a snapshot undo step.
+    pub(crate) fn apply_editor<T>(
+        &mut self,
+        label: &str,
+        action: impl FnOnce(&mut Editor) -> Result<T, open_pencil_editor::EditorError>,
+    ) -> Result<T, ToolError> {
+        self.check_budget()?;
+        let before = self.snapshot();
+        match action(&mut self.editor) {
+            Ok(value) => match self.check_budget() {
+                Ok(()) => {
+                    self.history.record(label, before);
+                    Ok(value)
+                }
+                Err(error) => {
+                    let _ = self.restore_editor(before);
+                    Err(error)
+                }
+            },
+            Err(error) => {
+                let _ = self.restore_editor(before);
+                Err(error.into())
             }
         }
     }
@@ -479,6 +855,8 @@ pub(crate) fn resolve_supported_format(
             "jam" => DocumentFormat::Jam,
             "deck" => DocumentFormat::Deck,
             "svg" => DocumentFormat::Svg,
+            "html" => DocumentFormat::Html,
+            "jsx" => DocumentFormat::Jsx,
             other => {
                 return Err(ToolError::InvalidInput(format!(
                     "unsupported document format: {other}"

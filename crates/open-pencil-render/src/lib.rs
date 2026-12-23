@@ -30,21 +30,30 @@
 //!
 //! # Current scope and known limits
 //!
-//! The CPU backend covers solid/linear/radial fills, corner radii, rotation, opacity, clipping,
-//! strokes (cap/join/width/dash), polygon/star/line/ellipse/vector-bounds geometry, and
-//! solid/gradient text with glyph outlines from `skrifa`. The GPU backend renders rounded
-//! rectangles, ellipses, lines, solid/linear/radial paints, basic strokes, scissor clips, and
-//! glyph-atlas text; polygon/star/vector paths are deferred to a future Vello/path pass and are
-//! skipped on the GPU. Both backends currently use the sRGB fast path ([`ColorSpace::Srgb`]) and
-//! source-over blending only. Group/frame opacity multiplies into children instead of isolating an
-//! offscreen layer, rotated clips are approximated by their axis-aligned bounds, image paints draw
-//! a placeholder until image assets are wired, and effects (blur/shadow/glass), non-normal blend
-//! modes, masks, P3/linear color management, and `SkSL` shaders remain extension points.
+//! The CPU backend covers solid/linear/radial/image fills, corner radii, rotation, opacity,
+//! axis-aligned and rotated polygon clipping, strokes (cap/join/width/dash),
+//! polygon/star/line/ellipse/vector-path geometry with winding and even-odd fill rules,
+//! solid/gradient text with glyph outlines from `skrifa`, all graph blend modes through
+//! `tiny-skia`, sibling mask runs (alpha, vector outline, and luminance), isolated opacity/blend
+//! groups rendered to offscreen pixmaps, drop/inner shadows, layer blur, and background blur on
+//! shaped draws. Image paints decode PNG/JPEG/WebP from data URLs, base64, file paths, or
+//! document assets, support `Fill`/`Fit`/`Crop`/`Tile` scale modes and color adjustments, and
+//! fall back to a neutral placeholder when an image is missing or malformed. The GPU backend
+//! renders rounded rectangles, ellipses, lines, solid/linear/radial paints, basic strokes, scissor
+//! clips, and glyph-atlas text; polygon/star/vector paths are deferred to a future Vello/path pass
+//! and are skipped on the GPU, which also ignores effects, blend modes, masks, rotated clip
+//! polygons, image textures, and group isolation. Both backends use the sRGB fast path
+//! ([`ColorSpace::Srgb`]). Layer blur on a group is still applied per draw rather than across the
+//! isolated layer, rounded clip corners are approximated by the clip polygon, vector masks ignore
+//! paint opacity only on the mask root, and P3/linear color management and `SkSL` shaders remain
+//! extension points.
 #![forbid(unsafe_code)]
 
 mod builder;
 mod color;
 mod cpu;
+mod custom_paint;
+mod effects;
 mod error;
 mod geometry;
 mod glyph;
@@ -52,7 +61,9 @@ mod gpu;
 mod gpu_atlas;
 mod gpu_scene;
 mod image;
+mod path;
 mod scene;
+mod shader;
 
 pub use builder::{
     DEFAULT_POLYGON_SIDES, DEFAULT_STAR_INNER_RATIO, DEFAULT_STAR_POINTS, MAX_TRAVERSAL_DEPTH,
@@ -67,8 +78,11 @@ pub use glyph::{
     rasterize_glyph, synthetic_bold_width,
 };
 pub use gpu::{GpuRenderer, GpuSurface};
-pub use image::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, RgbaImage};
+pub use image::{
+    DecodedImage, MAX_IMAGE_BYTES, MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS, RgbaImage,
+    decode_image_bytes, decode_image_data_url, decode_image_path, decode_image_ref,
+};
 pub use scene::{
-    DrawOp, FontKey, FrameScene, GlyphPlacement, PaintSpec, Shape, ShapeDraw, StrokeStyle,
-    TextDraw, TextRun,
+    ClipPolygon, DrawOp, FillRule, FontKey, FrameScene, GlyphPlacement, GroupDraw, MaskDraw,
+    PaintSpec, PathSegment, Shape, ShapeDraw, StrokeStyle, TextDraw, TextRun,
 };

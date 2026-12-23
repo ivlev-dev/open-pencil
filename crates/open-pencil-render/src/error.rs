@@ -23,6 +23,9 @@ pub enum RenderError {
         /// Why the image was rejected.
         reason: &'static str,
     },
+    /// An image asset could not be resolved, decoded, or allocated.
+    #[error("image error: {0}")]
+    Image(String),
     /// A render target does not match the scene's pixel dimensions.
     #[error(
         "render target {actual_width}x{actual_height} does not match scene {expected_width}x{expected_height}"

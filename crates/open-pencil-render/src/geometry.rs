@@ -108,6 +108,26 @@ impl Affine2D {
         )
     }
 
+    /// Returns the inverse transform, or `None` when the transform is singular or not finite.
+    #[must_use]
+    pub fn invert(self) -> Option<Self> {
+        if !self.is_finite() {
+            return None;
+        }
+        let determinant = self.a * self.d - self.b * self.c;
+        if !determinant.is_finite() || determinant.abs() <= f32::EPSILON {
+            return None;
+        }
+        let a = self.d / determinant;
+        let b = -self.b / determinant;
+        let c = -self.c / determinant;
+        let d = self.a / determinant;
+        let tx = -(a * self.tx + c * self.ty);
+        let ty = -(b * self.tx + d * self.ty);
+        let inverse = Self { a, b, c, d, tx, ty };
+        inverse.is_finite().then_some(inverse)
+    }
+
     /// Returns whether all coefficients are finite.
     #[must_use]
     pub fn is_finite(self) -> bool {

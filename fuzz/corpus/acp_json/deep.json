@@ -1,0 +1,1 @@
+{"type":"object","properties":{"x":{"type":"string","enum":[{"nested":[[[[{"a":1}]]]]}]}}}

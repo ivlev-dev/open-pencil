@@ -1,0 +1,26 @@
+[package]
+name = "open-pencil-bench"
+version = "0.1.0"
+description = "Performance and memory benchmarks for the Rust OpenPencil rewrite."
+edition.workspace = true
+license = "GPL-3.0-only"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "open-pencil-bench"
+path = "src/main.rs"
+
+[dependencies]
+open-pencil-graph.workspace = true
+open-pencil-io.workspace = true
+open-pencil-layout.workspace = true
+open-pencil-protocol.workspace = true
+open-pencil-render.workspace = true
+open-pencil-tools.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

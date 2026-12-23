@@ -1,0 +1,108 @@
+import { Theme } from "../theme.slint";
+import { Icon, IconName } from "../icons.slint";
+import { MenuItem } from "../types.slint";
+
+export component Menu inherits Rectangle {
+    in property <[MenuItem]> items;
+    in property <length> menu-min-width: 0px;
+    in property <bool> check-gutter: false;
+    callback selected(index: int);
+
+    property <bool> any-check: root.check-gutter;
+    property <bool> shown: false;
+    init => { root.shown = true; }
+
+    width: max(root.menu-min-width, items-layout.preferred-width);
+    height: items-layout.preferred-height;
+    border-radius: Theme.radius-xl;
+    background: Theme.color-panel;
+    border-width: 1px;
+    border-color: Theme.color-border;
+    drop-shadow-color: Theme.floating-shadow-color;
+    drop-shadow-offset-y: Theme.floating-shadow-y;
+    drop-shadow-blur: Theme.floating-shadow-blur;
+    opacity: root.shown ? 1.0 : 0.0;
+    transform-scale-x: root.shown ? 100% : 95%;
+    transform-scale-y: root.shown ? 100% : 95%;
+    transform-origin: { x: self.width / 2, y: 0px };
+    animate opacity { duration: Theme.motion-quick; }
+    animate transform-scale-x { duration: Theme.motion-quick; }
+    animate transform-scale-y { duration: Theme.motion-quick; }
+
+    items-layout := VerticalLayout {
+        padding: 4px;
+        spacing: 0px;
+
+        for item[index] in root.items : Rectangle {
+            if item.separator-before : Rectangle {
+                height: 9px;
+                background: transparent;
+                Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: parent.width - 8px;
+                    height: 1px;
+                    background: Theme.color-border;
+                }
+            }
+
+            height: item-layout.preferred-height;
+            accessible-role: AccessibleRole.button;
+            accessible-label: item.label;
+            accessible-enabled: item.enabled;
+            accessible-action-default => { if item.enabled { root.selected(index); } }
+            border-radius: Theme.radius-sm;
+            background: item-ta.has-hover && item.enabled ? Theme.color-hover : transparent;
+            animate background { duration: Theme.motion-colors; }
+
+            if root.any-check && item.selected : Icon {
+                x: 8px;
+                y: (parent.height - self.height) / 2;
+                name: IconName.Check;
+                icon-size: Theme.icon-xs;
+                colorize: Theme.color-primary;
+            }
+
+            item-layout := HorizontalLayout {
+                padding-left: root.any-check ? 28px : 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                if item.has-icon : Icon {
+                    name: item.icon;
+                    icon-size: Theme.icon-xs;
+                    colorize: item.destructive ? Theme.color-error : Theme.color-muted;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: item.label;
+                    font-size: Theme.text-2xs;
+                    font-weight: 400;
+                    color: !item.enabled ? Theme.color-muted.with-alpha(0.5)
+                        : item.destructive ? Theme.color-error
+                        : Theme.color-surface;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                if item.shortcut != "" : Text {
+                    text: item.shortcut;
+                    font-size: Theme.text-2xs;
+                    color: Theme.color-muted;
+                    vertical-alignment: center;
+                }
+            }
+
+            item-ta := TouchArea {
+                enabled: item.enabled;
+                mouse-cursor: item.enabled ? pointer : default;
+                clicked => { root.selected(index); }
+            }
+        }
+    }
+}

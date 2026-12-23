@@ -15,9 +15,9 @@ mod tests {
     use open_pencil_fig::kiwi::value::{decode_message, encode_message};
     use open_pencil_fig::model::{GUID, NodeChange, NodePhase, NodeType, ParentIndex};
     use open_pencil_graph::{
-        Color, CornerRadii, DataValue, Document, DocumentKind, Effect, ImageScaleMode, Node,
-        NodeKind, Paint, PaintKind, Stroke, StrokeCap, StrokeJoin, TextAlign, TextPayload,
-        Transform,
+        Color, CornerRadii, DataValue, Document, DocumentKind, Effect, GradientStop,
+        ImageScaleMode, Node, NodeKind, Paint, PaintKind, Point, Stroke, StrokeCap, StrokeJoin,
+        TextAlign, TextPayload, Transform,
     };
     use open_pencil_io::{
         DocumentFormat, IoError, IoLimits, IoRegistry, document_to_fig_archive,
@@ -260,7 +260,7 @@ mod tests {
                     PaintKind::LinearGradient { .. } | PaintKind::RadialGradient { .. } => {
                         gradient_fills += 1;
                     }
-                    PaintKind::Solid(_) => {}
+                    PaintKind::Solid(_) | PaintKind::MeshGradient(_) | PaintKind::Shader(_) => {}
                 }
             }
             effects += node.effects.len();
@@ -521,6 +521,97 @@ mod tests {
     }
 
     #[test]
+    fn round_trips_radial_gradient_geometry() {
+        let mut document = Document::new_named(DocumentKind::Design, "Radial");
+        let page = document.default_page().expect("page");
+        let cases = [
+            ("Square", 120.0_f32, 120.0_f32, 60.0_f32, 60.0_f32, 45.0_f32),
+            ("Wide", 320.0, 180.0, 80.0, 45.0, 70.0),
+            ("Tall", 90.0, 260.0, 40.0, 195.0, 35.0),
+            ("Zero Radius", 200.0, 150.0, 30.0, 130.0, 0.0),
+        ];
+        let radial_paint = |cx: f32, cy: f32, radius: f32| Paint {
+            kind: PaintKind::RadialGradient {
+                stops: vec![
+                    GradientStop {
+                        position: 0.0,
+                        color: Color::from_rgb8(255, 0, 0),
+                    },
+                    GradientStop {
+                        position: 1.0,
+                        color: Color::from_rgb8(0, 0, 255),
+                    },
+                ],
+                center: Point::new(cx, cy),
+                radius,
+            },
+            opacity: 1.0,
+            visible: true,
+        };
+        for (name, width, height, cx, cy, radius) in cases {
+            let (node, _) = document
+                .create_node(Some(page), NodeKind::Rectangle, name)
+                .expect("node");
+            document
+                .set_transform(node, Transform::new(0.0, 0.0, width, height))
+                .expect("transform");
+            document
+                .set_fills(node, vec![radial_paint(cx, cy, radius)])
+                .expect("fills");
+        }
+        let (stroke_node, _) = document
+            .create_node(Some(page), NodeKind::Rectangle, "Stroked")
+            .expect("stroke node");
+        document
+            .set_transform(stroke_node, Transform::new(0.0, 0.0, 240.0, 100.0))
+            .expect("stroke transform");
+        document
+            .set_strokes(
+                stroke_node,
+                vec![Stroke {
+                    paint: radial_paint(60.0, 75.0, 25.0),
+                    weight: 4.0,
+                    align: open_pencil_graph::StrokeAlign::Inside,
+                    cap: StrokeCap::Round,
+                    join: StrokeJoin::Round,
+                    dash_pattern: Vec::new(),
+                    visible: true,
+                }],
+            )
+            .expect("strokes");
+
+        let bytes = write_document(&document).expect("write");
+        let reread = from_fig_bytes(&bytes).expect("read");
+        reread.validate().expect("valid");
+        for (name, _, _, cx, cy, radius) in cases {
+            let node = node_by_name(&reread, name);
+            let PaintKind::RadialGradient {
+                center,
+                radius: actual,
+                ..
+            } = &node.fills[0].kind
+            else {
+                panic!("expected radial gradient fill on {name}");
+            };
+            assert!((center.x - cx).abs() < 0.01, "{name} center.x");
+            assert!((center.y - cy).abs() < 0.01, "{name} center.y");
+            assert!((actual - radius).abs() < 0.01, "{name} radius");
+        }
+        let stroked = node_by_name(&reread, "Stroked");
+        let PaintKind::RadialGradient {
+            center,
+            radius: actual,
+            ..
+        } = &stroked.strokes[0].paint.kind
+        else {
+            panic!("expected radial gradient stroke");
+        };
+        assert!((center.x - 60.0).abs() < 0.01);
+        assert!((center.y - 75.0).abs() < 0.01);
+        assert!((actual - 25.0).abs() < 0.01);
+    }
+
+    #[test]
     fn edits_existing_document_and_preserves_untouched_fields() {
         let mut document = from_fig_bytes(&fixture("circle-text.fig")).expect("read");
         let page = document.default_page().expect("page");
@@ -539,6 +630,7 @@ mod tests {
                     kind: PaintKind::Image(open_pencil_graph::ImagePaint {
                         image_ref: "deadbeef".into(),
                         scale_mode: ImageScaleMode::Fit,
+                        adjustments: Default::default(),
                     }),
                     opacity: 0.75,
                     visible: true,
@@ -675,7 +767,8 @@ mod tests {
             Some(DocumentFormat::Fig)
         );
         assert!(DocumentFormat::Fig.is_supported());
-        assert!(!DocumentFormat::Pen.is_supported());
+        assert!(DocumentFormat::Pen.is_supported());
+        assert!(DocumentFormat::Sketch.is_supported());
         assert_eq!(
             DocumentFormat::detect(&fixture("circle-text.fig")),
             DocumentFormat::Fig
@@ -701,11 +794,15 @@ mod tests {
         let fig_bytes = fixture("circle-text.fig");
         assert!(matches!(
             registry.read_document_with_format(&fig_bytes, DocumentFormat::Pen),
-            Err(IoError::UnsupportedFormat(DocumentFormat::Pen))
+            Err(IoError::InvalidPen(_))
+        ));
+        assert!(matches!(
+            registry.read_document_with_format(&fig_bytes, DocumentFormat::Sketch),
+            Err(IoError::InvalidSketch(_))
         ));
         assert!(matches!(
             registry.read_path_bytes(Path::new("drawing.sketch"), &fig_bytes),
-            Err(IoError::UnsupportedFormat(DocumentFormat::Sketch))
+            Err(IoError::InvalidSketch(_))
         ));
         assert!(matches!(
             registry.read_path_bytes(Path::new("board.jam"), &board_fixture()),

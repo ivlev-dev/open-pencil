@@ -5,8 +5,8 @@ use std::sync::Arc;
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BlendMode, ChangeSet, CornerRadii, Document, DocumentError, Effect, NodeId,
-    NodeKind, Paint, SourceMetadata, Stroke, TextPayload, Transform,
+    AutoLayout, BlendMode, ChangeSet, CornerRadii, Document, DocumentError, Effect, MaskType,
+    NodeId, NodeKind, Paint, SourceMetadata, Stroke, TextPayload, Transform,
 };
 
 impl Document {
@@ -79,6 +79,13 @@ impl Document {
     pub fn reorder(&mut self, id: NodeId, index: usize) -> Result<ChangeSet, DocumentError> {
         let mut tx = self.transaction();
         tx.reorder(id, index)?;
+        tx.commit()
+    }
+
+    /// Moves a page root to a new final index and commits the transaction.
+    pub fn move_page(&mut self, page: NodeId, index: usize) -> Result<ChangeSet, DocumentError> {
+        let mut tx = self.transaction();
+        tx.move_page(page, index)?;
         tx.commit()
     }
 
@@ -191,6 +198,24 @@ impl Document {
     ) -> Result<ChangeSet, DocumentError> {
         let mut tx = self.transaction();
         tx.set_blend_mode(id, mode)?;
+        tx.commit()
+    }
+
+    /// Sets whether the node masks its following siblings and commits the transaction.
+    pub fn set_is_mask(&mut self, id: NodeId, is_mask: bool) -> Result<ChangeSet, DocumentError> {
+        let mut tx = self.transaction();
+        tx.set_is_mask(id, is_mask)?;
+        tx.commit()
+    }
+
+    /// Sets the mask type and commits the transaction.
+    pub fn set_mask_type(
+        &mut self,
+        id: NodeId,
+        mask_type: MaskType,
+    ) -> Result<ChangeSet, DocumentError> {
+        let mut tx = self.transaction();
+        tx.set_mask_type(id, mask_type)?;
         tx.commit()
     }
 

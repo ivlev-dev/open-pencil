@@ -4,8 +4,10 @@ use open_pencil_editor::EditorError;
 use open_pencil_graph::DocumentError;
 use open_pencil_io::IoError;
 use open_pencil_layout::LayoutError;
+use open_pencil_protocol::{JsonRpcError, tool_error_to_jsonrpc};
 use open_pencil_render::RenderError;
 use open_pencil_text::TextError;
+use serde_json::{Value, json};
 use thiserror::Error;
 
 /// JSON-RPC code used for invalid tool arguments and unknown tools.
@@ -16,6 +18,10 @@ pub const TOOL_ACCESS_DENIED: i64 = -32001;
 pub const TOOL_LIMIT_EXCEEDED: i64 = -32003;
 /// JSON-RPC code used for tool execution failures.
 pub const TOOL_EXECUTION_ERROR: i64 = -32000;
+/// JSON-RPC code used when a tool execution exceeds its time budget.
+pub const TOOL_TIMEOUT: i64 = -32004;
+/// JSON-RPC code used when a tool execution exceeds its operation budget.
+pub const TOOL_BUDGET_EXCEEDED: i64 = -32005;
 
 /// Every failure a tool can report.
 #[derive(Debug, Error)]
@@ -46,6 +52,12 @@ pub enum ToolError {
     /// A configured limit was exceeded.
     #[error("limit exceeded: {0}")]
     LimitExceeded(String),
+    /// A tool execution exceeded its wall-clock budget.
+    #[error("tool execution timed out: {0}")]
+    Timeout(String),
+    /// A tool execution exceeded its operation budget.
+    #[error("tool execution budget exceeded: {0}")]
+    BudgetExceeded(String),
     /// A document operation failed.
     #[error(transparent)]
     Document(#[from] DocumentError),
@@ -87,6 +99,8 @@ impl ToolError {
             }
             Self::AccessDenied(_) => TOOL_ACCESS_DENIED,
             Self::LimitExceeded(_) => TOOL_LIMIT_EXCEEDED,
+            Self::Timeout(_) => TOOL_TIMEOUT,
+            Self::BudgetExceeded(_) => TOOL_BUDGET_EXCEEDED,
             Self::NodeNotFound(_)
             | Self::PageNotFound(_)
             | Self::Document(_)
@@ -98,6 +112,74 @@ impl ToolError {
             | Self::Io { .. }
             | Self::Serialization(_) => TOOL_EXECUTION_ERROR,
         }
+    }
+
+    /// Stable machine-readable error kind.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::UnknownTool(_) => "unknown_tool",
+            Self::InvalidArguments { .. } => "invalid_arguments",
+            Self::InvalidInput(_) => "invalid_input",
+            Self::NodeNotFound(_) => "node_not_found",
+            Self::PageNotFound(_) => "page_not_found",
+            Self::AccessDenied(_) => "access_denied",
+            Self::LimitExceeded(_) => "limit_exceeded",
+            Self::Timeout(_) => "timeout",
+            Self::BudgetExceeded(_) => "budget_exceeded",
+            Self::Document(_) => "document",
+            Self::Editor(_) => "editor",
+            Self::IoFormat(_) => "io_format",
+            Self::Render(_) => "render",
+            Self::Layout(_) => "layout",
+            Self::Text(_) => "text",
+            Self::Io { .. } => "io",
+            Self::Serialization(_) => "serialization",
+        }
+    }
+
+    /// Structured details for JSON-RPC error payloads.
+    #[must_use]
+    pub fn details(&self) -> Value {
+        match self {
+            Self::UnknownTool(name) => json!({"name": name}),
+            Self::InvalidArguments { tool, message } => {
+                json!({"tool": tool, "message": message})
+            }
+            Self::InvalidInput(message)
+            | Self::NodeNotFound(message)
+            | Self::PageNotFound(message)
+            | Self::AccessDenied(message)
+            | Self::LimitExceeded(message)
+            | Self::Timeout(message)
+            | Self::BudgetExceeded(message)
+            | Self::Serialization(message) => json!({"message": message}),
+            Self::Document(error) => json!({"message": error.to_string()}),
+            Self::Editor(error) => json!({"message": error.to_string()}),
+            Self::IoFormat(error) => json!({"message": error.to_string()}),
+            Self::Render(error) => json!({"message": error.to_string()}),
+            Self::Layout(error) => json!({"message": error.to_string()}),
+            Self::Text(error) => json!({"message": error.to_string()}),
+            Self::Io { operation, message } => json!({"operation": operation, "message": message}),
+        }
+    }
+
+    /// Whether this error is a budget or timeout failure.
+    #[must_use]
+    pub const fn is_budget_error(&self) -> bool {
+        matches!(self, Self::Timeout(_) | Self::BudgetExceeded(_))
+    }
+
+    /// Converts the failure into a structured JSON-RPC error for a tool call.
+    #[must_use]
+    pub fn to_jsonrpc(&self, tool: &str) -> JsonRpcError {
+        tool_error_to_jsonrpc(
+            tool,
+            self.kind(),
+            self.code(),
+            self.to_string(),
+            Some(self.details()),
+        )
     }
 
     /// Creates an I/O error from a `std::io::Error`.

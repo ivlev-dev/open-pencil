@@ -23,7 +23,7 @@ pub enum LayoutModeArg {
 }
 
 impl LayoutModeArg {
-    const fn to_graph(self) -> LayoutMode {
+    pub(crate) const fn to_graph(self) -> LayoutMode {
         match self {
             Self::Horizontal => LayoutMode::Horizontal,
             Self::Vertical => LayoutMode::Vertical,
@@ -47,7 +47,7 @@ pub enum PrimaryAxisAlignArg {
 }
 
 impl PrimaryAxisAlignArg {
-    const fn to_graph(self) -> PrimaryAxisAlign {
+    pub(crate) const fn to_graph(self) -> PrimaryAxisAlign {
         match self {
             Self::Min => PrimaryAxisAlign::Min,
             Self::Center => PrimaryAxisAlign::Center,
@@ -72,7 +72,7 @@ pub enum CounterAxisAlignArg {
 }
 
 impl CounterAxisAlignArg {
-    const fn to_graph(self) -> CounterAxisAlign {
+    pub(crate) const fn to_graph(self) -> CounterAxisAlign {
         match self {
             Self::Min => CounterAxisAlign::Min,
             Self::Center => CounterAxisAlign::Center,
@@ -95,7 +95,7 @@ pub enum SizingArg {
 }
 
 impl SizingArg {
-    const fn to_graph(self) -> SizingMode {
+    pub(crate) const fn to_graph(self) -> SizingMode {
         match self {
             Self::Fixed => SizingMode::Fixed,
             Self::Hug => SizingMode::Hug,

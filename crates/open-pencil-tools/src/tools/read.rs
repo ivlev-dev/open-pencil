@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::context::BudgetHandle;
 use crate::registry::{ToolCategory, ToolDef, ToolPolicy, make_info, output_object, parse_args};
 use crate::tools::meta::EmptyArgs;
 use crate::values::{
@@ -270,6 +271,7 @@ fn find_nodes(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
     let mut total = 0usize;
     let mut matches = Vec::new();
     for node in document.nodes() {
+        context.charge_operation()?;
         if document.is_page(node.id) {
             continue;
         }
@@ -338,7 +340,15 @@ fn get_tree(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolE
     }
     let depth = args.depth.unwrap_or(16).min(limits.max_tree_depth);
     let mut visited = 0usize;
-    let tree = build_tree(document, root, depth, &mut visited, limits.max_tree_nodes)?;
+    let budget = context.budget();
+    let tree = build_tree(
+        document,
+        root,
+        depth,
+        &mut visited,
+        limits.max_tree_nodes,
+        &budget,
+    )?;
     Ok(json!({
         "page": format_node_id(page),
         "root": format_node_id(root),
@@ -348,13 +358,15 @@ fn get_tree(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolE
     }))
 }
 
-fn build_tree(
+pub(crate) fn build_tree(
     document: &open_pencil_graph::Document,
     id: open_pencil_graph::NodeId,
     depth: usize,
     visited: &mut usize,
     max_nodes: usize,
+    budget: &BudgetHandle,
 ) -> Result<Value, ToolError> {
+    budget.charge(1)?;
     if *visited >= max_nodes {
         return Err(ToolError::LimitExceeded(format!(
             "tree traversal exceeds the {max_nodes}-node limit"
@@ -369,7 +381,14 @@ fn build_tree(
         if depth > 0 {
             let mut children = Vec::with_capacity(node.children.len());
             for child in &node.children {
-                children.push(build_tree(document, *child, depth - 1, visited, max_nodes)?);
+                children.push(build_tree(
+                    document,
+                    *child,
+                    depth - 1,
+                    visited,
+                    max_nodes,
+                    budget,
+                )?);
             }
             object.insert("children".to_owned(), Value::Array(children));
         } else if !node.children.is_empty() {

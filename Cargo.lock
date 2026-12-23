@@ -3820,6 +3820,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -5512,24 +5513,55 @@ dependencies = [
 [[package]]
 name = "open-pencil-api"
 version = "0.1.0"
+dependencies = [
+ "open-pencil-editor",
+ "open-pencil-graph",
+ "open-pencil-io",
+ "open-pencil-tools",
+ "serde",
+ "serde_json",
+ "smol_str 0.3.7",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "open-pencil-app"
 version = "0.1.0"
 dependencies = [
+ "arboard",
+ "base64 0.22.1",
  "i-slint-backend-testing",
  "open-pencil-acp",
  "open-pencil-editor",
  "open-pencil-graph",
  "open-pencil-io",
+ "open-pencil-protocol",
  "open-pencil-render",
  "open-pencil-store",
+ "open-pencil-text",
+ "open-pencil-tools",
+ "rfd",
+ "serde",
  "serde_json",
  "slint",
  "slint-build",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "open-pencil-bench"
+version = "0.1.0"
+dependencies = [
+ "open-pencil-graph",
+ "open-pencil-io",
+ "open-pencil-layout",
+ "open-pencil-protocol",
+ "open-pencil-render",
+ "open-pencil-tools",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5541,6 +5573,7 @@ dependencies = [
  "open-pencil-io",
  "open-pencil-mcp",
  "open-pencil-protocol",
+ "open-pencil-store",
  "open-pencil-tools",
  "serde",
  "serde_json",
@@ -5621,10 +5654,15 @@ name = "open-pencil-io"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "image",
+ "miniz_oxide 0.9.1",
  "open-pencil-fig",
  "open-pencil-graph",
+ "open-pencil-html-engine",
+ "rawzip",
  "resvg",
  "roxmltree 0.21.2",
+ "serde",
  "serde_bytes",
  "serde_json",
  "smol_str 0.3.7",
@@ -5645,11 +5683,13 @@ name = "open-pencil-mcp"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "getrandom 0.4.3",
  "open-pencil-graph",
  "open-pencil-protocol",
  "open-pencil-tools",
  "serde",
  "serde_json",
+ "sha1",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -5658,8 +5698,10 @@ dependencies = [
 name = "open-pencil-protocol"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -5667,7 +5709,9 @@ dependencies = [
 name = "open-pencil-render"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bytemuck",
+ "image",
  "open-pencil-graph",
  "open-pencil-text",
  "png",
@@ -5696,6 +5740,10 @@ version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
+ "miniz_oxide 0.9.1",
+ "open-pencil-graph",
+ "open-pencil-render",
+ "rawzip",
  "redb",
  "serde",
  "serde_json",
@@ -5709,9 +5757,14 @@ dependencies = [
 name = "open-pencil-text"
 version = "0.1.0"
 dependencies = [
+ "brotli-decompressor",
+ "flate2",
  "fontique 0.14.0",
  "parley 0.14.0",
+ "tempfile",
  "thiserror 2.0.21",
+ "unicode-segmentation",
+ "wuff",
 ]
 
 [[package]]
@@ -5723,6 +5776,7 @@ dependencies = [
  "open-pencil-graph",
  "open-pencil-io",
  "open-pencil-layout",
+ "open-pencil-protocol",
  "open-pencil-render",
  "open-pencil-text",
  "schemars 0.8.22",
@@ -7440,6 +7494,17 @@ checksum = "9f121f129345b5201873a0e253f630413d750b9d799613e2873fb768e592c2a7"
 dependencies = [
  "serde",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "sha1"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "digest 0.10.7",
 ]
 
 [[package]]

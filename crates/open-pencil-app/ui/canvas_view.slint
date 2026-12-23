@@ -1,15 +1,9 @@
 import { Theme } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
 import { DocKind } from "types.slint";
+import { AppState, AppActions } from "state.slint";
+import { I18n } from "i18n.slint";
 
-// Central editor surface handed to the GPU renderer.
-//
-// Integration contract for the renderer stage:
-// - Rust sets `AppState.canvas-image` to the `slint::Image` wrapping the shared wgpu texture and
-//   `AppState.canvas-ready = true` once a frame is available (see `AppController::set_canvas_image`).
-// - Pointer hooks below are the input seam; replace the placeholder with real IME/gesture
-//   handling and forward `CanvasInputEvent`s to `open-pencil-editor`.
-// - Overlays can be drawn into the same texture or added as children of this component.
 export component CanvasView inherits Rectangle {
     in property <bool> ready: false;
     in property <image> canvas-image;
@@ -33,20 +27,21 @@ export component CanvasView inherits Rectangle {
 
     callback resized(width: float, height: float);
     callback canvas-pressed(x: float, y: float, button: int);
+    callback canvas-double-clicked(x: float, y: float);
     callback canvas-dragged(x: float, y: float);
     callback canvas-released(x: float, y: float, button: int);
     callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+    callback canvas-hovered(x: float, y: float, shift: bool);
 
     changed width => { root.resized(root.width / 1px, root.height / 1px); }
     changed height => { root.resized(root.width / 1px, root.height / 1px); }
 
-    background: Theme.canvas;
+    background: Theme.color-canvas;
     horizontal-stretch: 1;
     vertical-stretch: 1;
     max-width: 100000px;
     max-height: 100000px;
 
-    // Rendered document texture (invisible until the renderer provides one).
     Image {
         x: 0;
         y: 0;
@@ -57,164 +52,211 @@ export component CanvasView inherits Rectangle {
         image-fit: fill;
     }
 
-    // Placeholder shown while the renderer is not attached yet.
     if !root.ready : Rectangle {
         background: transparent;
 
         VerticalLayout {
             alignment: center;
-            spacing: 12px;
+            spacing: 0px;
+            padding-left: 24px;
+            padding-right: 24px;
 
             Rectangle {
-                width: 64px;
-                height: 64px;
-                border-radius: Theme.radius-lg;
-                background: Theme.surface-container;
-                border-width: 1px;
-                border-color: Theme.outline-variant;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.color-panel-field;
 
                 Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     name: root.kind == DocKind.board ? IconName.StickyNote
                         : root.kind == DocKind.slides ? IconName.Presentation
                         : IconName.Frame;
-                    icon-size: 30px;
-                    colorize: Theme.on-surface-variant;
+                    icon-size: Theme.icon-md;
+                    colorize: Theme.color-muted;
                 }
             }
 
+            Rectangle { height: 12px; background: transparent; }
+
             Text {
-                text: "Canvas";
-                color: Theme.on-surface;
-                font-size: Theme.text-title;
-                font-weight: 600;
+                text: I18n.t("Canvas");
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
+                font-weight: 500;
                 horizontal-alignment: center;
             }
 
+            Rectangle { height: 2px; background: transparent; }
+
             Text {
-                text: "Rendering the document…";
-                color: Theme.on-surface-variant;
-                font-size: Theme.text-body-small;
+                text: I18n.t("Rendering the document…");
+                color: Theme.color-muted;
+                font-size: Theme.text-xs;
                 horizontal-alignment: center;
             }
         }
     }
 
-    // Selection highlight for the primary selected node (rotated around its center).
     if root.selection-active : Rectangle {
         x: root.selection-x * 1px;
         y: root.selection-y * 1px;
         width: max(1px, root.selection-w * 1px);
         height: max(1px, root.selection-h * 1px);
         background: transparent;
-        border-width: 2px;
-        border-color: #4f8df7;
         transform-rotation: root.selection-rotation;
+
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            border-width: 2px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width / 2 - 0.5px;
+            y: -17px;
+            width: 1px;
+            height: 17px;
+            background: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width / 2 - 5px;
+            y: -27px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: -4px;
+            y: -4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width / 2 - 4px;
+            y: -4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width - 4px;
+            y: -4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width - 4px;
+            y: parent.height / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width - 4px;
+            y: parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: parent.width / 2 - 4px;
+            y: parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: -4px;
+            y: parent.height - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
+
+        Rectangle {
+            x: -4px;
+            y: parent.height / 2 - 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.color-white;
+            border-width: 1px;
+            border-color: Theme.color-accent;
+        }
     }
 
-    // Marquee selection or shape-creation drag preview.
     if root.marquee-active : Rectangle {
         x: root.marquee-x * 1px;
         y: root.marquee-y * 1px;
         width: max(1px, root.marquee-w * 1px);
         height: max(1px, root.marquee-h * 1px);
-        background: #4f8df7.with-alpha(0.12);
+        background: Theme.color-accent.with-alpha(0.12);
         border-width: 1px;
-        border-color: #4f8df7;
+        border-color: Theme.color-accent;
     }
 
-    // Editor viewport chrome (page chip and zoom chip).
-    Rectangle {
-        x: 16px;
-        y: 16px;
-        width: page-chip.preferred-width;
-        height: 28px;
-        border-radius: Theme.radius-sm;
-        background: Theme.surface-container-high;
-        border-width: 1px;
-        border-color: Theme.outline-variant;
-
-        page-chip := HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 6px;
-            alignment: center;
-            Icon {
-                name: IconName.Layers;
-                icon-size: 14px;
-                colorize: Theme.on-surface-variant;
-                vertical-alignment: center;
-            }
-            Text {
-                text: root.page-label;
-                color: Theme.on-surface;
-                font-size: Theme.text-caption;
-                font-weight: 500;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    Rectangle {
-        x: parent.width - self.width - 16px;
-        y: 16px;
-        width: zoom-chip.preferred-width;
-        height: 28px;
-        border-radius: Theme.radius-sm;
-        background: Theme.surface-container-high;
-        border-width: 1px;
-        border-color: Theme.outline-variant;
-
-        zoom-chip := HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            alignment: center;
-            Text {
-                text: root.zoom-label;
-                color: Theme.on-surface;
-                font-size: Theme.text-caption;
-                font-weight: 500;
-                vertical-alignment: center;
-            }
-        }
-    }
-
-    // Active tool hint chip above the bottom edge.
-    if root.tool-hint != "" : Rectangle {
-        x: 16px;
-        y: parent.height - self.height - 16px;
-        width: min(parent.width - 32px, tool-hint-layout.preferred-width);
-        height: 28px;
-        border-radius: Theme.radius-sm;
-        background: Theme.surface-container-high;
-        border-width: 1px;
-        border-color: Theme.outline-variant;
-
-        tool-hint-layout := HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            alignment: center;
-            Text {
-                text: root.tool-hint;
-                color: Theme.on-surface;
-                font-size: Theme.text-caption;
-                font-weight: 500;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-    }
-
-    // Input seam for the editor/renderer stage.
     touch := TouchArea {
         x: 0;
         y: 0;
         width: 100%;
         height: 100%;
-        mouse-cursor: root.cursor-mode == 2 ? grab
-            : root.cursor-mode == 1 ? crosshair
+        mouse-cursor: root.cursor-mode == 1 ? crosshair
+            : root.cursor-mode == 2 ? grab
+            : root.cursor-mode == 3 ? grabbing
+            : root.cursor-mode == 4 ? nwse-resize
+            : root.cursor-mode == 5 ? nesw-resize
+            : root.cursor-mode == 6 ? ns-resize
+            : root.cursor-mode == 7 ? ew-resize
             : default;
 
         pointer-event(ev) => {
+            if ev.kind == PointerEventKind.move {
+                root.canvas-hovered(
+                    touch.mouse-x / 1px,
+                    touch.mouse-y / 1px,
+                    ev.modifiers.shift,
+                );
+            }
             if ev.kind == PointerEventKind.down {
                 root.canvas-pressed(
                     touch.mouse-x / 1px,
@@ -235,6 +277,10 @@ export component CanvasView inherits Rectangle {
             }
         }
 
+        double-clicked => {
+            root.canvas-double-clicked(touch.mouse-x / 1px, touch.mouse-y / 1px);
+        }
+
         moved => {
             root.canvas-dragged(touch.mouse-x / 1px, touch.mouse-y / 1px);
         }
@@ -247,6 +293,103 @@ export component CanvasView inherits Rectangle {
                 ev.delta-y / 1px,
             );
             return accept;
+        }
+    }
+
+    if AppState.inline-edit-active : Rectangle {
+        x: AppState.inline-edit-x * 1px;
+        y: AppState.inline-edit-y * 1px;
+        width: max(1px, AppState.inline-edit-w * 1px);
+        height: max(1px, AppState.inline-edit-h * 1px);
+        background: transparent;
+        transform-rotation: AppState.inline-edit-rotation;
+        border-width: 1px;
+        border-color: Theme.color-accent.with-alpha(0.65);
+
+        for rect in AppState.inline-edit-selection-rects : Rectangle {
+            x: rect.x * 1px;
+            y: rect.y * 1px;
+            width: max(1px, rect.w * 1px);
+            height: max(1px, rect.h * 1px);
+            background: Theme.color-accent.with-alpha(0.3);
+        }
+
+        inline-input := TextInput {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            accessible-label: I18n.t("Inline text editor");
+            font-family: AppState.inline-edit-font-family;
+            font-size: AppState.inline-edit-font-size * 1px;
+            font-weight: AppState.inline-edit-font-weight;
+            font-italic: AppState.inline-edit-font-italic;
+            letter-spacing: AppState.inline-edit-letter-spacing * 1px;
+            line-height-factor: AppState.inline-edit-line-height-factor;
+            color: AppState.inline-edit-color;
+            selection-background-color: transparent;
+            selection-foreground-color: AppState.inline-edit-color;
+            horizontal-alignment: AppState.inline-edit-horizontal-align == 1 ? center
+                : AppState.inline-edit-horizontal-align == 2 ? right : left;
+            vertical-alignment: AppState.inline-edit-vertical-align == 1 ? center
+                : AppState.inline-edit-vertical-align == 2 ? bottom : top;
+            wrap: TextWrap.word-wrap;
+            single-line: false;
+            property <int> edit-revision: AppState.inline-edit-revision;
+
+            init => {
+                self.text = AppState.inline-edit-text;
+                self.set-selection-offsets(
+                    AppState.inline-edit-anchor,
+                    AppState.inline-edit-focus,
+                );
+                self.focus();
+            }
+
+            changed edit-revision => {
+                self.text = AppState.inline-edit-text;
+                self.set-selection-offsets(
+                    AppState.inline-edit-anchor,
+                    AppState.inline-edit-focus,
+                );
+            }
+
+            edited => {
+                AppActions.inline-edit-changed(
+                    self.text,
+                    self.anchor-position-byte-offset,
+                    self.cursor-position-byte-offset,
+                );
+            }
+
+            changed cursor-position-byte-offset => {
+                AppActions.inline-edit-selection-changed(
+                    self.anchor-position-byte-offset,
+                    self.cursor-position-byte-offset,
+                );
+            }
+
+            changed anchor-position-byte-offset => {
+                AppActions.inline-edit-selection-changed(
+                    self.anchor-position-byte-offset,
+                    self.cursor-position-byte-offset,
+                );
+            }
+
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    AppActions.inline-edit-cancel();
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    if event.modifiers.shift && !(event.modifiers.control || event.modifiers.meta) {
+                        return reject;
+                    }
+                    AppActions.inline-edit-commit();
+                    return accept;
+                }
+                return reject;
+            }
         }
     }
 }

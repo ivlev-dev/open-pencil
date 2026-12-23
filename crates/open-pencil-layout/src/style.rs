@@ -200,8 +200,12 @@ pub enum AlignItems {
     FlexEnd,
     /// Center items on the cross axis.
     Center,
-    /// Align item baselines.
+    /// Align item first baselines.
     Baseline,
+    /// Align item first baselines.
+    FirstBaseline,
+    /// Align item baselines; Taffy aligns first baselines, so this matches `FirstBaseline`.
+    LastBaseline,
     /// Stretch items to fill the cross axis.
     #[default]
     Stretch,
@@ -755,7 +759,9 @@ fn map_align_items(items: AlignItems) -> TaffyAlignItems {
         AlignItems::FlexStart => TaffyAlignItems::FLEX_START,
         AlignItems::FlexEnd => TaffyAlignItems::FLEX_END,
         AlignItems::Center => TaffyAlignItems::CENTER,
-        AlignItems::Baseline => TaffyAlignItems::BASELINE,
+        AlignItems::Baseline | AlignItems::FirstBaseline | AlignItems::LastBaseline => {
+            TaffyAlignItems::BASELINE
+        }
         AlignItems::Stretch => TaffyAlignItems::STRETCH,
         AlignItems::Normal => TaffyAlignItems::NORMAL,
     }

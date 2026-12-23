@@ -12,6 +12,8 @@ test('Rust inputs follow the Cargo workspace and the packages that build its cra
   expect(inputs).toContain('packages/fig/package.json')
   expect(inputs).toContain('packages/scene-graph/scripts/')
   expect(inputs).toContain('Cargo.lock')
+  expect(inputs).toContain('packages/core/assets/')
+  expect(inputs).toContain('.github/workflows/rust-rewrite.yml')
   expect(inputs).not.toContain('packages/fig/src/')
   expect(inputs).not.toContain('bun.lock')
 })

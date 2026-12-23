@@ -5,8 +5,8 @@ use std::sync::Arc;
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BlendMode, CornerRadii, DocumentError, Effect, NodeField, NodeId, NodeKind, Paint,
-    PluginData, SourceMetadata, Stroke, TextPayload, Transaction, Transform,
+    AutoLayout, BlendMode, CornerRadii, DocumentError, Effect, MaskType, NodeField, NodeId,
+    NodeKind, Paint, PluginData, SourceMetadata, Stroke, TextPayload, Transaction, Transform,
 };
 
 impl Transaction<'_> {
@@ -121,6 +121,30 @@ impl Transaction<'_> {
         }
         self.doc.node_mut(id)?.blend_mode = mode;
         self.record_field(id, NodeField::BlendMode(before), NodeField::BlendMode(mode))
+    }
+
+    /// Sets whether the node masks its following siblings.
+    pub fn set_is_mask(&mut self, id: NodeId, is_mask: bool) -> Result<(), DocumentError> {
+        let before = self.node(id)?.is_mask;
+        if before == is_mask {
+            return Ok(());
+        }
+        self.doc.node_mut(id)?.is_mask = is_mask;
+        self.record_field(id, NodeField::IsMask(before), NodeField::IsMask(is_mask))
+    }
+
+    /// Sets how the node masks its following siblings.
+    pub fn set_mask_type(&mut self, id: NodeId, mask_type: MaskType) -> Result<(), DocumentError> {
+        let before = self.node(id)?.mask_type;
+        if before == mask_type {
+            return Ok(());
+        }
+        self.doc.node_mut(id)?.mask_type = mask_type;
+        self.record_field(
+            id,
+            NodeField::MaskType(before),
+            NodeField::MaskType(mask_type),
+        )
     }
 
     /// Sets corner radii.

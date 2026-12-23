@@ -1,20 +1,31 @@
 // Monochrome Lucide icons from `assets/icons`, tinted by Slint's `colorize`.
 
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 
 import { IconName } from "types.slint";
 
-
 export { IconName }
-
 
 export component Icon inherits Image {
     in property <IconName> name: IconName.Search;
-    in property <length> icon-size: 18px;
+    in property <length> icon-size: Theme.icon-sm;
+    property <bool> directional:
+        name == IconName.ArrowLeft
+        || name == IconName.ChevronLeft
+        || name == IconName.ChevronRight
+        || name == IconName.ArrowUpDown
+        || name == IconName.Undo2
+        || name == IconName.Redo2
+        || name == IconName.Send;
     width: icon-size;
     height: icon-size;
-    colorize: Theme.on-surface;
-    source: name == IconName.Search ? @image-url("assets/icons/search.svg")
+    colorize: Theme.color-surface;
+    transform-scale-x: I18n.rtl && directional ? -100% : 100%;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate colorize { duration: Theme.motion-colors; }
+    source: name == IconName.Home ? @image-url("assets/icons/house.svg")
+        : name == IconName.Search ? @image-url("assets/icons/search.svg")
         : name == IconName.X ? @image-url("assets/icons/x.svg")
         : name == IconName.Plus ? @image-url("assets/icons/plus.svg")
         : name == IconName.Pencil ? @image-url("assets/icons/pencil.svg")
@@ -61,5 +72,64 @@ export component Icon inherits Image {
         : name == IconName.FileText ? @image-url("assets/icons/file-text.svg")
         : name == IconName.Blocks ? @image-url("assets/icons/blocks.svg")
         : name == IconName.Play ? @image-url("assets/icons/play.svg")
+        : name == IconName.FilePlus ? @image-url("assets/icons/file-plus.svg")
+        : name == IconName.ChevronDown ? @image-url("assets/icons/chevron-down.svg")
+        : name == IconName.ChevronRight ? @image-url("assets/icons/chevron-right.svg")
+        : name == IconName.ChevronLeft ? @image-url("assets/icons/chevron-left.svg")
+        : name == IconName.ChevronUp ? @image-url("assets/icons/chevron-up.svg")
+        : name == IconName.Ellipsis ? @image-url("assets/icons/ellipsis.svg")
+        : name == IconName.LayoutGrid ? @image-url("assets/icons/layout-grid.svg")
+        : name == IconName.List ? @image-url("assets/icons/list.svg")
+        : name == IconName.ListChecks ? @image-url("assets/icons/list-checks.svg")
+        : name == IconName.Users ? @image-url("assets/icons/users.svg")
+        : name == IconName.Database ? @image-url("assets/icons/database.svg")
+        : name == IconName.LogIn ? @image-url("assets/icons/log-in.svg")
+        : name == IconName.LogOut ? @image-url("assets/icons/log-out.svg")
+        : name == IconName.Server ? @image-url("assets/icons/server.svg")
+        : name == IconName.ExternalLink ? @image-url("assets/icons/external-link.svg")
+        : name == IconName.Menu ? @image-url("assets/icons/menu.svg")
+        : name == IconName.Diamond ? @image-url("assets/icons/diamond.svg")
+        : name == IconName.DiamondPlus ? @image-url("assets/icons/diamond-plus.svg")
+        : name == IconName.Code ? @image-url("assets/icons/code.svg")
+        : name == IconName.WandSparkles ? @image-url("assets/icons/wand-sparkles.svg")
+        : name == IconName.ImagePlus ? @image-url("assets/icons/image-plus.svg")
+        : name == IconName.PanelsTopLeft ? @image-url("assets/icons/panels-top-left.svg")
+        : name == IconName.Columns2 ? @image-url("assets/icons/columns-2.svg")
+        : name == IconName.Rows2 ? @image-url("assets/icons/rows-2.svg")
+        : name == IconName.Loader2 ? @image-url("assets/icons/loader-circle.svg")
+        : name == IconName.Copy ? @image-url("assets/icons/copy.svg")
+        : name == IconName.Pause ? @image-url("assets/icons/pause.svg")
+        : name == IconName.RotateCcw ? @image-url("assets/icons/rotate-ccw.svg")
+        : name == IconName.Scaling ? @image-url("assets/icons/scaling.svg")
+        : name == IconName.Shapes ? @image-url("assets/icons/shapes.svg")
+        : name == IconName.Spline ? @image-url("assets/icons/spline.svg")
+        : name == IconName.Pipette ? @image-url("assets/icons/pipette.svg")
+        : name == IconName.Circle ? @image-url("assets/icons/circle.svg")
+        : name == IconName.Minus ? @image-url("assets/icons/minus.svg")
+        : name == IconName.Hand ? @image-url("assets/icons/hand.svg")
+        : name == IconName.MessageCircle ? @image-url("assets/icons/message-circle.svg")
+        : name == IconName.Star ? @image-url("assets/icons/star.svg")
+        : name == IconName.Triangle ? @image-url("assets/icons/triangle.svg")
+        : name == IconName.PanelLeft ? @image-url("assets/icons/panel-left.svg")
+        : name == IconName.PanelRight ? @image-url("assets/icons/panel-right.svg")
+        : name == IconName.PanelTop ? @image-url("assets/icons/panel-top.svg")
+        : name == IconName.Globe ? @image-url("assets/icons/globe.svg")
+        : name == IconName.GitCompareArrows ? @image-url("assets/icons/git-compare-arrows.svg")
+        : name == IconName.LockOpen ? @image-url("assets/icons/lock-open.svg")
+        : name == IconName.FileCheck ? @image-url("assets/icons/file-check.svg")
+        : name == IconName.Table ? @image-url("assets/icons/table.svg")
+        : name == IconName.Grid3x3 ? @image-url("assets/icons/grid-3x3.svg")
+        : name == IconName.Rows3 ? @image-url("assets/icons/rows-3.svg")
+        : name == IconName.Columns3 ? @image-url("assets/icons/columns-3.svg")
+        : name == IconName.Component ? @image-url("assets/icons/component.svg")
+        : name == IconName.Group ? @image-url("assets/icons/group.svg")
+        : name == IconName.SquaresIntersect ? @image-url("assets/icons/squares-intersect.svg")
+        : name == IconName.SquareDashed ? @image-url("assets/icons/square-dashed.svg")
+        : name == IconName.Film ? @image-url("assets/icons/film.svg")
+        : name == IconName.Smile ? @image-url("assets/icons/smile.svg")
+        : name == IconName.Library ? @image-url("assets/icons/library.svg")
+        : name == IconName.Crosshair ? @image-url("assets/icons/crosshair.svg")
+        : name == IconName.Unlink ? @image-url("assets/icons/unlink.svg")
+        : name == IconName.Sidebar ? @image-url("assets/icons/panel-left.svg")
         : @image-url("assets/icons/file-plus.svg");
 }

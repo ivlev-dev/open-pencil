@@ -30,6 +30,7 @@ This file holds the repository map and the rules that apply everywhere. Rules fo
 | `packages/design-jsx` | OpenPencil design JSX: elements, paint/effect helpers, variables, schema and authoring reference, JSX export, and a renderer that takes icons, SVG, and layout as injected services | `packages/design-jsx/AGENTS.md` |
 | `packages/theme` | OpenPencil's look as Tailwind CSS 4, with no framework: the design tokens (`tokens.css`) and tailwind-variants configs for buttons, inputs, alerts, links, settings, and Cloud's pages, which the app, the docs site, and pages built apart from the app share | `packages/theme/README.md` |
 | `packages/vue` | Headless Vue 3 SDK primitives, composables, commands, i18n, menu model | `packages/vue/AGENTS.md` |
+| `crates` | Rust + Slint rewrite workspace: graph, editor, layout, text, render, IO, store, tools, CLI, MCP, ACP client, and Slint app | `crates/open-pencil-app/README.md` |
 | `packages/test-support` | Private test helpers shared by more than one owner's tests (assertions, repository paths); owner-specific helpers stay in that owner's `tests/helpers` | — |
 | `packages/cli` | Headless `.fig` inspection, export, linting, `eval` | `packages/cli/AGENTS.md` |
 | `packages/mcp` | stdio and Hono HTTP MCP server reusing Core tools | `packages/mcp/AGENTS.md` |

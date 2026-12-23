@@ -57,7 +57,9 @@ pub fn import_document_tool() -> ToolDef {
 
 fn import_document(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: ImportDocumentArgs = parse_args("import_document", arguments)?;
+    context.check_budget()?;
     let path = context.open_document_path(&args.path)?;
+    context.check_budget()?;
     let document = context.document();
     Ok(json!({
         "path": path.display().to_string(),
@@ -93,12 +95,15 @@ pub fn export_document_tool() -> ToolDef {
 
 fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: ExportDocumentArgs = parse_args("export_document", arguments)?;
+    context.check_budget()?;
     let format = resolve_supported_format(args.format.as_deref(), &args.path)?;
     let resolved = context.path_policy().resolve_write(&args.path)?;
     let limits = context.limits().io_limits.clone();
     let max_output_bytes = limits.max_output_bytes;
     let registry = IoRegistry::with_limits(limits);
+    context.check_budget()?;
     let bytes = registry.write_document_as(context.document(), format)?;
+    context.check_budget()?;
     let actual = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     if actual > max_output_bytes {
         return Err(ToolError::LimitExceeded(format!(
@@ -106,6 +111,7 @@ fn export_document(context: &mut ToolContext, arguments: &Value) -> Result<Value
         )));
     }
     write_atomic(&resolved, &bytes)?;
+    context.check_budget()?;
     let kind = match format.document_kind() {
         Some(kind) => json!(kind),
         None => json!(format.to_string()),

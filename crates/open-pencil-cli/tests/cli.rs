@@ -484,4 +484,145 @@ mod tests {
         assert!(stdout_text(&missing).is_empty());
         assert!(!stderr_text(&missing).contains("panicked"));
     }
+
+    fn svg_fixture(dir: &tempfile::TempDir) -> String {
+        let path = dir.path().join("inline.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80">
+  <rect id="Box" x="10" y="10" width="100" height="60" rx="8" fill="#ff0000"/>
+  <circle id="Dot" cx="60" cy="40" r="12" fill="#00ff00"/>
+</svg>"##,
+        )
+        .unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn tool_invokes_registered_tools_with_json_args() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = svg_fixture(&dir);
+
+        let info = run(&["tool", "document_info", "--json"]);
+        assert!(info.status.success(), "stderr: {}", stderr_text(&info));
+        assert!(stderr_text(&info).is_empty());
+        let value: Value = serde_json::from_str(&stdout_text(&info)).unwrap();
+        assert_eq!(value["kind"], "design");
+
+        let found = run(&[
+            "tool",
+            "find_nodes",
+            "--input",
+            &input,
+            "--args",
+            r#"{"query":"box","kind":"rectangle"}"#,
+            "--json",
+        ]);
+        assert!(found.status.success(), "stderr: {}", stderr_text(&found));
+        let value: Value = serde_json::from_str(&stdout_text(&found)).unwrap();
+        assert_eq!(value["count"], 1);
+        assert_eq!(value["matches"][0]["name"], "Box");
+        assert_eq!(value["matches"][0]["kind"], "rectangle");
+
+        let human = run(&["tool", "document_info", "--args", "{}"]);
+        assert!(human.status.success(), "stderr: {}", stderr_text(&human));
+        let value: Value = serde_json::from_str(&stdout_text(&human)).unwrap();
+        assert_eq!(value["kind"], "design");
+    }
+
+    #[test]
+    fn tool_reports_json_rpc_errors_with_exit_codes() {
+        let unknown = run(&["tool", "missing_tool", "--args", "{}", "--json"]);
+        assert_eq!(unknown.status.code(), Some(2));
+        assert!(stdout_text(&unknown).is_empty());
+        let value: Value = serde_json::from_str(&stderr_text(&unknown)).unwrap();
+        assert_eq!(value["jsonrpc"], "2.0");
+        assert_eq!(value["error"]["code"], -32602);
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("missing_tool")
+        );
+
+        let invalid_json = run(&["tool", "document_info", "--args", "{bad", "--json"]);
+        assert_eq!(invalid_json.status.code(), Some(2));
+        assert!(stdout_text(&invalid_json).is_empty());
+        let value: Value = serde_json::from_str(&stderr_text(&invalid_json)).unwrap();
+        assert_eq!(value["jsonrpc"], "2.0");
+        assert_eq!(value["error"]["code"], -32700);
+
+        let invalid_args = run(&[
+            "tool",
+            "get_node",
+            "--args",
+            r#"{"unexpected":true}"#,
+            "--json",
+        ]);
+        assert_eq!(invalid_args.status.code(), Some(2));
+        let value: Value = serde_json::from_str(&stderr_text(&invalid_args)).unwrap();
+        assert_eq!(value["error"]["code"], -32602);
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("get_node")
+        );
+    }
+
+    #[test]
+    fn find_searches_nodes_by_query_and_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = svg_fixture(&dir);
+
+        let json = run(&["find", "box", "--input", &input, "--json"]);
+        assert!(json.status.success(), "stderr: {}", stderr_text(&json));
+        assert!(stderr_text(&json).is_empty());
+        let value: Value = serde_json::from_str(&stdout_text(&json)).unwrap();
+        assert_eq!(value["count"], 1);
+        assert_eq!(value["matches"][0]["name"], "Box");
+
+        let filtered = run(&[
+            "find", "D", "--input", &input, "--kind", "ellipse", "--json",
+        ]);
+        assert!(
+            filtered.status.success(),
+            "stderr: {}",
+            stderr_text(&filtered)
+        );
+        let value: Value = serde_json::from_str(&stdout_text(&filtered)).unwrap();
+        assert!(
+            value["matches"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["kind"] == "ellipse")
+        );
+
+        let human = run(&["find", "Box", "--input", &input]);
+        assert!(human.status.success(), "stderr: {}", stderr_text(&human));
+        let text = stdout_text(&human);
+        assert!(text.contains("Box [rectangle]"));
+
+        let empty = run(&["find", "   ", "--input", &input, "--json"]);
+        assert_eq!(empty.status.code(), Some(2));
+        let value: Value = serde_json::from_str(&stderr_text(&empty)).unwrap();
+        assert_eq!(value["error"]["code"], -32602);
+
+        let bad_kind = run(&[
+            "find", "Box", "--input", &input, "--kind", "bogus", "--json",
+        ]);
+        assert_eq!(bad_kind.status.code(), Some(2));
+        let value: Value = serde_json::from_str(&stderr_text(&bad_kind)).unwrap();
+        assert_eq!(value["error"]["code"], -32602);
+
+        let no_input = run(&["find", "Box", "--json"]);
+        assert!(
+            no_input.status.success(),
+            "stderr: {}",
+            stderr_text(&no_input)
+        );
+        let value: Value = serde_json::from_str(&stdout_text(&no_input)).unwrap();
+        assert_eq!(value["count"], 0);
+    }
 }

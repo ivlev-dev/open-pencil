@@ -1,0 +1,48 @@
+import { Theme } from "../theme.slint";
+
+export component Splitter inherits Rectangle {
+    in property <bool> vertical: false;
+    in property <float> min-value: 0.0;
+    in property <float> max-value: 1.0;
+    in-out property <float> value: 0.5;
+    callback dragged(delta: float);
+
+    property <bool> lit: ta.has-hover || ta.pressed;
+    property <length> last-x: 0px;
+    property <length> last-y: 0px;
+
+    background: transparent;
+
+    Rectangle {
+        x: root.vertical ? 0px : (root.width - self.width) / 2;
+        y: root.vertical ? (root.height - self.height) / 2 : 0px;
+        width: root.vertical ? root.width : 1px;
+        height: root.vertical ? 1px : root.height;
+        background: root.lit ? Theme.color-accent : Theme.color-border;
+        animate background { duration: Theme.motion-colors; }
+    }
+
+    ta := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: root.vertical ? row-resize : col-resize;
+
+        changed pressed => {
+            root.last-x = ta.mouse-x;
+            root.last-y = ta.mouse-y;
+        }
+        moved => {
+            if (ta.pressed) {
+                if root.vertical {
+                    root.dragged((ta.mouse-y - root.last-y) / 1px);
+                } else {
+                    root.dragged((ta.mouse-x - root.last-x) / 1px);
+                }
+                root.last-x = ta.mouse-x;
+                root.last-y = ta.mouse-y;
+            }
+        }
+    }
+}

@@ -603,6 +603,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn classifies_known_and_unknown_modes() {
+        assert_eq!(classify_mode("build"), ModeKind::Asks);
+        assert_eq!(classify_mode("plan"), ModeKind::Asks);
+        for mode in ["bypassPermissions", "auto", "yolo", "agent-full-access"] {
+            assert_eq!(classify_mode(mode), ModeKind::NeverAsks, "{mode}");
+        }
+        for mode in ["", "Build", "custom", "read-only"] {
+            assert_eq!(classify_mode(mode), ModeKind::Unknown, "{mode}");
+        }
+    }
+
+    #[test]
     fn questions_and_responses_round_trip_json() {
         let request = QuestionRequest {
             id: QuestionId::new(3),

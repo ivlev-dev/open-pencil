@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub type ProjectId = Uuid;
 /// Stable identifier of a design document.
 pub type DesignId = Uuid;
+/// Stable identifier of a published library record.
+pub type LibraryId = Uuid;
 /// UTC timestamp as milliseconds since the Unix epoch.
 pub type UnixMillis = u64;
 
@@ -247,5 +249,65 @@ impl RecoveryReport {
     /// Returns true when recovery found nothing to do.
     pub fn is_clean(&self) -> bool {
         self.events.is_empty()
+    }
+}
+
+/// One component exported by a published library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedComponent {
+    /// Stable component identifier within the library.
+    pub id: String,
+    /// Human-readable component name.
+    pub name: String,
+}
+
+/// Metadata for one component library published from a design.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedLibrary {
+    /// Unique library identifier.
+    pub id: LibraryId,
+    /// Design that owns the published components.
+    pub design_id: DesignId,
+    /// Display name of the library.
+    pub name: String,
+    /// Published library version.
+    pub version: String,
+    /// Components included in the published version.
+    pub components: Vec<PublishedComponent>,
+    /// First publication timestamp.
+    pub published_at: UnixMillis,
+    /// Last update timestamp.
+    pub updated_at: UnixMillis,
+}
+
+pub(crate) struct ImportDesignSpec<'a> {
+    pub(crate) requested_id: Option<DesignId>,
+    pub(crate) project_id: ProjectId,
+    pub(crate) name: &'a str,
+    pub(crate) kind: DesignKind,
+    pub(crate) created_at: UnixMillis,
+    pub(crate) updated_at: UnixMillis,
+    pub(crate) last_opened_at: Option<UnixMillis>,
+}
+
+/// Summary returned by [`crate::Store::cleanup_cache`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheCleanupReport {
+    /// Stale temporary thumbnail files that were removed.
+    pub removed_temp_files: Vec<String>,
+    /// Thumbnail files without a catalog owner that were removed.
+    pub removed_orphan_thumbnails: Vec<String>,
+    /// Referenced thumbnails removed to satisfy the cache size budget.
+    pub removed_oversized_thumbnails: Vec<String>,
+    /// Total bytes freed by the cleanup.
+    pub bytes_freed: u64,
+}
+
+impl CacheCleanupReport {
+    /// Returns true when no files were removed.
+    pub fn is_clean(&self) -> bool {
+        self.removed_temp_files.is_empty()
+            && self.removed_orphan_thumbnails.is_empty()
+            && self.removed_oversized_thumbnails.is_empty()
     }
 }

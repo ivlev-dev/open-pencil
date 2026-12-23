@@ -140,23 +140,38 @@ pub(crate) fn compile_scene(scene: &FrameScene) -> Result<GpuFrameData, RenderEr
 
 impl Compiler<'_> {
     fn compile(&mut self) {
-        let ops = &self.scene.ops;
+        self.compile_ops(&self.scene.ops, 1.0);
+    }
+
+    fn compile_ops(&mut self, ops: &[DrawOp], inherited_opacity: f32) {
         for op in ops {
             match op {
-                DrawOp::Shape(draw) => self.compile_shape(draw),
-                DrawOp::Text(draw) => self.compile_text(draw),
+                DrawOp::Shape(draw) => self.compile_shape(draw, inherited_opacity),
+                DrawOp::Text(draw) => self.compile_text(draw, inherited_opacity),
+                DrawOp::Group(group) => {
+                    let opacity = if group.opacity.is_finite() {
+                        group.opacity.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    self.compile_ops(
+                        &group.children,
+                        (inherited_opacity * opacity).clamp(0.0, 1.0),
+                    );
+                }
+                DrawOp::Mask(mask) => self.compile_ops(&mask.children, inherited_opacity),
             }
         }
     }
 
-    fn compile_shape(&mut self, draw: &ShapeDraw) {
+    fn compile_shape(&mut self, draw: &ShapeDraw, inherited_opacity: f32) {
         let Some(scissor) =
             DeviceClip::from_world(draw.clip, self.scene.viewport, self.width, self.height)
         else {
             return;
         };
         let opacity = if draw.opacity.is_finite() {
-            draw.opacity.clamp(0.0, 1.0)
+            (draw.opacity.clamp(0.0, 1.0) * inherited_opacity).clamp(0.0, 1.0)
         } else {
             return;
         };
@@ -279,21 +294,27 @@ impl Compiler<'_> {
                 };
                 self.push_instance(scissor, instance);
             }
-            Shape::Polygon { .. } | Shape::Star { .. } => {
+            Shape::Polygon { .. } | Shape::Star { .. } | Shape::Path { .. } => {
                 // Arbitrary path fills and strokes use the future vector-path/Vello pass; the GPU
-                // vertical slice renders primitives and text only.
+                // vertical slice renders primitives and text only. Skipping avoids painting an
+                // incorrect bounds rectangle.
             }
         }
     }
 
-    fn compile_text(&mut self, draw: &TextDraw) {
+    /// Compiles text glyph instances.
+    ///
+    /// Per-run solid colors are applied when present. Text-on-path glyph rotation and inline
+    /// object placeholders are rendered by the CPU backend only; the GPU backend keeps the draw's
+    /// single paint and baseline orientation as a documented fallback.
+    fn compile_text(&mut self, draw: &TextDraw, inherited_opacity: f32) {
         let Some(scissor) =
             DeviceClip::from_world(draw.clip, self.scene.viewport, self.width, self.height)
         else {
             return;
         };
         let opacity = if draw.opacity.is_finite() {
-            draw.opacity.clamp(0.0, 1.0)
+            (draw.opacity.clamp(0.0, 1.0) * inherited_opacity).clamp(0.0, 1.0)
         } else {
             return;
         };
@@ -306,8 +327,11 @@ impl Compiler<'_> {
         }
         let scale = self.scene.viewport.scale;
         let (cos, sin) = device.rotation_cos_sin();
-        let color = paint_solid_fallback(&draw.paint);
         for run in &draw.runs {
+            let color = run.color.map_or_else(
+                || paint_solid_fallback(&draw.paint),
+                |color| color_array(color, 1.0),
+            );
             for glyph in &run.glyphs {
                 let key = GlyphRasterKey {
                     path_key: GlyphPathKey::new(
@@ -475,6 +499,29 @@ impl Compiler<'_> {
                 grad_start: 0.0,
                 grad_count: 0.0,
             },
+            PaintSpec::MeshGradient { points } => {
+                let color = points.first().map_or([0.0; 4], |point| {
+                    let color = point.color;
+                    [color.r, color.g, color.b, color.a]
+                });
+                PaintParams {
+                    kind: PAINT_SOLID,
+                    color,
+                    grad: [0.0; 4],
+                    grad_start: 0.0,
+                    grad_count: 0.0,
+                }
+            }
+            PaintSpec::Shader { paint } => {
+                let color = paint.fallback;
+                PaintParams {
+                    kind: PAINT_SOLID,
+                    color: [color.r, color.g, color.b, color.a],
+                    grad: [0.0; 4],
+                    grad_start: 0.0,
+                    grad_count: 0.0,
+                }
+            }
         }
     }
 

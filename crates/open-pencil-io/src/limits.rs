@@ -29,6 +29,8 @@ pub struct IoLimits {
     pub max_nodes: usize,
     /// Maximum number of pages.
     pub max_pages: usize,
+    /// Maximum pixel count of one exported page or decoded image.
+    pub max_pixels: u64,
     /// Maximum node nesting depth.
     pub max_depth: usize,
     /// Maximum size of one string field (name, text content, plugin data, and similar) in bytes.
@@ -61,6 +63,7 @@ impl Default for IoLimits {
             max_assets: 10_000,
             max_nodes: 2_000_000,
             max_pages: 10_000,
+            max_pixels: 33_554_432,
             max_depth: 256,
             max_string_bytes: 16 * 1024 * 1024,
             max_style_entries: 4096,

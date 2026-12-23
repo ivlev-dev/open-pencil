@@ -132,8 +132,9 @@ fn worker_main(
     }
 
     while let Ok(command) = commands.recv() {
-        let opened = match &command {
-            Command::OpenDesign(id) => Some(*id),
+        let requested_open = match &command {
+            Command::OpenDesign(id) => Some(Some(*id)),
+            Command::OpenDocument { .. } => Some(None),
             _ => None,
         };
         let saved = match &command {
@@ -142,6 +143,9 @@ fn worker_main(
         };
         match core.apply(command) {
             Ok(snapshot) => {
+                let opened = requested_open.and_then(|direct| {
+                    direct.or_else(|| snapshot.editor.as_ref().map(|session| session.design_id))
+                });
                 let updated = BackendEvent::Updated {
                     snapshot: snapshot.clone(),
                 };

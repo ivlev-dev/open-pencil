@@ -10,13 +10,20 @@
 
 pub mod ai;
 pub mod canvas;
+pub mod clipboard;
 pub mod controller;
 pub mod core;
 pub mod error;
+pub mod export;
 pub mod gpu_surface;
+pub mod i18n;
+pub mod inline_text;
 pub mod inspector;
+pub mod integration;
+pub mod ipc;
 pub mod model;
 pub mod questions;
+mod selection;
 pub mod session;
 pub mod worker;
 
@@ -47,7 +54,12 @@ pub use generated::*;
 /// Selects the Slint backend, builds the main window, and runs the app.
 pub fn run() -> Result<(), slint::PlatformError> {
     gpu_surface::configure_backend()?;
+    let targets = integration::launch_targets(std::env::args().skip(1));
+    if let Ok(true) = integration::forward_to_running_instance(&targets) {
+        return Ok(());
+    }
     let app = AppController::new()?;
+    app.handle_startup_targets(&targets);
     app.run()
 }
 
@@ -56,6 +68,9 @@ mod ui_tests;
 
 #[cfg(test)]
 mod flow_tests;
+
+#[cfg(test)]
+mod ipc_tests;
 
 #[cfg(test)]
 mod tests {
@@ -70,7 +85,7 @@ mod tests {
         let window = app.window();
         let state = window.global::<AppState>();
         assert!(!state.get_loading());
-        assert_eq!(state.get_section_title().as_str(), "Recent designs");
+        assert_eq!(state.get_section_title().as_str(), "Recent files");
         assert_eq!(state.get_projects().row_count(), 0);
         assert_eq!(state.get_designs().row_count(), 0);
         assert!(app.show().is_ok());

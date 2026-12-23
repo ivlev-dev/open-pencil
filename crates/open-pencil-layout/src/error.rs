@@ -27,6 +27,24 @@ pub enum LayoutError {
     /// A child identifier was listed more than once.
     #[error("layout node {0:?} was listed as a child more than once")]
     DuplicateChild(crate::LayoutNodeId),
+    /// A child identifier is not attached to the referenced parent.
+    #[error("layout node {child:?} is not a child of {parent:?}")]
+    ChildNotFound {
+        /// Parent node that was searched.
+        parent: crate::LayoutNodeId,
+        /// Child node that was not found.
+        child: crate::LayoutNodeId,
+    },
+    /// A child insertion index is past the end of the parent's children.
+    #[error("child index {index} is out of bounds for parent {parent:?} with {len} children")]
+    ChildIndexOutOfBounds {
+        /// Parent node receiving the child.
+        parent: crate::LayoutNodeId,
+        /// Requested insertion index.
+        index: usize,
+        /// Current number of children.
+        len: usize,
+    },
     /// Adding the children would create a cycle in the tree.
     #[error("adding child {child:?} to {parent:?} would create a cycle")]
     Cycle {

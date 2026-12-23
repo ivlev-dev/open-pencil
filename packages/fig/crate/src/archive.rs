@@ -9,14 +9,13 @@ use std::io::Write;
 use rustc_hash::FxHashSet;
 
 use crate::container::{self, Canvas, Compression, Kind, WriteError};
+use crate::limits::{self, Budget, Limits, copy_within};
 use crate::{Document, Error, Result};
 
 /// The PNG signature a `.fig` thumbnail starts with.
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-/// The most zip entries an archive may list; a real `.fig` holds a canvas, metadata, a thumbnail,
-/// and its images, while a hostile archive could list millions of empty entries.
-const MAX_ARCHIVE_ENTRIES: usize = 65_536;
+const MAX_CANVAS_CHUNKS: usize = 1024;
 
 /// One asset stored in an archive's `images/` or `videos/` folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,22 +45,37 @@ pub struct FigArchive {
 }
 
 impl FigArchive {
-    /// Reads a `.fig`/`.jam`/`.deck` file, zipped or a bare canvas.
+    /// Reads a `.fig`/`.jam`/`.deck` file, zipped or a bare canvas, with default limits.
     pub fn read(file: &[u8]) -> Result<Self> {
+        Self::read_with_limits(file, &Limits::default())
+    }
+
+    /// Reads a `.fig`/`.jam`/`.deck` file enforcing `limits` before and during decompression.
+    pub fn read_with_limits(file: &[u8], limits: &Limits) -> Result<Self> {
+        let mut budget = Budget::new(limits);
         if Kind::of(file).is_some() {
             let parsed = parse_chunks(file)?;
+            if parsed.schema_deflated.len() > limits.max_schema_bytes {
+                return Err(Error::TooLarge);
+            }
+            let schema_deflated = copy_within(parsed.schema_deflated, &mut budget)?;
             let schema =
-                container::inflate_within(parsed.schema_deflated, container::MAX_DECOMPRESSED)?;
-            let message = container::decompress(parsed.message_chunk)?;
-            let thumbnail_png = parsed
-                .extra
-                .iter()
-                .find(|chunk| chunk.starts_with(PNG_SIGNATURE))
-                .map(|chunk| chunk.to_vec());
+                container::inflate_schema_within(parsed.schema_deflated, limits, &mut budget)?;
+            let message =
+                container::decompress_message_within(parsed.message_chunk, limits, &mut budget)?;
+            let thumbnail_png = match parsed.thumbnail {
+                Some(chunk) => {
+                    if chunk.len() > limits.max_thumbnail_bytes {
+                        return Err(Error::TooLarge);
+                    }
+                    Some(copy_within(chunk, &mut budget)?)
+                }
+                None => None,
+            };
             return Ok(Self {
                 kind: parsed.kind,
                 version: parsed.version,
-                schema_deflated: parsed.schema_deflated.to_vec(),
+                schema_deflated,
                 schema,
                 message,
                 thumbnail_png,
@@ -70,32 +84,37 @@ impl FigArchive {
                 videos: Vec::new(),
             });
         }
-        Self::read_zip(file)
+        Self::read_zip(file, limits)
     }
 
-    fn read_zip(file: &[u8]) -> Result<Self> {
-        let archive = rawzip::ZipArchive::from_slice(file).map_err(|_| Error::NotFig)?;
-        let mut entries = Vec::new();
-        for entry in archive.entries() {
-            if entries.len() >= MAX_ARCHIVE_ENTRIES {
+    fn read_zip(file: &[u8], limits: &Limits) -> Result<Self> {
+        let mut budget = Budget::new(limits);
+        let (archive, entries) = crate::zip::collect_entries(file, limits)?;
+        let (kind, version, schema_deflated, schema, message) = {
+            let chosen = crate::zip::choose_canvas(&entries).ok_or(Error::NoCanvas)?;
+            let canvas_bytes = crate::zip::entry_bytes(
+                &archive,
+                &entries[chosen],
+                limits.max_canvas_bytes,
+                &mut budget,
+            )?;
+            let parsed = parse_chunks(&canvas_bytes)?;
+            if parsed.schema_deflated.len() > limits.max_schema_bytes {
                 return Err(Error::TooLarge);
             }
-            let entry = entry.map_err(|_| Error::Archive)?;
-            entries.push(ZipEntryMeta {
-                name: entry.file_path().as_bytes().to_vec(),
-                size: entry.uncompressed_size_hint(),
-                method: entry.compression_method(),
-                wayfinder: entry.wayfinder(),
-            });
-        }
-        let chosen = choose_canvas(&entries).ok_or(Error::NoCanvas)?;
-        let canvas_bytes = entry_bytes(&archive, &entries[chosen])?;
-        let parsed = parse_chunks(&canvas_bytes)?;
-        let schema =
-            container::inflate_within(parsed.schema_deflated, container::MAX_DECOMPRESSED)?;
-        let message = container::decompress(parsed.message_chunk)?;
-        let schema_deflated = parsed.schema_deflated.to_vec();
-        let (kind, version) = (parsed.kind, parsed.version);
+            let schema_deflated = copy_within(parsed.schema_deflated, &mut budget)?;
+            let schema =
+                container::inflate_schema_within(parsed.schema_deflated, limits, &mut budget)?;
+            let message =
+                container::decompress_message_within(parsed.message_chunk, limits, &mut budget)?;
+            (
+                parsed.kind,
+                parsed.version,
+                schema_deflated,
+                schema,
+                message,
+            )
+        };
 
         let mut thumbnail_png = None;
         let mut meta_json = None;
@@ -103,16 +122,34 @@ impl FigArchive {
         let mut videos = Vec::new();
         for entry in &entries {
             if entry.name == b"thumbnail.png" {
-                thumbnail_png = Some(entry_bytes(&archive, entry)?);
+                thumbnail_png = Some(crate::zip::entry_bytes(
+                    &archive,
+                    entry,
+                    limits.max_thumbnail_bytes,
+                    &mut budget,
+                )?);
             } else if entry.name == b"meta.json" {
-                let bytes = entry_bytes(&archive, entry)?;
+                let bytes =
+                    crate::zip::entry_bytes(&archive, entry, limits.max_meta_bytes, &mut budget)?;
                 meta_json = Some(String::from_utf8_lossy(&bytes).into_owned());
             } else if entry.name.ends_with(b"/") {
-                // Directory entries, such as `images/`, hold no data.
+                continue;
             } else if let Some(name) = entry.name.strip_prefix(b"images/") {
-                images.push(asset_from_entry(&archive, entry, name)?);
+                images.push(asset_from_entry(
+                    &archive,
+                    entry,
+                    name,
+                    limits,
+                    &mut budget,
+                )?);
             } else if let Some(name) = entry.name.strip_prefix(b"videos/") {
-                videos.push(asset_from_entry(&archive, entry, name)?);
+                videos.push(asset_from_entry(
+                    &archive,
+                    entry,
+                    name,
+                    limits,
+                    &mut budget,
+                )?);
             }
         }
 
@@ -250,21 +287,16 @@ pub fn write_fig_archive(
 
 fn asset_from_entry(
     archive: &rawzip::ZipSliceArchive<&[u8]>,
-    entry: &ZipEntryMeta,
+    entry: &crate::zip::ZipEntryMeta,
     name: &[u8],
+    limits: &Limits,
+    budget: &mut Budget<'_>,
 ) -> Result<ArchiveAsset> {
-    let name = String::from_utf8(name.to_vec()).map_err(|_| Error::Archive)?;
+    let name = String::from_utf8(limits::copy_bytes(name)?).map_err(|_| Error::Archive)?;
     Ok(ArchiveAsset {
         name,
-        data: entry_bytes(archive, entry)?,
+        data: crate::zip::entry_bytes(archive, entry, limits.max_asset_bytes, budget)?,
     })
-}
-
-struct ZipEntryMeta {
-    name: Vec<u8>,
-    size: u64,
-    method: rawzip::CompressionMethod,
-    wayfinder: rawzip::ZipArchiveEntryWayfinder,
 }
 
 struct ParsedChunks<'a> {
@@ -272,7 +304,7 @@ struct ParsedChunks<'a> {
     version: u32,
     schema_deflated: &'a [u8],
     message_chunk: &'a [u8],
-    extra: Vec<&'a [u8]>,
+    thumbnail: Option<&'a [u8]>,
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> Result<u32> {
@@ -286,64 +318,42 @@ fn read_u32(bytes: &[u8], at: usize) -> Result<u32> {
 fn parse_chunks(bytes: &[u8]) -> Result<ParsedChunks<'_>> {
     let kind = Kind::of(bytes).ok_or(Error::NotFig)?;
     let version = read_u32(bytes, 8)?;
-    let mut chunks = Vec::new();
-    let mut at = 12;
+    let mut schema_deflated = None;
+    let mut message_chunk = None;
+    let mut thumbnail = None;
+    let mut at = 12usize;
+    let mut index = 0usize;
     while at < bytes.len() {
+        if index >= MAX_CANVAS_CHUNKS {
+            return Err(Error::TooLarge);
+        }
         let length = usize::try_from(read_u32(bytes, at)?).map_err(|_| Error::TooLarge)?;
         let start = at.checked_add(4).ok_or(Error::Truncated)?;
         let end = start
             .checked_add(length)
             .filter(|&end| end <= bytes.len())
             .ok_or(Error::Truncated)?;
-        chunks.push(&bytes[start..end]);
+        let chunk = &bytes[start..end];
+        match index {
+            0 => schema_deflated = Some(chunk),
+            1 => message_chunk = Some(chunk),
+            _ if thumbnail.is_none() && chunk.starts_with(PNG_SIGNATURE) => {
+                thumbnail = Some(chunk);
+            }
+            _ => {}
+        }
+        index = index.checked_add(1).ok_or(Error::TooLarge)?;
         at = end;
     }
-    if chunks.len() < 2 {
-        return Err(Error::Truncated);
-    }
-    let extra = chunks.split_off(2);
-    let message_chunk = chunks.pop().ok_or(Error::Truncated)?;
-    let schema_deflated = chunks.pop().ok_or(Error::Truncated)?;
+    let schema_deflated = schema_deflated.ok_or(Error::Truncated)?;
+    let message_chunk = message_chunk.ok_or(Error::Truncated)?;
     Ok(ParsedChunks {
         kind,
         version,
         schema_deflated,
         message_chunk,
-        extra,
+        thumbnail,
     })
-}
-
-fn choose_canvas(entries: &[ZipEntryMeta]) -> Option<usize> {
-    let named = |wanted: &[u8]| entries.iter().position(|entry| entry.name == wanted);
-    named(b"canvas.fig")
-        .or_else(|| named(b"canvas"))
-        .or_else(|| {
-            let mut largest: Option<usize> = None;
-            for (index, entry) in entries.iter().enumerate() {
-                if container::is_likely_asset(&entry.name) {
-                    continue;
-                }
-                if largest.is_none_or(|largest| entries[largest].size < entry.size) {
-                    largest = Some(index);
-                }
-            }
-            largest
-        })
-}
-
-fn entry_bytes(archive: &rawzip::ZipSliceArchive<&[u8]>, entry: &ZipEntryMeta) -> Result<Vec<u8>> {
-    let data = archive
-        .get_entry(entry.wayfinder)
-        .map_err(|_| Error::Archive)?
-        .data();
-    match entry.method {
-        rawzip::CompressionMethod::STORE => Ok(data.to_vec()),
-        rawzip::CompressionMethod::DEFLATE => {
-            let limit = usize::try_from(entry.size).map_err(|_| Error::TooLarge)?;
-            container::inflate_within(data, limit)
-        }
-        _ => Err(Error::Archive),
-    }
 }
 
 fn validate_asset_name(name: &str) -> std::result::Result<(), WriteError> {

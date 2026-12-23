@@ -139,6 +139,12 @@ pub struct TextStyle {
     pub underline: bool,
     /// Draw a strikethrough decoration.
     pub strikethrough: bool,
+    /// Maximum number of visible lines, or `None` for an unbounded line count.
+    ///
+    /// Lines past this count are dropped. A value of `Some(0)` hides all lines.
+    pub max_lines: Option<usize>,
+    /// Append a trailing ellipsis (U+2026) when text is truncated by [`Self::max_lines`].
+    pub ellipsis: bool,
 }
 
 impl Default for TextStyle {
@@ -160,6 +166,8 @@ impl Default for TextStyle {
             overflow_wrap: OverflowWrap::BreakWord,
             underline: false,
             strikethrough: false,
+            max_lines: None,
+            ellipsis: false,
         }
     }
 }
@@ -243,6 +251,20 @@ impl TextStyle {
     #[must_use]
     pub fn with_variations(mut self, variations: Vec<FontVariationSetting>) -> Self {
         self.variations = variations;
+        self
+    }
+
+    /// Returns a copy with the given maximum number of visible lines.
+    #[must_use]
+    pub fn with_max_lines(mut self, max_lines: Option<usize>) -> Self {
+        self.max_lines = max_lines;
+        self
+    }
+
+    /// Returns a copy with trailing ellipsis enabled or disabled.
+    #[must_use]
+    pub fn with_ellipsis(mut self, ellipsis: bool) -> Self {
+        self.ellipsis = ellipsis;
         self
     }
 

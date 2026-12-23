@@ -18,12 +18,15 @@ use open_pencil_store::{
 use serde_json::Value;
 
 use crate::error::AppError;
+use crate::i18n::{self, Locale};
 use crate::model::{
     self, DesignFilter, DesignRow, EditorSession, LibrarySnapshot, ProjectRow, ThemeMode,
 };
 
 /// Catalog setting key for the persisted theme preference (`"system" | "light" | "dark"`).
 pub const SETTING_THEME: &str = "ui.theme";
+/// Catalog setting key for the persisted interface locale.
+pub const SETTING_LOCALE: &str = "ui.locale";
 /// Catalog setting key for the last selected project (UUID string, removed for Recent).
 pub const SETTING_SELECTED_PROJECT: &str = "ui.last_project";
 /// Catalog setting key for the last opened design (UUID string, removed when closed).
@@ -49,6 +52,8 @@ pub enum Command {
     ToggleSortDirection,
     /// Selects and persists the theme preference.
     SetTheme(ThemeMode),
+    /// Selects and persists the interface locale.
+    SetLocale(Locale),
     /// Creates a project and selects it.
     CreateProject {
         /// Requested project name.
@@ -104,6 +109,11 @@ pub enum Command {
         /// Absolute path of the file to import.
         path: PathBuf,
     },
+    /// Imports a document file from disk and opens it in the editor.
+    OpenDocument {
+        /// Path of the file to import and open.
+        path: PathBuf,
+    },
 }
 
 /// Library controller with a synchronous `Store` handle.
@@ -115,6 +125,7 @@ pub struct LibraryCore {
     sort: DesignSort,
     descending: bool,
     theme: ThemeMode,
+    locale: Locale,
     editor_design: Option<DesignId>,
 }
 
@@ -133,6 +144,10 @@ impl LibraryCore {
         let theme = match read_setting_string(&store, SETTING_THEME)? {
             Some(value) => ThemeMode::parse(&value).unwrap_or_default(),
             None => ThemeMode::default(),
+        };
+        let locale = match read_setting_string(&store, SETTING_LOCALE)? {
+            Some(value) => Locale::parse(&value).unwrap_or_default(),
+            None => Locale::default(),
         };
 
         let mut section = None;
@@ -163,6 +178,7 @@ impl LibraryCore {
             sort: DesignSort::LastOpenedAt,
             descending: true,
             theme,
+            locale,
             editor_design,
         })
     }
@@ -177,6 +193,11 @@ impl LibraryCore {
         self.theme
     }
 
+    /// Current interface locale.
+    pub const fn locale(&self) -> Locale {
+        self.locale
+    }
+
     /// Applies one command and returns the new presentation snapshot.
     pub fn apply(&mut self, command: Command) -> Result<LibrarySnapshot, AppError> {
         match command {
@@ -186,6 +207,7 @@ impl LibraryCore {
             Command::SortChanged(sort) => self.sort = sort,
             Command::ToggleSortDirection => self.descending = !self.descending,
             Command::SetTheme(mode) => self.set_theme(mode)?,
+            Command::SetLocale(locale) => self.set_locale(locale)?,
             Command::CreateProject { name } => {
                 self.create_project(&name)?;
             }
@@ -224,6 +246,10 @@ impl LibraryCore {
                     self.persist_setting(SETTING_SELECTED_PROJECT, &design.project_id.to_string())?;
                     self.section = Some(design.project_id);
                 }
+            }
+            Command::OpenDocument { path } => {
+                let design = self.import_document(&path)?;
+                self.open_design(design.id)?;
             }
         }
         self.snapshot()
@@ -364,29 +390,43 @@ impl LibraryCore {
     pub fn import_document(&mut self, path: &Path) -> Result<Design, AppError> {
         let format = DocumentFormat::from_path(path).ok_or_else(|| {
             AppError::Message(
-                "Unsupported file type. Choose a .fig, .jam, or .deck design file.".to_owned(),
+                i18n::t(
+                    self.locale,
+                    "Unsupported file type. Choose a .fig, .jam, or .deck design file.",
+                )
+                .to_owned(),
             )
         })?;
         if !format.is_supported() {
-            return Err(AppError::Message(format!(
-                "Unsupported file type .{}. Choose a .fig, .jam, or .deck design file.",
-                format.extension()
+            let extension = format.extension().to_owned();
+            return Err(AppError::Message(i18n::format(
+                self.locale,
+                "Unsupported file type .{0}. Choose a .fig, .jam, or .deck design file.",
+                &[&extension],
             )));
         }
         let file = File::open(path).map_err(|error| {
-            AppError::Message(format!("Could not open the selected file: {error}"))
+            AppError::Message(i18n::format(
+                self.locale,
+                "Could not open the selected file: {0}",
+                &[&error.to_string()],
+            ))
         })?;
         let registry = IoRegistry::new();
-        let document = registry
-            .read_reader(file, Some(format))
-            .map_err(|error| AppError::Message(format!("Could not import the design: {error}")))?;
+        let document = registry.read_reader(file, Some(format)).map_err(|error| {
+            AppError::Message(i18n::format(
+                self.locale,
+                "Could not import the design: {0}",
+                &[&error.to_string()],
+            ))
+        })?;
         let kind = design_kind_from_graph(document.kind());
         let raw_name = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .map(str::trim)
             .filter(|stem| !stem.is_empty())
-            .unwrap_or("Imported design");
+            .unwrap_or_else(|| i18n::t(self.locale, "Imported design"));
         let name: String = raw_name.chars().take(255).collect();
         let target = self.resolve_design_target()?;
         let design = self.store.catalog().create_design(target, &name, kind)?;
@@ -486,6 +526,15 @@ impl LibraryCore {
         Ok(())
     }
 
+    /// Sets and persists the interface locale.
+    pub fn set_locale(&mut self, locale: Locale) -> Result<(), AppError> {
+        if self.locale != locale {
+            self.persist_setting(SETTING_LOCALE, locale.code())?;
+            self.locale = locale;
+        }
+        Ok(())
+    }
+
     /// Builds the presentation snapshot for the current state.
     pub fn snapshot(&self) -> Result<LibrarySnapshot, AppError> {
         let now = model::now_millis();
@@ -512,7 +561,7 @@ impl LibraryCore {
                 id: project.id,
                 name: project.name.clone(),
                 count: counts.get(&project.id).copied().unwrap_or_default(),
-                updated_label: model::format_relative_time(project.updated_at, now),
+                updated_label: model::format_relative_time(self.locale, project.updated_at, now),
                 active: effective_section == Some(project.id),
             })
             .collect();
@@ -523,7 +572,7 @@ impl LibraryCore {
                 id: project.id,
                 name: project.name.clone(),
                 count: counts.get(&project.id).copied().unwrap_or_default(),
-                updated_label: model::format_relative_time(project.updated_at, now),
+                updated_label: model::format_relative_time(self.locale, project.updated_at, now),
                 active: false,
             })
             .collect();
@@ -559,8 +608,8 @@ impl LibraryCore {
                 project_name: project_names
                     .get(&design.project_id)
                     .cloned()
-                    .unwrap_or_else(|| "Unknown project".to_owned()),
-                updated_label: model::format_relative_time(design.updated_at, now),
+                    .unwrap_or_else(|| i18n::t(self.locale, "Unknown project").to_owned()),
+                updated_label: model::format_relative_time(self.locale, design.updated_at, now),
                 size_label: model::format_size(design.size),
                 active: self.editor_design == Some(design.id),
             })
@@ -575,62 +624,46 @@ impl LibraryCore {
                 project_name: project_names
                     .get(&design.project_id)
                     .cloned()
-                    .unwrap_or_else(|| "Unknown project".to_owned()),
+                    .unwrap_or_else(|| i18n::t(self.locale, "Unknown project").to_owned()),
             }),
             None => None,
         };
 
-        let plurals = |count: usize| if count == 1 { "design" } else { "designs" };
+        let locale = self.locale;
+        let count = design_rows.len().to_string();
+        let sort_label = model::sort_label(locale, self.sort);
         let selected_project_name =
             effective_section.and_then(|id| project_names.get(&id).cloned());
         let (section_title, section_subtitle) = if search_active {
             (
-                "Search results".to_owned(),
-                format!(
-                    "{} {} matching “{}”",
-                    design_rows.len(),
-                    plurals(design_rows.len()),
-                    needle
-                ),
+                i18n::t(locale, "Search results").to_owned(),
+                i18n::format(locale, "{0} matching “{1}”", &[&count, &needle]),
             )
         } else if let Some(name) = &selected_project_name {
             (
                 name.clone(),
                 if design_rows.is_empty() {
-                    "No designs in this project yet".to_owned()
+                    i18n::t(locale, "No designs in this project yet").to_owned()
                 } else {
-                    format!(
-                        "{} {} in this project",
-                        design_rows.len(),
-                        plurals(design_rows.len())
-                    )
+                    i18n::format(locale, "{0} in this project", &[&count])
                 },
             )
         } else if self.sort == DesignSort::LastOpenedAt && self.descending {
             (
-                "Recent designs".to_owned(),
+                i18n::t(locale, "Recent files").to_owned(),
                 if design_rows.is_empty() {
-                    "No designs yet".to_owned()
+                    i18n::t(locale, "No designs yet").to_owned()
                 } else {
-                    format!(
-                        "{} {} across all projects",
-                        design_rows.len(),
-                        plurals(design_rows.len())
-                    )
+                    i18n::format(locale, "{0} across all projects", &[&count])
                 },
             )
         } else {
             (
-                "All designs".to_owned(),
+                i18n::t(locale, "All designs").to_owned(),
                 if design_rows.is_empty() {
-                    "No designs yet".to_owned()
+                    i18n::t(locale, "No designs yet").to_owned()
                 } else {
-                    format!(
-                        "{} {} sorted by {}",
-                        design_rows.len(),
-                        plurals(design_rows.len()),
-                        model::sort_label(self.sort).to_lowercase()
-                    )
+                    i18n::format(locale, "{0} sorted by {1}", &[&count, sort_label])
                 },
             )
         };
@@ -647,8 +680,9 @@ impl LibraryCore {
             kind_filter: self.kind_filter,
             sort: self.sort,
             descending: self.descending,
-            sort_label: model::sort_label(self.sort),
+            sort_label,
             theme: self.theme,
+            locale,
             editor,
             has_projects: !all_projects.is_empty(),
         })
@@ -874,11 +908,15 @@ mod tests {
 
         core.set_theme(ThemeMode::Dark).unwrap();
         assert_eq!(core.theme(), ThemeMode::Dark);
+        core.set_locale(Locale::Ru).unwrap();
+        assert_eq!(core.locale(), Locale::Ru);
         drop(core);
         let (restored, _) = LibraryCore::open(dir.path()).unwrap();
         assert_eq!(restored.theme(), ThemeMode::Dark);
+        assert_eq!(restored.locale(), Locale::Ru);
         let snapshot = restored.snapshot().unwrap();
         assert_eq!(snapshot.theme, ThemeMode::Dark);
+        assert_eq!(snapshot.locale, Locale::Ru);
         // Selected project and sort/filter were restored/kept as expected.
         assert_eq!(snapshot.selected_project_id, Some(beta.id));
     }

@@ -1,0 +1,148 @@
+name: Rust rewrite
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'packages/fig/crate/**'
+      - 'packages/core/assets/**'
+      - 'packages/core/tests/io/formats/**'
+      - 'tests/fixtures/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'clippy.toml'
+      - 'desktop/deny.toml'
+      - '.github/workflows/rust-rewrite.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-rewrite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: rust-rewrite
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Lint Rust rewrite crates
+        run: cargo clippy --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings
+
+  tests:
+    name: Tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Pull the Rust test fixtures
+        shell: bash
+        run: git lfs install --force && git lfs pull --include="tests/fixtures/fonts/*,tests/fixtures/circle-text.fig,tests/fixtures/gold-preview.fig,tests/fixtures/slots.fig,tests/fixtures/variable-override-precedence.fig"
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: rust-rewrite
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Test Rust rewrite crates
+        run: cargo test --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen
+
+  bench:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPEN_PENCIL_BENCH_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system libraries
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Pull the Rust test fixtures
+        shell: bash
+        run: git lfs install --force && git lfs pull --include="tests/fixtures/fonts/*,tests/fixtures/circle-text.fig,tests/fixtures/gold-preview.fig,tests/fixtures/slots.fig,tests/fixtures/variable-override-precedence.fig"
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: rust-rewrite
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Build the headless CLI for startup benchmarks
+        run: cargo build --release -p open-pencil-cli
+
+      - name: Run Rust rewrite benchmarks
+        run: cargo run -p open-pencil-bench --release -- --iterations 3 --json | tee bench-results.json
+
+      - name: Upload benchmark results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-bench-results
+          path: bench-results.json
+
+  deny:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: taiki-e/install-action@b581dad4aab2de49d9f6c9a8dfadeeef765c8960 # v2.90.13
+        with:
+          tool: cargo-deny@0.20.2
+
+      - name: Check licenses, advisories, and crate sources
+        run: cargo deny --manifest-path desktop/Cargo.toml --config desktop/deny.toml --workspace check

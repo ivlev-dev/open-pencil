@@ -146,6 +146,10 @@ mod tests {
         assert!(capabilities.get("session").is_none());
         assert!(capabilities.get("subagents").is_none());
         assert!(capabilities.get("plan").is_none());
+        assert_eq!(
+            capabilities["_meta"]["opencode/child-session-updates"],
+            true
+        );
         assert_eq!(capabilities["fs"]["readTextFile"], false);
         assert_eq!(capabilities["fs"]["writeTextFile"], false);
         assert_eq!(capabilities["terminal"], false);
@@ -1507,5 +1511,124 @@ mod tests {
         })
         .await;
         assert!(matches!(event, AcpEvent::SessionOpened { .. }));
+    }
+
+    #[tokio::test]
+    async fn audit_log_persists_rejected_elicitation_records() {
+        let mut harness = initialized_harness_with(|path| {
+            AcpConfig::new(path)
+                .with_audit_log(open_pencil_acp::AuditConfig::new(path.join("audit.jsonl")))
+        })
+        .await;
+        harness
+            .agent
+            .send_request(
+                json!(7),
+                "elicitation/create",
+                json!({
+                    "mode": "url",
+                    "sessionId": "s1",
+                    "message": "SECRET_AUDIT_VALUE"
+                }),
+            )
+            .await;
+        let response = harness.agent.recv().await;
+        assert_eq!(response["id"], 7);
+        assert_eq!(response["error"]["code"], -32602);
+        let event = wait_for_event(&mut harness.events, |event| {
+            matches!(event, AcpEvent::Audit(_))
+        })
+        .await;
+        let AcpEvent::Audit(audit) = event else {
+            unreachable!("matched an audit event");
+        };
+        assert_eq!(audit.outcome, "rejected_invalid");
+        assert_eq!(audit.reason.as_deref(), Some("unsupported_mode"));
+        let path = harness.workspace.join("audit.jsonl");
+        let text = std::fs::read_to_string(&path).expect("audit log is written");
+        assert!(!text.contains("SECRET_AUDIT_VALUE"));
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("audit line is JSON"))
+            .collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["kind"], "elicitation");
+        assert_eq!(lines[0]["outcome"], "rejected_invalid");
+        assert_eq!(lines[0]["reason"], "unsupported_mode");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .expect("audit metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[tokio::test]
+    async fn connect_ensures_managed_config_before_spawning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path();
+        std::fs::write(
+            workspace.join("opencode.json"),
+            r#"{"model":"opencode/big-pickle"}"#,
+        )
+        .expect("write config");
+        let missing = workspace.join("opencode");
+        let error = AcpClient::connect(AcpConfig::new(workspace).with_program(&missing))
+            .await
+            .err()
+            .expect("spawning a missing program fails");
+        assert!(matches!(error, AcpError::AgentNotInstalled(_)));
+        let managed: Value = serde_json::from_str(
+            &std::fs::read_to_string(workspace.join(".opencode/opencode.json"))
+                .expect("managed config"),
+        )
+        .expect("managed config JSON");
+        assert_eq!(managed["$schema"], "https://opencode.ai/config.json");
+        assert_eq!(managed["model"], "opencode/big-pickle");
+        assert_eq!(
+            managed["permissions"],
+            open_pencil_acp::managed_permissions()
+        );
+        let root: Value = serde_json::from_str(
+            &std::fs::read_to_string(workspace.join("opencode.json")).expect("root config"),
+        )
+        .expect("root config JSON");
+        assert_eq!(root["permissions"], managed["permissions"]);
+        assert_eq!(root["model"], "opencode/big-pickle");
+        let before = std::fs::read_to_string(workspace.join(".opencode/opencode.json"))
+            .expect("managed config");
+        open_pencil_acp::ensure_managed_config(workspace).expect("ensure is idempotent");
+        assert_eq!(
+            std::fs::read_to_string(workspace.join(".opencode/opencode.json"))
+                .expect("managed config"),
+            before
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn connect_rejects_a_symbolic_link_config_before_spawning() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = dir.path();
+        let target = workspace.join("target.json");
+        std::fs::write(&target, r#"{"model":"keep"}"#).expect("write target");
+        symlink(&target, workspace.join("opencode.json")).expect("symlink config");
+        let missing = workspace.join("opencode");
+        let error = AcpClient::connect(AcpConfig::new(workspace).with_program(&missing))
+            .await
+            .err()
+            .expect("unsafe config is rejected");
+        assert!(matches!(&error, AcpError::ManagedConfig(_)));
+        assert!(error.to_string().contains("symbolic link"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("target unchanged"),
+            r#"{"model":"keep"}"#
+        );
+        assert!(!workspace.join(".opencode/opencode.json").exists());
     }
 }

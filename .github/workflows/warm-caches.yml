@@ -25,6 +25,7 @@ on:
       - '.github/actions/setup/workspace/action.yml'
       - '.github/workflows/warm-caches.yml'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/rust-rewrite.yml'
 
 permissions:
   contents: read
@@ -169,3 +170,33 @@ jobs:
 
       - name: Check the desktop crate's formatting, lints, and unit tests
         run: bun run check:rust:desktop
+
+  rust-rewrite:
+    name: Rust rewrite
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libfontconfig1-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target
+          shared-key: rust-rewrite
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Build Rust rewrite tests
+        run: cargo test --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --no-run
+
+      - name: Lint Rust rewrite crates
+        run: cargo clippy --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings

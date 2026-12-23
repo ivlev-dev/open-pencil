@@ -6,8 +6,10 @@ use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BlendMode, BoundVariables, Color, Effect, InstanceOverride, InstanceOverrides,
-    ModeId, NodeId, Paint, Point, Size, Stroke, TextPayload, Transform, VariableCollectionId,
+    AutoLayout, Behavior, BlendMode, BoundVariables, Color, ComponentPropertyDefinition,
+    ComponentPropertyId, ComponentPropertyValue, Effect, InstanceOverride, InstanceOverrides,
+    MaskType, ModeId, NodeId, Paint, Point, Size, Stroke, TextPayload, Transform,
+    VariableCollectionId, VariantPropertyDefinition, VectorNetwork,
 };
 
 /// The kind of a node in the document graph.
@@ -238,6 +240,12 @@ pub struct Node {
     pub opacity: f32,
     /// Compositing blend mode.
     pub blend_mode: BlendMode,
+    /// Whether this layer masks its following siblings.
+    #[serde(default)]
+    pub is_mask: bool,
+    /// How this layer masks its following siblings.
+    #[serde(default)]
+    pub mask_type: MaskType,
     /// Corner radii.
     pub corner_radius: CornerRadii,
     /// Fill paints.
@@ -246,6 +254,9 @@ pub struct Node {
     pub strokes: Vec<Stroke>,
     /// Visual effects.
     pub effects: Vec<Effect>,
+    /// Vector network geometry for vector nodes.
+    #[serde(default)]
+    pub vector_network: Option<VectorNetwork>,
     /// Kind-specific text payload.
     pub text: Option<Box<TextPayload>>,
     /// Auto layout parameters.
@@ -268,6 +279,24 @@ pub struct Node {
     /// Property overrides stored on an instance root, keyed by source node id.
     #[serde(default)]
     pub instance_overrides: InstanceOverrides,
+    /// Component property definitions on a component or component set.
+    #[serde(default)]
+    pub component_properties: Vec<ComponentPropertyDefinition>,
+    /// Component property values stored on an instance root.
+    #[serde(default)]
+    pub component_property_values: BTreeMap<ComponentPropertyId, ComponentPropertyValue>,
+    /// Variant property definitions on a component set.
+    #[serde(default)]
+    pub variant_definitions: Vec<VariantPropertyDefinition>,
+    /// Variant property values on a component variant or instance selection.
+    #[serde(default)]
+    pub variant_properties: BTreeMap<SmolStr, SmolStr>,
+    /// Slot name when this container accepts content from instances.
+    #[serde(default)]
+    pub slot_name: Option<SmolStr>,
+    /// Declarative behaviors attached to a component or instance.
+    #[serde(default)]
+    pub behaviors: Vec<Behavior>,
     /// Plugin-owned opaque data.
     pub plugin_data: PluginData,
     /// Opaque source metadata for round-tripping.
@@ -295,10 +324,13 @@ impl Node {
             transform: Transform::new(0.0, 0.0, size.width, size.height),
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
+            is_mask: false,
+            mask_type: MaskType::Alpha,
             corner_radius: CornerRadii::default(),
             fills: Vec::new(),
             strokes: Vec::new(),
             effects: Vec::new(),
+            vector_network: None,
             text,
             layout: AutoLayout::default(),
             clip_content: false,
@@ -308,6 +340,12 @@ impl Node {
             variable_modes: BTreeMap::new(),
             source_id: None,
             instance_overrides: InstanceOverrides::new(),
+            component_properties: Vec::new(),
+            component_property_values: BTreeMap::new(),
+            variant_definitions: Vec::new(),
+            variant_properties: BTreeMap::new(),
+            slot_name: None,
+            behaviors: Vec::new(),
             plugin_data: PluginData::new(),
             source: None,
         }
@@ -335,12 +373,17 @@ impl Node {
             && self.fills.iter().all(Paint::is_valid)
             && self.strokes.iter().all(Stroke::is_valid)
             && self.effects.iter().all(|effect| effect.is_valid())
+            && self
+                .vector_network
+                .as_ref()
+                .is_none_or(VectorNetwork::is_valid)
             && self.text.as_ref().is_none_or(|text| text.is_valid())
             && self.layout.is_valid()
             && self
                 .instance_overrides
                 .values()
                 .all(InstanceOverride::is_valid)
+            && self.behaviors.iter().all(Behavior::is_valid)
     }
 
     /// Convenience helper to set a solid fill.

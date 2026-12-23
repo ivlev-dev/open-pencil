@@ -402,7 +402,7 @@ pub(crate) fn parse_transform(text: &str) -> Result<Affine, ()> {
         let args_text =
             std::str::from_utf8(bytes.get(args_start..index).ok_or(())?).map_err(|_| ())?;
         index = index.saturating_add(1);
-        let args = parse_number_list(args_text).ok_or(())?;
+        let args = parse_transform_args(args_text, name).ok_or(())?;
         let function = match name {
             "matrix" => {
                 let [a, b, c, d, e, f] = args.as_slice() else {
@@ -417,13 +417,20 @@ pub(crate) fn parse_transform(text: &str) -> Result<Affine, ()> {
                     f: *f,
                 }
             }
-            "translate" => match args.as_slice() {
-                [tx] => Affine::translate(*tx, 0.0),
-                [tx, ty] => Affine::translate(*tx, *ty),
+            "translate" | "translateX" | "translateY" => match args.as_slice() {
+                [tx] if name == "translateX" => Affine::translate(*tx, 0.0),
+                [ty] if name == "translateY" => Affine::translate(0.0, *ty),
+                [tx] if name == "translate" => Affine::translate(*tx, 0.0),
+                [tx, ty] if name == "translate" || name == "translateX" => {
+                    Affine::translate(*tx, *ty)
+                }
+                [tx, ty] if name == "translateY" => Affine::translate(*tx, *ty),
                 _ => return Err(()),
             },
-            "scale" => match args.as_slice() {
-                [sx] => Affine::scale(*sx, *sx),
+            "scale" | "scaleX" | "scaleY" => match args.as_slice() {
+                [sx] if name == "scaleX" => Affine::scale(*sx, 1.0),
+                [sy] if name == "scaleY" => Affine::scale(1.0, *sy),
+                [sx] if name == "scale" => Affine::scale(*sx, *sx),
                 [sx, sy] => Affine::scale(*sx, *sy),
                 _ => return Err(()),
             },
@@ -466,4 +473,60 @@ pub(crate) fn parse_transform(text: &str) -> Result<Affine, ()> {
         index = 0;
     }
     Ok(result)
+}
+
+fn parse_transform_args(text: &str, name: &str) -> Option<Vec<f64>> {
+    let mut scanner = NumberScanner::new(text);
+    let mut values = Vec::new();
+    loop {
+        if scanner.is_eof() {
+            break;
+        }
+        let value = scanner.parse_number()?;
+        let unit_start = scanner.pos;
+        let bytes = text.as_bytes();
+        let mut unit_end = unit_start;
+        while let Some(byte) = bytes.get(unit_end) {
+            if byte.is_ascii_alphabetic() || *byte == b'%' {
+                unit_end = unit_end.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        let unit = text.get(unit_start..unit_end).unwrap_or("");
+        scanner.pos = unit_end;
+        let factor = if unit.is_empty() {
+            1.0
+        } else if matches!(name, "rotate" | "skewX" | "skewY") {
+            match unit.to_ascii_lowercase().as_str() {
+                "deg" => 1.0,
+                "rad" => 180.0 / std::f64::consts::PI,
+                "grad" => 0.9,
+                "turn" => 360.0,
+                _ => return None,
+            }
+        } else {
+            match unit.to_ascii_lowercase().as_str() {
+                "px" => 1.0,
+                "pt" => 96.0 / 72.0,
+                "pc" => 16.0,
+                "in" => 96.0,
+                "cm" => 96.0 / 2.54,
+                "mm" => 96.0 / 25.4,
+                "em" => 16.0,
+                "ex" => 8.0,
+                "%" => 0.01,
+                _ => return None,
+            }
+        };
+        let converted = value * factor;
+        if !converted.is_finite() {
+            return None;
+        }
+        values.push(converted);
+    }
+    if values.is_empty() {
+        return None;
+    }
+    Some(values)
 }

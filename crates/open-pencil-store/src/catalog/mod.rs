@@ -1,6 +1,7 @@
 //! The redb-backed catalog of projects, designs, settings, recents, and save journal.
 
 mod batch;
+mod libraries;
 mod mutations;
 mod query;
 mod txops;
@@ -18,7 +19,7 @@ use crate::files::ensure_private_dir_all;
 pub use batch::CatalogBatch;
 
 /// Version of the catalog schema stored in the `meta` table.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Memory budget for the catalog cache instead of redb's 1 GiB default.
 pub const DEFAULT_CACHE_SIZE: usize = 16 * 1024 * 1024;
@@ -42,6 +43,7 @@ pub(crate) const RECENT_IDS_TABLE: TableDefinition<&[u8], &[u8]> =
 pub(crate) const SETTINGS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("settings");
 pub(crate) const PENDING_WRITES_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("pending_writes");
+pub(crate) const LIBRARIES_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("libraries");
 
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 pub(crate) const RECENTS_SEQ_KEY: &str = "recents_seq";
@@ -169,6 +171,7 @@ fn ensure_tables(tx: &WriteTransaction) -> Result<(), StoreError> {
     drop(tx.open_table(RECENT_IDS_TABLE)?);
     drop(tx.open_table(SETTINGS_TABLE)?);
     drop(tx.open_table(PENDING_WRITES_TABLE)?);
+    drop(tx.open_table(LIBRARIES_TABLE)?);
     Ok(())
 }
 
@@ -195,6 +198,10 @@ fn migrate_schema(database: &Database, from: u32) -> Result<(), StoreError> {
                 ensure_tables(&tx)?;
                 write_schema_version(&tx, 1)?;
             }
+            1 => {
+                drop(tx.open_table(LIBRARIES_TABLE)?);
+                write_schema_version(&tx, 2)?;
+            }
             other => {
                 return Err(StoreError::UnsupportedSchemaVersion {
                     found: other,
@@ -203,7 +210,7 @@ fn migrate_schema(database: &Database, from: u32) -> Result<(), StoreError> {
             }
         }
         tx.commit()?;
-        version = 1;
+        version = version.saturating_add(1);
     }
     Ok(())
 }

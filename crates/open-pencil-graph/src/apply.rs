@@ -119,6 +119,15 @@ impl Document {
                 *after_parent,
                 *after_index,
             ),
+            Change::PageReordered {
+                page,
+                before_index,
+                after_index,
+            } => self.apply_page_reorder(
+                *page,
+                Self::index_from_u32(*before_index, None)?,
+                Self::index_from_u32(*after_index, None)?,
+            ),
             Change::VariableCollectionCreated { collection } => {
                 if self.variable_collections.contains_key(&collection.id) {
                     return Err(DocumentError::Invariant {
@@ -265,6 +274,15 @@ impl Document {
                 *after_index,
                 *before_parent,
                 *before_index,
+            ),
+            Change::PageReordered {
+                page,
+                before_index,
+                after_index,
+            } => self.apply_page_reorder(
+                *page,
+                Self::index_from_u32(*after_index, None)?,
+                Self::index_from_u32(*before_index, None)?,
             ),
             Change::VariableCollectionCreated { collection } => {
                 self.variable_collections.remove(&collection.id);
@@ -550,6 +568,38 @@ impl Document {
                 parent_node.children.insert(index, root);
             }
         }
+        Ok(())
+    }
+
+    fn apply_page_reorder(
+        &mut self,
+        page: NodeId,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<(), DocumentError> {
+        let len = self.pages.len();
+        if from_index >= len {
+            return Err(DocumentError::InvalidChildIndex {
+                parent: page,
+                index: from_index,
+                len,
+            });
+        }
+        if to_index >= len {
+            return Err(DocumentError::InvalidChildIndex {
+                parent: page,
+                index: to_index,
+                len,
+            });
+        }
+        if self.pages.get(from_index).copied() != Some(page) {
+            return Err(DocumentError::ChangeMismatch {
+                node: page,
+                reason: "page list does not match reorder change".to_owned(),
+            });
+        }
+        let moved = self.pages.remove(from_index);
+        self.pages.insert(to_index, moved);
         Ok(())
     }
 

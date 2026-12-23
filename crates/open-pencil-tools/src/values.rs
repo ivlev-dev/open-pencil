@@ -311,6 +311,11 @@ pub fn node_to_json(document: &Document, node: &Node) -> Result<Value, ToolError
     };
     let layout = serde_json::to_value(node.layout)
         .map_err(|error| ToolError::Serialization(error.to_string()))?;
+    let vector_network = match node.vector_network.as_ref() {
+        Some(network) => serde_json::to_value(network)
+            .map_err(|error| ToolError::Serialization(error.to_string()))?,
+        None => Value::Null,
+    };
     let absolute = document.absolute_transform(node.id);
     let absolute_bounds = absolute.map(|transform| {
         json!({
@@ -350,6 +355,7 @@ pub fn node_to_json(document: &Document, node: &Node) -> Result<Value, ToolError
         "effects": effects,
         "text": text,
         "layout": layout,
+        "vector_network": vector_network,
         "clip_content": node.clip_content,
         "component_id": node.component_id.map(format_node_id),
         "component_set_id": node.component_set_id.map(format_node_id),

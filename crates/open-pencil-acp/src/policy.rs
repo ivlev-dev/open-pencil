@@ -11,6 +11,91 @@ use crate::error::AcpError;
 pub const OPEN_PENCIL_MCP_SERVER: &str = "open-pencil";
 /// Prefix `OpenCode` puts on tools from OpenPencil's MCP server.
 pub const OPEN_PENCIL_TOOL_PREFIX: &str = "open-pencil_";
+const OWN_TOOLS_ACTION: &str = "open-pencil_*";
+const EXECUTE_ACTION: &str = "execute";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PermissionEffect {
+    Ask,
+    Allow,
+    Deny,
+}
+
+impl PermissionEffect {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PermissionRule {
+    pub(crate) action: &'static str,
+    pub(crate) resource: &'static str,
+    pub(crate) effect: PermissionEffect,
+}
+
+fn permission_rules_json(rules: &[PermissionRule]) -> Value {
+    Value::Array(
+        rules
+            .iter()
+            .map(|rule| {
+                json!({
+                    "action": rule.action,
+                    "resource": rule.resource,
+                    "effect": rule.effect.as_str(),
+                })
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn managed_permission_rules() -> [PermissionRule; 3] {
+    [
+        PermissionRule {
+            action: "*",
+            resource: "*",
+            effect: PermissionEffect::Ask,
+        },
+        PermissionRule {
+            action: EXECUTE_ACTION,
+            resource: "*",
+            effect: PermissionEffect::Deny,
+        },
+        PermissionRule {
+            action: OWN_TOOLS_ACTION,
+            resource: "*",
+            effect: PermissionEffect::Allow,
+        },
+    ]
+}
+
+pub(crate) fn legacy_managed_permission_rules() -> [PermissionRule; 2] {
+    [
+        PermissionRule {
+            action: "*",
+            resource: "*",
+            effect: PermissionEffect::Ask,
+        },
+        PermissionRule {
+            action: OWN_TOOLS_ACTION,
+            resource: "*",
+            effect: PermissionEffect::Allow,
+        },
+    ]
+}
+
+pub(crate) fn managed_permissions_json() -> Value {
+    permission_rules_json(&managed_permission_rules())
+}
+
+pub(crate) fn is_known_managed_permissions(value: &Value) -> bool {
+    value == &managed_permissions_json()
+        || value == &permission_rules_json(&legacy_managed_permission_rules())
+}
 const MAX_MCP_SERVERS: usize = 8;
 const MAX_MCP_NAME_CHARS: usize = 64;
 const MAX_URL_BYTES: usize = 2048;
@@ -70,19 +155,44 @@ impl OwnToolPolicy {
             "run_script",
             "run_command",
             "shell",
+            "bash",
             "terminal",
             "network",
             "fetch",
+            "webfetch",
+            "websearch",
             "http_request",
+            "read",
             "read_file",
+            "read_dir",
+            "list_dir",
+            "glob",
+            "grep",
+            "edit",
+            "write",
+            "patch",
+            "apply_patch",
+            "todowrite",
+            "task",
+            "skill",
+            "question",
+            "lsp",
+            "codesearch",
             "write_file",
             "delete_file",
             "save",
             "save_as",
+            "save_file",
             "export",
             "export_image",
+            "export_png",
+            "export_document",
             "import",
+            "import_document",
             "open_file",
+            "open_document",
+            "create_document",
+            "close_document",
             "keychain",
         ]
         .into_iter()
@@ -154,6 +264,21 @@ impl OwnToolPolicy {
         self.allowed_tools
             .as_ref()
             .is_none_or(|allowed| allowed.contains(&tool))
+    }
+
+    #[must_use]
+    pub fn allows_reported_call(
+        &self,
+        name: Option<&str>,
+        title: Option<&str>,
+        already_own: bool,
+    ) -> bool {
+        let identity = opencode_tool_identity(name, title, already_own);
+        identity
+            .own
+            .then_some(identity.tool)
+            .flatten()
+            .is_some_and(|tool| self.allows(&tool))
     }
 }
 
@@ -400,8 +525,176 @@ mod tests {
     fn own_policy_denies_dangerous_tools() {
         let policy = OwnToolPolicy::safe_default();
         assert!(policy.allows("get_selection"));
+        assert!(policy.allows("update_node"));
         assert!(!policy.allows("eval"));
         assert!(!policy.allows("export_image"));
+        assert!(!policy.allows("export_png"));
+        assert!(!policy.allows("export_document"));
+        assert!(!policy.allows("import_document"));
+        for tool in [
+            "read",
+            "edit",
+            "write",
+            "bash",
+            "webfetch",
+            "websearch",
+            "glob",
+            "grep",
+            "patch",
+            "apply_patch",
+            "todowrite",
+            "task",
+            "skill",
+            "question",
+            "lsp",
+            "codesearch",
+        ] {
+            assert!(!policy.allows(tool), "{tool}");
+            assert!(!policy.allows(&tool.to_ascii_uppercase()), "{tool}");
+            let reported = format!("open-pencil_{tool}");
+            assert!(
+                !policy.allows_reported_call(Some(&reported), None, false),
+                "{reported}"
+            );
+        }
         assert!(!OwnToolPolicy::ask_all().allows("get_selection"));
+    }
+
+    fn permission_effect_for(
+        rules: &[PermissionRule],
+        action: &str,
+        resource: &str,
+    ) -> Option<PermissionEffect> {
+        rules
+            .iter()
+            .rev()
+            .find(|rule| {
+                permission_action_matches(rule.action, action)
+                    && (rule.resource == "*" || rule.resource == resource)
+            })
+            .map(|rule| rule.effect)
+    }
+
+    fn permission_action_matches(pattern: &str, action: &str) -> bool {
+        if pattern == "*" {
+            true
+        } else if let Some(prefix) = pattern.strip_suffix('*') {
+            action.starts_with(prefix)
+        } else {
+            pattern == action
+        }
+    }
+
+    #[test]
+    fn managed_permissions_ask_before_builtin_tools_and_allow_only_own_tools() {
+        let rules = managed_permission_rules();
+        for action in [
+            "read",
+            "edit",
+            "write",
+            "bash",
+            "webfetch",
+            "websearch",
+            "glob",
+            "grep",
+            "patch",
+            "task",
+            "todowrite",
+            "lsp",
+        ] {
+            assert_eq!(
+                permission_effect_for(&rules, action, "*"),
+                Some(PermissionEffect::Ask),
+                "{action}"
+            );
+            assert_eq!(
+                permission_effect_for(&rules, action, "src/main.rs"),
+                Some(PermissionEffect::Ask),
+                "{action}"
+            );
+        }
+        assert_eq!(
+            permission_effect_for(&rules, "execute", "*"),
+            Some(PermissionEffect::Deny)
+        );
+        assert_eq!(
+            permission_effect_for(&rules, "open-pencil_get_selection", "*"),
+            Some(PermissionEffect::Allow)
+        );
+        assert_eq!(
+            permission_effect_for(&rules, "open-pencil_update_node", "document"),
+            Some(PermissionEffect::Allow)
+        );
+        assert_eq!(
+            permission_effect_for(&legacy_managed_permission_rules(), "execute", "*"),
+            Some(PermissionEffect::Ask)
+        );
+    }
+
+    #[test]
+    fn own_policy_matches_reported_tool_identity() {
+        let policy = OwnToolPolicy::safe_default();
+        assert!(policy.allows_reported_call(Some("open-pencil_get_selection"), None, false));
+        assert!(policy.allows_reported_call(None, Some("open-pencil_get_selection"), false));
+        assert!(!policy.allows_reported_call(
+            Some("bash"),
+            Some("open-pencil_get_selection"),
+            false
+        ));
+        assert!(!policy.allows_reported_call(
+            Some("open-pencil_"),
+            Some("open-pencil_get_selection"),
+            false
+        ));
+        assert!(!policy.allows_reported_call(None, Some("open-pencil_child:tool"), false));
+        assert!(!policy.allows_reported_call(Some("open-pencil_export_png"), None, false));
+        assert!(!policy.allows_reported_call(None, None, true));
+
+        let denied = OwnToolPolicy::safe_default().deny_tool("get_selection");
+        assert!(!denied.allows_reported_call(Some("open-pencil_get_selection"), None, false));
+        let allowed_only = OwnToolPolicy::safe_default().allow_only_tools(["update_node"]);
+        assert!(allowed_only.allows_reported_call(Some("open-pencil_update_node"), None, false));
+        assert!(!allowed_only.allows_reported_call(Some("open-pencil_get_selection"), None, false));
+        assert!(!OwnToolPolicy::ask_all().allows_reported_call(
+            Some("open-pencil_get_selection"),
+            None,
+            false
+        ));
+        assert!(
+            !OwnToolPolicy::safe_default()
+                .with_auto_allow(false)
+                .allows_reported_call(Some("open-pencil_get_selection"), None, false)
+        );
+    }
+
+    #[test]
+    fn managed_permission_rules_are_ordered_and_typed() {
+        let rules = managed_permission_rules();
+        assert_eq!(rules[0].action, "*");
+        assert_eq!(rules[0].resource, "*");
+        assert_eq!(rules[0].effect, PermissionEffect::Ask);
+        assert_eq!(rules[1].action, "execute");
+        assert_eq!(rules[1].effect, PermissionEffect::Deny);
+        assert_eq!(rules[2].action, "open-pencil_*");
+        assert_eq!(rules[2].effect, PermissionEffect::Allow);
+        assert_eq!(
+            managed_permissions_json(),
+            json!([
+                { "action": "*", "resource": "*", "effect": "ask" },
+                { "action": "execute", "resource": "*", "effect": "deny" },
+                { "action": "open-pencil_*", "resource": "*", "effect": "allow" }
+            ])
+        );
+        assert!(is_known_managed_permissions(&managed_permissions_json()));
+        assert!(is_known_managed_permissions(&permission_rules_json(
+            &legacy_managed_permission_rules()
+        )));
+        assert!(!is_known_managed_permissions(&json!([
+            { "action": "*", "resource": "*", "effect": "allow" }
+        ])));
+        assert!(!is_known_managed_permissions(&json!([])));
+        assert_eq!(PermissionEffect::Ask.as_str(), "ask");
+        assert_eq!(PermissionEffect::Allow.as_str(), "allow");
+        assert_eq!(PermissionEffect::Deny.as_str(), "deny");
     }
 }

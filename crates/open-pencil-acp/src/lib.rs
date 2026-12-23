@@ -10,6 +10,7 @@
 //! forwarded to the UI.
 #![forbid(unsafe_code)]
 
+mod audit;
 mod client;
 mod elicitation;
 mod error;
@@ -22,6 +23,7 @@ mod question;
 mod transport;
 mod update;
 
+pub use audit::{AuditConfig, AuditError, AuditLogger, redact_sensitive};
 pub use client::{AcpClient, AcpConfig, AcpEvents, AcpSession};
 pub use elicitation::{
     ElicitationField, ElicitationFieldKind, ElicitationForm, ElicitationOption, StringFormat,

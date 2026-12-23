@@ -2,14 +2,23 @@
 
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use open_pencil_protocol::{MCP_PROTOCOL_VERSION, PARSE_ERROR, SERVER_NOT_INITIALIZED};
-use open_pencil_tools::TOOL_ACCESS_DENIED;
+use open_pencil_protocol::{
+    MCP_PROTOCOL_VERSION, PARSE_ERROR, REQUEST_CANCELLED, SERVER_NOT_INITIALIZED,
+};
+use open_pencil_tools::{
+    FileAccess, TOOL_ACCESS_DENIED, ToolCategory, ToolContext, ToolDef, ToolError, ToolHandler,
+    ToolInfo, ToolPolicy,
+};
 use serde_json::{Value, json};
 
-use crate::{McpConfig, McpServer};
+use crate::{FileConsentDecision, McpConfig, McpServer};
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -78,6 +87,122 @@ fn text_of(response: &Value) -> Value {
         .and_then(|item| item["text"].as_str())
         .unwrap();
     serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn resources_and_prompts_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = server_with_root(root.path());
+    let init = initialize(&mut server);
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    assert!(init["result"]["capabilities"]["prompts"].is_object());
+
+    let resources = send(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 10, "method": "resources/list"}),
+    );
+    let items = resources["result"]["resources"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(
+        items
+            .iter()
+            .any(|item| item["uri"] == "openpencil://document/info")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item["uri"] == "openpencil://document/tree")
+    );
+    assert!(items.iter().any(|item| item["uri"] == "openpencil://tools"));
+
+    let info = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "resources/read",
+            "params": {"uri": "openpencil://document/info"}
+        }),
+    );
+    let info_text = info["result"]["contents"][0]["text"].as_str().unwrap();
+    let info_json: Value = serde_json::from_str(info_text).unwrap();
+    assert_eq!(info_json["page_count"], 1);
+
+    let tools = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "resources/read",
+            "params": {"uri": "openpencil://tools"}
+        }),
+    );
+    let tools_text = tools["result"]["contents"][0]["text"].as_str().unwrap();
+    let tools_json: Value = serde_json::from_str(tools_text).unwrap();
+    assert!(tools_json["tools"].as_array().unwrap().len() >= 15);
+
+    let missing = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "resources/read",
+            "params": {"uri": "openpencil://missing"}
+        }),
+    );
+    assert_eq!(
+        missing["error"]["code"],
+        open_pencil_protocol::RESOURCE_NOT_FOUND
+    );
+
+    let prompts = send(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 14, "method": "prompts/list"}),
+    );
+    assert_eq!(prompts["result"]["prompts"].as_array().unwrap().len(), 2);
+    let inspect = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "prompts/get",
+            "params": {"name": "inspect-document", "arguments": {"focus": "n1(g1)"}}
+        }),
+    );
+    assert!(
+        inspect["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("n1(g1)")
+    );
+    let edit = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "prompts/get",
+            "params": {
+                "name": "edit-node",
+                "arguments": {"node_id": "n1(g1)", "change": "rename"}
+            }
+        }),
+    );
+    assert!(
+        edit["result"]["messages"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("get_node")
+    );
+    let bad = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 17,
+            "method": "prompts/get",
+            "params": {"name": "edit-node", "arguments": {"node_id": "n1"}}
+        }),
+    );
+    assert_eq!(bad["error"]["code"], open_pencil_protocol::INVALID_PARAMS);
 }
 
 #[test]
@@ -494,4 +619,326 @@ fn startup_document_and_root_errors() {
     let bad_root = tempfile::tempdir().unwrap();
     let nonexistent = bad_root.path().join("missing");
     assert!(McpServer::new(McpConfig::new().with_root(nonexistent)).is_err());
+}
+
+fn slow_tool(_context: &mut ToolContext, _arguments: &Value) -> Result<Value, ToolError> {
+    thread::sleep(Duration::from_millis(80));
+    Ok(json!({"slow": true}))
+}
+
+fn register_test_tool(server: &mut McpServer, name: &'static str, handler: ToolHandler) {
+    let info = ToolInfo {
+        name,
+        description: "test tool",
+        category: ToolCategory::Meta,
+        policy: ToolPolicy::read_only(),
+        input_schema: json!({"type": "object", "additionalProperties": false}),
+        output_schema: json!({"type": "object"}),
+    };
+    assert!(server.registry_mut().register(ToolDef { info, handler }));
+}
+
+fn progress_notifications(notifications: &[String]) -> Vec<Value> {
+    notifications
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|value| value["method"] == "notifications/progress")
+        .collect()
+}
+
+#[test]
+fn tools_call_emits_progress_notifications_with_periodic_ticks() {
+    let root = tempfile::tempdir().unwrap();
+    let config = McpConfig::new()
+        .with_root(root.path())
+        .with_progress_interval(Duration::from_millis(10));
+    let mut server = McpServer::new(config).unwrap();
+    register_test_tool(&mut server, "slow_tool", slow_tool);
+    initialize(&mut server);
+
+    let response = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+                "name": "slow_tool",
+                "arguments": {},
+                "_meta": {"progressToken": "tok-1"}
+            }
+        }),
+    );
+    assert!(response["result"].is_object());
+    let notifications = progress_notifications(&server.take_notifications());
+    assert!(notifications.len() >= 3);
+    assert_eq!(notifications[0]["params"]["progressToken"], "tok-1");
+    assert_eq!(notifications[0]["params"]["progress"], 0.0);
+    assert_eq!(notifications[0]["params"]["total"], 1.0);
+    assert_eq!(notifications.last().unwrap()["params"]["progress"], 1.0);
+    assert!(
+        notifications.last().unwrap()["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("completed")
+    );
+    let mut previous = -1.0;
+    for notification in &notifications {
+        assert_eq!(notification["jsonrpc"], "2.0");
+        let progress = notification["params"]["progress"].as_f64().unwrap();
+        assert!(progress >= previous);
+        previous = progress;
+    }
+
+    let numeric = send(
+        &mut server,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 31,
+            "method": "tools/call",
+            "params": {
+                "name": "document_info",
+                "arguments": {},
+                "_meta": {"progressToken": 77}
+            }
+        }),
+    );
+    assert!(numeric["result"].is_object());
+    let notifications = progress_notifications(&server.take_notifications());
+    assert_eq!(notifications.len(), 2);
+    assert_eq!(notifications[0]["params"]["progressToken"], 77);
+    assert_eq!(notifications[1]["params"]["progress"], 1.0);
+}
+
+#[test]
+fn serve_writes_progress_notifications_as_ndjson_protocol_lines() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = server_with_root(root.path());
+    let input = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}}
+        })
+        .to_string(),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "create_node",
+                "arguments": {"kind": "rectangle", "name": "ProgressBox", "width": 10.0, "height": 10.0},
+                "_meta": {"progressToken": 9}
+            }
+        })
+        .to_string(),
+    ]
+    .join("\n");
+    let mut reader = Cursor::new(input.into_bytes());
+    let mut output = Vec::new();
+    server.serve(&mut reader, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0]["id"], 1);
+    assert_eq!(lines[1]["method"], "notifications/progress");
+    assert_eq!(lines[1]["params"]["progressToken"], 9);
+    assert_eq!(lines[1]["params"]["progress"], 0.0);
+    assert_eq!(lines[2]["method"], "notifications/progress");
+    assert_eq!(lines[2]["params"]["progress"], 1.0);
+    assert_eq!(lines[3]["id"], 2);
+    assert!(lines[3]["result"]["content"].is_array());
+}
+
+#[test]
+fn cancellation_notifications_cancel_pre_request_and_queued_requests() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = server_with_root(root.path());
+    register_test_tool(&mut server, "slow_tool", slow_tool);
+    initialize(&mut server);
+
+    assert_eq!(
+        server.handle_message(
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":30,"reason":"stop"}}"#
+        ),
+        None
+    );
+    let cancelled = send(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": 30, "method": "ping"}),
+    );
+    assert_eq!(cancelled["error"]["code"], REQUEST_CANCELLED);
+
+    assert_eq!(
+        server.handle_message(
+            r#"{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":"cancel-me"}}"#
+        ),
+        None
+    );
+    let cancelled = send(
+        &mut server,
+        json!({"jsonrpc": "2.0", "id": "cancel-me", "method": "ping"}),
+    );
+    assert_eq!(cancelled["error"]["code"], REQUEST_CANCELLED);
+
+    let input = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "slow_tool", "arguments": {}}
+        })
+        .to_string(),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}).to_string(),
+        json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": {"requestId": 3}
+        })
+        .to_string(),
+    ]
+    .join("\n");
+    let mut reader = Cursor::new(input.into_bytes());
+    let mut output = Vec::new();
+    server.serve(&mut reader, &mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    let lines: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["id"], 2);
+    assert!(lines[0]["result"]["content"].is_array());
+    assert_eq!(lines[1]["id"], 3);
+    assert_eq!(lines[1]["error"]["code"], REQUEST_CANCELLED);
+}
+
+#[test]
+fn file_consent_allows_once_by_default_and_caches_session_grants() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let config = McpConfig::new()
+        .with_root(root.path())
+        .with_file_consent_callback({
+            let calls = Arc::clone(&calls);
+            let requests = Arc::clone(&requests);
+            move |request| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                requests.lock().unwrap().push(request.clone());
+                FileConsentDecision::AllowOnce
+            }
+        });
+    let mut server = McpServer::new(config).unwrap();
+    initialize(&mut server);
+    let created = call_tool(
+        &mut server,
+        1,
+        "create_node",
+        json!({"kind": "rectangle", "name": "ConsentBox", "width": 20.0, "height": 20.0}),
+    );
+    assert!(created["result"].is_object());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    for (id, output) in [(2, "a.png"), (3, "b.png")] {
+        let exported = call_tool(&mut server, id, "export_png", json!({"output": output}));
+        assert!(exported["result"].is_object());
+        assert!(root.path().join(output).exists());
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let recorded = requests.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].tool, "export_png");
+    assert_eq!(recorded[0].access, FileAccess::Write);
+    assert_eq!(recorded[0].paths, vec!["a.png".to_owned()]);
+    assert_eq!(recorded[1].paths, vec!["b.png".to_owned()]);
+
+    let session_calls = Arc::new(AtomicUsize::new(0));
+    let session_config = McpConfig::new()
+        .with_root(root.path())
+        .with_file_consent_callback({
+            let session_calls = Arc::clone(&session_calls);
+            move |_| {
+                session_calls.fetch_add(1, Ordering::SeqCst);
+                FileConsentDecision::AllowSession
+            }
+        });
+    let mut session_server = McpServer::new(session_config).unwrap();
+    initialize(&mut session_server);
+    call_tool(
+        &mut session_server,
+        1,
+        "create_node",
+        json!({"kind": "rectangle", "name": "SessionBox", "width": 20.0, "height": 20.0}),
+    );
+    for id in [2, 3] {
+        let exported = call_tool(
+            &mut session_server,
+            id,
+            "export_png",
+            json!({"output": "same.png"}),
+        );
+        assert!(exported["result"].is_object());
+    }
+    assert_eq!(session_calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn file_consent_deny_and_timeout_return_access_denied() {
+    let root = tempfile::tempdir().unwrap();
+    let mut denied = McpServer::new(
+        McpConfig::new()
+            .with_root(root.path())
+            .with_file_consent_deny_all(),
+    )
+    .unwrap();
+    initialize(&mut denied);
+    let response = call_tool(
+        &mut denied,
+        1,
+        "export_png",
+        json!({"output": "denied.png"}),
+    );
+    assert_eq!(response["error"]["code"], TOOL_ACCESS_DENIED);
+    assert_eq!(response["error"]["data"]["reason"], "denied");
+    assert_eq!(response["error"]["data"]["access"], "write");
+    assert_eq!(response["error"]["data"]["tool"], "export_png");
+    assert_eq!(response["error"]["data"]["paths"], json!(["denied.png"]));
+    assert!(!root.path().join("denied.png").exists());
+
+    let read = call_tool(
+        &mut denied,
+        2,
+        "import_document",
+        json!({"path": "missing.fig"}),
+    );
+    assert_eq!(read["error"]["code"], TOOL_ACCESS_DENIED);
+    assert_eq!(read["error"]["data"]["reason"], "denied");
+    assert_eq!(read["error"]["data"]["access"], "read");
+
+    let mut timed_out = McpServer::new(
+        McpConfig::new()
+            .with_root(root.path())
+            .with_consent_timeout(Duration::from_millis(20))
+            .with_file_consent_callback(|_| {
+                thread::sleep(Duration::from_millis(100));
+                FileConsentDecision::AllowOnce
+            }),
+    )
+    .unwrap();
+    initialize(&mut timed_out);
+    let response = call_tool(
+        &mut timed_out,
+        3,
+        "export_png",
+        json!({"output": "timeout.png"}),
+    );
+    assert_eq!(response["error"]["code"], TOOL_ACCESS_DENIED);
+    assert_eq!(response["error"]["data"]["reason"], "timeout");
+    assert_eq!(response["error"]["data"]["tool"], "export_png");
+    assert!(!root.path().join("timeout.png").exists());
 }

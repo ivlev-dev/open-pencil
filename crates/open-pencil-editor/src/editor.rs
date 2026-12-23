@@ -8,7 +8,7 @@ use smol_str::SmolStr;
 
 use crate::{
     DEFAULT_ZOOM, EditorEvent, EditorState, error::EditorError, state::SelectionContext,
-    state::Tool, state::Viewport,
+    state::Tool, state::Viewport, vector::PenState,
 };
 
 type Listener = Box<dyn Fn(&EditorEvent)>;
@@ -21,6 +21,7 @@ pub struct Editor {
     pub(crate) document: Document,
     pub(crate) state: EditorState,
     history: History<SelectionContext>,
+    pub(crate) pen: PenState,
     listeners: Vec<(usize, Listener)>,
     next_listener_id: usize,
 }
@@ -36,6 +37,7 @@ impl Editor {
             document,
             state,
             history: History::with_limit(DEFAULT_HISTORY_LIMIT),
+            pen: PenState::default(),
             listeners: Vec::new(),
             next_listener_id: 1,
         }
@@ -50,6 +52,7 @@ impl Editor {
             document,
             state,
             history: History::with_limit(DEFAULT_HISTORY_LIMIT),
+            pen: PenState::default(),
             listeners: Vec::new(),
             next_listener_id: 1,
         })
@@ -416,6 +419,7 @@ impl Editor {
             document,
             state,
             history: History::with_limit(DEFAULT_HISTORY_LIMIT),
+            pen: PenState::default(),
             listeners: Vec::new(),
             next_listener_id: 1,
         }

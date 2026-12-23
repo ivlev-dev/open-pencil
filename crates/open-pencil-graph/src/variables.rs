@@ -720,7 +720,10 @@ impl Document {
                     }
                 }
             }
-            PaintKind::Solid(_) | PaintKind::Image(_) => {}
+            PaintKind::Solid(_)
+            | PaintKind::Image(_)
+            | PaintKind::MeshGradient(_)
+            | PaintKind::Shader(_) => {}
         }
         Ok(())
     }

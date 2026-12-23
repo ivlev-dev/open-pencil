@@ -1,0 +1,1 @@
+{"type":"object","title":"Question","properties":{"name":{"type":"string","title":"Name","minLength":1,"maxLength":32},"count":{"type":"integer","minimum":0,"maximum":10},"choice":{"type":"string","title":"Choice","enum":["a","b"]},"confirm":{"type":"boolean"}},"required":["name"]}

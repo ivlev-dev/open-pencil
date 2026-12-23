@@ -21,7 +21,9 @@ const RUST_SHARED_INPUTS = [
   // The fig crate's tests open this fixture, and its model is generated from the Kiwi schema.
   'tests/fixtures/circle-text.fig',
   'packages/kiwi/src/fig/schema/fig.kiwi',
+  'packages/core/assets/',
   '.github/workflows/ci.yml',
+  '.github/workflows/rust-rewrite.yml',
   '.github/actions/',
   'tools/ci/'
 ]

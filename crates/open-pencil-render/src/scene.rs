@@ -7,12 +7,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use open_pencil_graph::{
-    Color, CornerRadii, GradientStop, ImageScaleMode, NodeId, Point, Rect, StrokeAlign, StrokeCap,
+    BlendMode, Color, CornerRadii, Effect, GradientStop, ImageAdjustments, ImageScaleMode,
+    MaskType, MeshGradientPoint, NodeId, Point, Rect, ShaderPaint, StrokeAlign, StrokeCap,
     StrokeJoin,
 };
 
 use crate::color::ColorSpace;
 use crate::geometry::{Affine2D, Viewport};
+use crate::image::DecodedImage;
+
+/// Placeholder color used when an image paint cannot be resolved or decoded.
+pub(crate) const IMAGE_PLACEHOLDER_COLOR: Color = Color::new(0.82, 0.82, 0.82, 1.0);
 
 /// Key identifying a font face stored in a [`FrameScene`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,12 +51,24 @@ pub enum PaintSpec {
         /// Radius in logical pixels.
         radius: f32,
     },
-    /// An image paint placeholder (decoded image assets are not wired yet).
+    /// An image paint resolved through [`FrameScene::images`].
     Image {
         /// Content reference from the document.
         reference: String,
         /// How the image is fitted into the bounds.
         scale_mode: ImageScaleMode,
+        /// Color adjustments applied to the decoded pixels.
+        adjustments: ImageAdjustments,
+    },
+    /// A mesh gradient interpolated from positioned color points.
+    MeshGradient {
+        /// Sanitized color points.
+        points: Vec<MeshGradientPoint>,
+    },
+    /// A shader paint with an approximate CPU fallback.
+    Shader {
+        /// Sanitized shader source and parameters.
+        paint: ShaderPaint,
     },
 }
 
@@ -64,7 +81,11 @@ impl PaintSpec {
             Self::LinearGradient { stops, .. } | Self::RadialGradient { stops, .. } => {
                 stops.first().map_or(Color::TRANSPARENT, |stop| stop.color)
             }
-            Self::Image { .. } => Color::new(0.82, 0.82, 0.82, 1.0),
+            Self::Image { .. } => IMAGE_PLACEHOLDER_COLOR,
+            Self::MeshGradient { points } => points
+                .first()
+                .map_or(Color::TRANSPARENT, |point| point.color),
+            Self::Shader { paint } => paint.fallback,
         }
     }
 
@@ -77,6 +98,8 @@ impl PaintSpec {
                 stops.is_empty()
             }
             Self::Image { .. } => false,
+            Self::MeshGradient { points } => points.is_empty(),
+            Self::Shader { .. } => false,
         }
     }
 }
@@ -94,6 +117,51 @@ pub struct StrokeStyle {
     pub join: StrokeJoin,
     /// Dash pattern in logical pixels.
     pub dash: Vec<f32>,
+}
+
+/// A normalized SVG path segment in node-local coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathSegment {
+    /// Starts a new subpath at `(x, y)`.
+    Move {
+        /// X coordinate.
+        x: f32,
+        /// Y coordinate.
+        y: f32,
+    },
+    /// Draws a line to `(x, y)`.
+    Line {
+        /// X coordinate.
+        x: f32,
+        /// Y coordinate.
+        y: f32,
+    },
+    /// Draws a cubic Bézier curve to `(x, y)` with two control points.
+    Cubic {
+        /// First control point x.
+        x1: f32,
+        /// First control point y.
+        y1: f32,
+        /// Second control point x.
+        x2: f32,
+        /// Second control point y.
+        y2: f32,
+        /// End x.
+        x: f32,
+        /// End y.
+        y: f32,
+    },
+    /// Closes the current subpath.
+    Close,
+}
+
+/// Fill rule used when rasterizing a path shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillRule {
+    /// Non-zero winding rule.
+    Winding,
+    /// Even-odd rule.
+    EvenOdd,
 }
 
 /// A shape geometry in node-local coordinates `0..width` by `0..height`.
@@ -146,6 +214,20 @@ pub enum Shape {
         /// End y.
         y1: f32,
     },
+    /// An arbitrary normalized path in node-local coordinates.
+    Path {
+        /// Normalized path segments.
+        segments: Vec<PathSegment>,
+        /// Fill rule used for filled draws.
+        fill_rule: FillRule,
+    },
+}
+
+/// A quadrilateral clip polygon in world coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClipPolygon {
+    /// Corners in clockwise order.
+    pub points: [Point; 4],
 }
 
 /// A filled or stroked shape draw command.
@@ -155,16 +237,24 @@ pub struct ShapeDraw {
     pub node: Option<NodeId>,
     /// Node-local to world transform.
     pub transform: Affine2D,
-    /// Intersected world-space clip rectangle, if any ancestor clips.
+    /// Intersected world-space axis-aligned clip rectangle, if any ancestor clips.
     pub clip: Option<Rect>,
+    /// World-space clip polygons for rotated or skewed ancestor clips.
+    pub clip_polygons: Vec<ClipPolygon>,
     /// Accumulated opacity and paint opacity, in `0.0..=1.0`.
     pub opacity: f32,
+    /// Accumulated ancestor and layer opacity without paint opacity, used by effects.
+    pub layer_opacity: f32,
+    /// Blend mode applied when compositing the draw.
+    pub blend_mode: BlendMode,
     /// Geometry in node-local coordinates.
     pub shape: Shape,
     /// Fill or stroke paint in node-local coordinates.
     pub paint: PaintSpec,
     /// Stroke parameters when this command strokes the shape.
     pub stroke: Option<StrokeStyle>,
+    /// Sanitized visual effects applied to this draw.
+    pub effects: Vec<Effect>,
 }
 
 /// A positioned glyph in text-local layout coordinates.
@@ -178,6 +268,8 @@ pub struct GlyphPlacement {
     pub y: f32,
     /// Horizontal advance.
     pub advance: f32,
+    /// Clockwise glyph rotation in degrees for text placed along a path.
+    pub rotation_degrees: f32,
 }
 
 /// A run of positioned glyphs sharing one font and size.
@@ -203,8 +295,27 @@ pub struct TextRun {
     pub underline: bool,
     /// Whether to draw a strikethrough.
     pub strikethrough: bool,
+    /// Explicit run color override.
+    pub color: Option<Color>,
     /// Positioned glyphs in visual order.
     pub glyphs: Vec<GlyphPlacement>,
+}
+
+/// A placeholder or embedded content box placed in the text flow.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextInlineObject {
+    /// Left edge in node-local coordinates.
+    pub x: f32,
+    /// Top edge in node-local coordinates.
+    pub y: f32,
+    /// Width in logical pixels.
+    pub width: f32,
+    /// Height in logical pixels.
+    pub height: f32,
+    /// Referenced document node.
+    pub node: Option<NodeId>,
+    /// Referenced image or asset key.
+    pub asset_ref: Option<String>,
 }
 
 /// A text draw command.
@@ -216,12 +327,52 @@ pub struct TextDraw {
     pub transform: Affine2D,
     /// Intersected world-space clip rectangle.
     pub clip: Option<Rect>,
+    /// World-space clip polygons for rotated or skewed ancestor clips.
+    pub clip_polygons: Vec<ClipPolygon>,
     /// Accumulated opacity and paint opacity, in `0.0..=1.0`.
     pub opacity: f32,
+    /// Blend mode applied when compositing the glyphs.
+    pub blend_mode: BlendMode,
     /// Text fill paint in node-local coordinates.
     pub paint: PaintSpec,
     /// Glyph runs in painter order.
     pub runs: Vec<TextRun>,
+    /// Inline object placeholders in node-local coordinates.
+    pub inline_objects: Vec<TextInlineObject>,
+}
+
+/// An isolated group composited once with its own opacity and blend mode.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupDraw {
+    /// Source container node, when known.
+    pub node: Option<NodeId>,
+    /// Group opacity in `0.0..=1.0`.
+    pub opacity: f32,
+    /// Blend mode used when compositing the group.
+    pub blend_mode: BlendMode,
+    /// Ancestor world-space clip rectangle.
+    pub clip: Option<Rect>,
+    /// Ancestor world-space clip polygons.
+    pub clip_polygons: Vec<ClipPolygon>,
+    /// Group contents in painter order.
+    pub children: Vec<DrawOp>,
+}
+
+/// A mask run: masks are rendered into coverage applied to the masked siblings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskDraw {
+    /// Source parent container, when known.
+    pub node: Option<NodeId>,
+    /// Mask combination mode.
+    pub mask_type: MaskType,
+    /// Ancestor world-space clip rectangle.
+    pub clip: Option<Rect>,
+    /// Ancestor world-space clip polygons.
+    pub clip_polygons: Vec<ClipPolygon>,
+    /// Mask layers rendered into coverage.
+    pub masks: Vec<DrawOp>,
+    /// Siblings masked by the mask layers.
+    pub children: Vec<DrawOp>,
 }
 
 /// One drawable item in a [`FrameScene`].
@@ -231,6 +382,10 @@ pub enum DrawOp {
     Shape(ShapeDraw),
     /// Positioned text glyphs.
     Text(TextDraw),
+    /// An isolated opacity or blend-mode group.
+    Group(GroupDraw),
+    /// A mask run applied to following siblings.
+    Mask(MaskDraw),
 }
 
 /// A complete, backend-neutral render frame built from a document page.
@@ -246,6 +401,8 @@ pub struct FrameScene {
     pub ops: Vec<DrawOp>,
     /// Font blobs referenced by [`TextDraw`] runs.
     pub fonts: HashMap<FontKey, Arc<[u8]>>,
+    /// Decoded image assets referenced by [`PaintSpec::Image`].
+    pub images: HashMap<String, Arc<DecodedImage>>,
 }
 
 impl FrameScene {
@@ -258,6 +415,7 @@ impl FrameScene {
             color_space: ColorSpace::Srgb,
             ops: Vec::new(),
             fonts: HashMap::new(),
+            images: HashMap::new(),
         }
     }
 

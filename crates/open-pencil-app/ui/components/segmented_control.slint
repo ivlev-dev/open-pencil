@@ -1,0 +1,90 @@
+import { Theme } from "../theme.slint";
+import { Icon, IconName } from "../icons.slint";
+import { TabItem } from "../types.slint";
+
+export enum SegmentedSize {
+    sm,
+    md,
+    touch,
+}
+
+export component SegmentedControl inherits Rectangle {
+    in property <[TabItem]> options;
+    in-out property <int> current: 0;
+    in property <SegmentedSize> size: SegmentedSize.md;
+    in property <bool> enabled: true;
+    in property <bool> icon-only: false;
+    callback selected(index: int);
+
+    property <bool> touch: root.size == SegmentedSize.touch;
+    property <length> item-height: root.touch ? 40px : 20px;
+    property <length> item-pad-x: root.touch ? 8px : root.size == SegmentedSize.sm ? 6px : 8px;
+    property <length> text-size: root.touch ? Theme.text-xs : Theme.text-2xs;
+
+    width: row.preferred-width;
+    height: root.touch ? 44px : 24px;
+    background: Theme.color-panel-field;
+    border-radius: Theme.radius-sm;
+    opacity: root.enabled ? 1.0 : 0.5;
+    animate background { duration: Theme.motion-colors; }
+
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        cross-axis-alignment: center;
+
+        for option[index] in root.options : Rectangle {
+            horizontal-stretch: 1;
+            height: root.item-height;
+            min-width: root.touch ? 40px : 0px;
+            border-radius: Theme.radius-sm;
+            background: index == root.current || (root.enabled && option-ta.has-hover)
+                ? Theme.color-hover
+                : transparent;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: option.label;
+            accessible-enabled: root.enabled;
+            accessible-action-default => {
+                if root.enabled {
+                    root.current = index;
+                    root.selected(index);
+                }
+            }
+            animate background { duration: Theme.motion-colors; }
+
+            HorizontalLayout {
+                alignment: center;
+                cross-axis-alignment: center;
+                padding-left: root.item-pad-x;
+                padding-right: root.item-pad-x;
+                spacing: 4px;
+
+                if option.has-icon : Icon {
+                    name: option.icon;
+                    icon-size: Theme.icon-sm;
+                    colorize: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    vertical-alignment: center;
+                }
+
+                if !root.icon-only : Text {
+                    text: option.label;
+                    font-size: root.text-size;
+                    font-weight: 400;
+                    color: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            option-ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    root.current = index;
+                    root.selected(index);
+                }
+            }
+        }
+    }
+}

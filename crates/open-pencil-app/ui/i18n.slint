@@ -1,0 +1,19 @@
+export global I18n {
+    in property <string> locale: "en";
+    in property <bool> rtl: false;
+    in property <int> revision: 0;
+
+    pure callback translate(key: string, revision: int) -> string;
+    pure callback translate-arg(key: string, arg: string, revision: int) -> string;
+
+    translate(key, revision) => { return key; }
+    translate-arg(key, arg, revision) => { return key; }
+
+    public pure function t(key: string) -> string {
+        return translate(key, revision);
+    }
+
+    public pure function tf(key: string, arg: string) -> string {
+        return translate-arg(key, arg, revision);
+    }
+}

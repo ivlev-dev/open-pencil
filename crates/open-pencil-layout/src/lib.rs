@@ -6,10 +6,12 @@
 //! [`open_pencil_text::TextEngine`], and returns absolute geometry for every laid-out node.
 #![forbid(unsafe_code)]
 
+mod constraints;
 mod error;
 mod style;
 mod tree;
 
+pub use constraints::{ConstraintRect, Constraints, HorizontalConstraint, VerticalConstraint};
 pub use error::{LayoutError, MeasureError};
 pub use style::{
     AlignContent, AlignItems, AutoLength, Display, Edges, FlexDirection, FlexWrap, Gap,

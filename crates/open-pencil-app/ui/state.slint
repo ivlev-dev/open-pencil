@@ -5,18 +5,42 @@
 // `AppController`, which runs it against the store (in a worker thread in the desktop app).
 
 import {
+    AssetItem,
+    BindingItem,
     ChatMessageItem,
+    CommentItem,
+    CommentMarkerItem,
+    ComponentPropertyItem,
     DesignFilter,
     DesignItem,
     DocKind,
+    EffectItem,
     ElicitationFieldItem,
     ElicitationOptionItem,
+    FillItem,
     FillKind,
+    FrameItem,
+    HotspotItem,
+    IconName,
+    InlineSelectionRect,
+    InteractionItem,
     LayerItem,
+    LibraryItem,
+    LintIssueItem,
+    LocaleItem,
+    MotionItem,
     PageItem,
+    PaletteCommandItem,
     ProjectItem,
     QuestionOptionItem,
+    RulerTick,
     SortOption,
+    StopItem,
+    StrokeItem,
+    VariantItem,
+    VariableCollectionItem,
+    VariableItem,
+    VariableModeItem,
 } from "types.slint";
 import { ThemePreference } from "theme.slint";
 
@@ -39,6 +63,8 @@ export global AppState {
 
     // --- Preferences and environment ---
     in property <ThemePreference> theme-mode: ThemePreference.system;
+    in property <string> locale: "en";
+    in property <[LocaleItem]> locales;
     in property <bool> loading: false;
     in property <string> library-error: "";
 
@@ -56,6 +82,8 @@ export global AppState {
     // --- Canvas integration point for the renderer ---
     in property <bool> canvas-ready: false;
     in property <image> canvas-image;
+    in property <[RulerTick]> ruler-ticks-x;
+    in property <[RulerTick]> ruler-ticks-y;
 
     // --- Editor models and inspector ---
     in property <[LayerItem]> layers;
@@ -68,6 +96,7 @@ export global AppState {
     in property <string> editor-page-label: "Page 1";
     in property <bool> has-selection: false;
     in property <string> selection-kind-label: "";
+    in property <IconName> selection-icon: IconName.Square;
     in property <string> selection-opacity-label: "100%";
     in property <bool> selection-visible: true;
     in property <bool> selection-locked: false;
@@ -106,9 +135,34 @@ export global AppState {
     in-out property <string> selection-text-size-edit: "16";
     in-out property <string> selection-text-weight-edit: "400";
     in property <int> selection-text-weight: 400;
-    in property <string> selection-text-family: "Inter";
-    in property <string> selection-text-align: "Left";
-    in property <string> selection-text-line-height: "Auto";
+    in-out property <string> selection-text-family: "Inter";
+    in-out property <string> selection-text-align: "Left";
+    in-out property <string> selection-text-line-height: "Auto";
+    in-out property <string> selection-text-letter-spacing-edit: "0";
+    in property <bool> selection-text-italic: false;
+    in property <string> selection-text-vertical-align: "Top";
+
+    // --- Inline text editing overlay ---
+    in property <bool> inline-edit-active: false;
+    in property <float> inline-edit-x: 0;
+    in property <float> inline-edit-y: 0;
+    in property <float> inline-edit-w: 0;
+    in property <float> inline-edit-h: 0;
+    in property <angle> inline-edit-rotation: 0deg;
+    in property <string> inline-edit-text: "";
+    in property <int> inline-edit-anchor: 0;
+    in property <int> inline-edit-focus: 0;
+    in property <int> inline-edit-revision: 0;
+    in property <string> inline-edit-font-family: "Inter";
+    in property <float> inline-edit-font-size: 16;
+    in property <int> inline-edit-font-weight: 400;
+    in property <bool> inline-edit-font-italic: false;
+    in property <color> inline-edit-color: #1f2328;
+    in property <int> inline-edit-horizontal-align: 0;
+    in property <int> inline-edit-vertical-align: 0;
+    in property <float> inline-edit-line-height-factor: 1;
+    in property <float> inline-edit-letter-spacing: 0;
+    in property <[InlineSelectionRect]> inline-edit-selection-rects;
 
     // --- Canvas overlays and active tool feedback ---
     in property <string> tool-hint: "";
@@ -125,11 +179,187 @@ export global AppState {
     in property <float> marquee-w: 0;
     in property <float> marquee-h: 0;
 
+    // --- Assets panel ---
+    in property <[AssetItem]> assets;
+    in property <[LibraryItem]> libraries;
+    in-out property <string> asset-search: "";
+    in-out property <int> asset-filter: 0;
+    in property <string> asset-empty-label: "";
+
+    // --- Variables / Tokens panel ---
+    in property <[VariableCollectionItem]> variable-collections;
+    in property <[VariableModeItem]> variable-modes;
+    in property <[VariableItem]> variables;
+    in property <string> variables-collection-label: "";
+    in property <int> variables-count: 0;
+    in-out property <string> variable-collection-name-edit: "";
+    in-out property <string> variable-mode-name-edit: "";
+    in-out property <string> variable-name-edit: "";
+    in-out property <string> variable-value-edit: "";
+    in-out property <int> variable-type-edit: 0;
+    in property <[BindingItem]> selection-bindings;
+    in-out property <string> selection-binding-key: "opacity";
+
+    // --- Prototype panel ---
+    in property <[InteractionItem]> interactions;
+    in property <[FrameItem]> prototype-frames;
+    in-out property <string> prototype-target-id: "";
+    in-out property <string> interaction-trigger-edit: "click";
+    in-out property <string> interaction-action-edit: "navigate";
+    in-out property <string> interaction-duration-edit: "300";
+    in-out property <string> interaction-easing-edit: "ease";
+    in property <bool> preview-open: false;
+    in property <string> preview-frame-name: "";
+    in property <int> preview-revision: 0;
+    in property <image> preview-image;
+    in property <[HotspotItem]> preview-hotspots;
+
+    // --- Motion panel ---
+    in property <[MotionItem]> motion-animations;
+    in property <bool> motion-preview-active: false;
+    in property <bool> motion-preview-playing: false;
+    in property <string> motion-preview-progress: "0";
+    in property <string> motion-preview-id: "";
+    in-out property <string> motion-trigger-edit: "click";
+    in-out property <string> motion-duration-edit: "300";
+    in-out property <string> motion-easing-edit: "ease";
+
+    // --- Code panel ---
+    in-out property <string> code-language: "css";
+    in property <string> code-output: "";
+    in property <int> code-revision: 0;
+
+    // --- Lint panel ---
+    in property <[LintIssueItem]> lint-issues;
+    in property <int> lint-errors: 0;
+    in property <int> lint-warnings: 0;
+    in property <int> lint-info: 0;
+    in property <string> lint-summary: "";
+
+    // --- Export panel ---
+    in-out property <int> export-scope: 0;
+    in-out property <string> export-format: "png";
+    in-out property <string> export-scale-edit: "1";
+    in-out property <string> export-background-edit: "#FFFFFF";
+    in-out property <string> export-path-edit: "";
+    in property <image> export-preview;
+    in property <string> export-preview-label: "";
+
+    // --- AI settings / MCP panel ---
+    in property <string> ai-settings-provider: "opencode";
+    in-out property <string> ai-settings-model: "";
+    in-out property <string> ai-settings-effort: "medium";
+    in-out property <string> ai-settings-mode: "build";
+    in-out property <string> ai-settings-key-input: "";
+    in property <bool> ai-settings-key-set: false;
+    in property <string> ai-settings-key-mask: "";
+    in-out property <string> mcp-url-edit: "http://127.0.0.1:0/mcp";
+    in-out property <string> mcp-port-edit: "0";
+    in-out property <bool> privacy-telemetry: false;
+    in-out property <bool> privacy-diagnostics: false;
+    in property <bool> mcp-running: false;
+    in property <string> mcp-endpoint-url: "";
+    in property <string> mcp-token-mask: "Not running";
+
+    // --- Comments panel ---
+    in property <[CommentItem]> comments;
+    in property <[CommentMarkerItem]> comment-markers;
+    in-out property <string> comment-draft: "";
+    in-out property <string> comment-reply-draft: "";
+    in property <string> active-comment-id: "";
+    in property <int> open-comments-count: 0;
+
+    // --- Inspector: fills, strokes, effects, layout, typography, components ---
+    in property <[FillItem]> selection-fills;
+    in-out property <int> selection-fill-index: 0;
+    in-out property <string> selection-fill-opacity-edit: "100";
+    in property <bool> selection-fill-visible: true;
+    in property <[StopItem]> selection-fill-stops;
+    in-out property <string> selection-new-stop-color: "#FFFFFF";
+    in-out property <string> selection-new-stop-position: "50";
+    in-out property <string> selection-fill-image-ref: "";
+    in-out property <int> selection-fill-image-scale-mode: 0;
+    in-out property <string> selection-fill-image-brightness: "0";
+    in-out property <string> selection-fill-image-contrast: "0";
+    in-out property <string> selection-fill-image-saturation: "0";
+    in-out property <string> selection-fill-image-hue: "0";
+    in-out property <string> selection-fill-shader-language: "sksl";
+    in-out property <string> selection-fill-shader-source: "";
+    in-out property <string> selection-fill-shader-fallback: "#D1D1D1";
+    in-out property <string> selection-fill-shader-params: "[]";
+    in-out property <string> selection-fill-mesh-points: "[]";
+    in-out property <int> selection-blend-mode: 0;
+    in property <string> selection-blend-mode-label: "Normal";
+    in property <bool> selection-is-mask: false;
+    in-out property <int> selection-mask-type: 0;
+
+    in property <[StrokeItem]> selection-strokes;
+    in-out property <int> selection-stroke-index: 0;
+    in property <bool> selection-stroke-visible: true;
+    in-out property <int> selection-stroke-align: 1;
+    in-out property <int> selection-stroke-cap: 0;
+    in-out property <int> selection-stroke-join: 0;
+    in-out property <string> selection-stroke-dash-edit: "";
+    in-out property <string> selection-stroke-opacity-edit: "100";
+
+    in property <[EffectItem]> selection-effects;
+    in-out property <int> selection-effect-index: 0;
+    in property <int> selection-effect-kind: 0;
+    in-out property <string> selection-effect-color-edit: "#000000";
+    in-out property <string> selection-effect-x-edit: "0";
+    in-out property <string> selection-effect-y-edit: "4";
+    in-out property <string> selection-effect-blur-edit: "8";
+    in-out property <string> selection-effect-spread-edit: "0";
+    in-out property <string> selection-effect-radius-edit: "8";
+    in-out property <string> selection-effect-start-edit: "0";
+    in-out property <string> selection-effect-end-edit: "1";
+    in-out property <string> selection-effect-angle-edit: "0";
+    in-out property <string> selection-effect-density-edit: "0.25";
+    in-out property <string> selection-effect-opacity-edit: "0.25";
+    in-out property <string> selection-effect-scale-edit: "1";
+    in-out property <string> selection-effect-seed-edit: "0";
+    in-out property <string> selection-effect-highlight-edit: "0.25";
+    in-out property <string> selection-effect-noise-edit: "0.02";
+
+    in property <bool> selection-is-container: false;
+    in-out property <int> selection-layout-mode: 0;
+    in-out property <string> selection-layout-gap-edit: "0";
+    in-out property <string> selection-layout-row-gap-edit: "0";
+    in-out property <string> selection-layout-column-gap-edit: "0";
+    in-out property <string> selection-layout-pad-top-edit: "0";
+    in-out property <string> selection-layout-pad-right-edit: "0";
+    in-out property <string> selection-layout-pad-bottom-edit: "0";
+    in-out property <string> selection-layout-pad-left-edit: "0";
+    in-out property <int> selection-layout-primary-align: 0;
+    in-out property <int> selection-layout-counter-align: 0;
+    in-out property <bool> selection-layout-wrap: false;
+    in-out property <int> selection-layout-h-sizing: 0;
+    in-out property <int> selection-layout-v-sizing: 0;
+    in-out property <string> selection-layout-grid-columns-edit: "1";
+    in-out property <string> selection-layout-grid-rows-edit: "1";
+    in-out property <bool> selection-clip-content: false;
+
+    in-out property <int> selection-text-decoration: 0;
+    in-out property <int> selection-text-letter-case: 0;
+    in-out property <int> selection-text-baseline: 0;
+    in-out property <int> selection-text-wrap: 0;
+    in-out property <int> selection-text-autoresize: 0;
+
+    in property <[ComponentPropertyItem]> selection-component-properties;
+    in property <[VariantItem]> selection-variants;
+    in property <bool> selection-has-component-properties: false;
+
     // --- AI assistant transcript and status ---
     in property <bool> ai-connected: false;
     in property <bool> ai-busy: false;
     in property <string> ai-status: "Not connected";
     in property <[ChatMessageItem]> ai-messages;
+
+    // --- Command palette ---
+    in property <bool> command-palette-open: false;
+    in-out property <string> command-palette-query: "";
+    in property <[PaletteCommandItem]> command-palette-commands;
+    in property <int> command-palette-selected: 0;
 
     // --- Native ACP question dialog ---
     in property <bool> question-open: false;
@@ -154,6 +384,7 @@ export global AppActions {
     callback sort-changed(sort: SortOption);
     callback toggle-sort-direction();
     callback theme-mode-changed(mode: ThemePreference);
+    callback locale-changed(locale: string);
     callback create-design(name: string, kind: DocKind);
     callback open-design(id: string);
     callback close-editor();
@@ -161,17 +392,25 @@ export global AppActions {
     callback delete-design(id: string);
     callback move-design(id: string, target-project-id: string);
     callback dismiss-status();
+    callback pick-open-file() -> string;
+    callback open-document-path(path: string);
+    callback files-dropped(data: data-transfer);
 
     // --- Editor canvas, tools, layers, inspector and shortcuts ---
     callback canvas-resized(width: float, height: float);
     callback canvas-pressed(x: float, y: float, button: int);
+    callback canvas-double-clicked(x: float, y: float);
     callback canvas-dragged(x: float, y: float);
     callback canvas-released(x: float, y: float, button: int);
     callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+    callback canvas-hovered(x: float, y: float, shift: bool);
     callback set-tool(index: int);
     callback undo();
     callback redo();
     callback save-document();
+    callback copy-selection();
+    callback cut-selection();
+    callback paste-clipboard();
     callback duplicate-selection();
     callback delete-selection();
     callback select-all-nodes();
@@ -179,6 +418,7 @@ export global AppActions {
     callback zoom-in();
     callback zoom-out();
     callback fit-view();
+    callback zoom-preset(percent: int);
     callback select-layer(id: string);
     callback toggle-layer-visible(id: string);
     callback toggle-layer-locked(id: string);
@@ -200,6 +440,17 @@ export global AppActions {
     callback set-selected-rotation(value: string);
     callback set-selected-text(text: string);
     callback set-selected-text-style(size: string, weight: string);
+    callback set-selected-text-family(family: string);
+    callback set-selected-text-italic(italic: bool);
+    callback set-selected-text-align(align: string);
+    callback set-selected-text-vertical-align(align: string);
+    callback set-selected-text-line-height(value: string);
+    callback set-selected-text-letter-spacing(value: string);
+    callback start-inline-edit();
+    callback inline-edit-changed(text: string, anchor: int, focus: int);
+    callback inline-edit-selection-changed(anchor: int, focus: int);
+    callback inline-edit-commit();
+    callback inline-edit-cancel();
     callback toggle-selected-visible();
     callback toggle-selected-locked();
     callback group-selection();
@@ -211,6 +462,143 @@ export global AppActions {
     callback delete-page(id: string);
     callback rename-page(id: string, name: string);
     callback import-design(path: string);
+
+    // --- Command palette ---
+    callback command-palette-open();
+    callback command-palette-close();
+    callback command-palette-query-changed(query: string);
+    callback command-palette-move(delta: int);
+    callback command-palette-run(index: int);
+
+    // --- Panels and inspector ---
+    callback asset-search-changed(query: string);
+    callback set-asset-filter(filter: int);
+    callback insert-asset(id: string);
+    callback duplicate-asset(id: string);
+    callback select-asset(id: string);
+
+    callback select-variable-collection(id: string);
+    callback select-variable-mode(id: string);
+    callback create-variable-collection(name: string);
+    callback rename-variable-collection(name: string);
+    callback delete-variable-collection();
+    callback add-variable-mode(name: string);
+    callback rename-variable-mode(id: string, name: string);
+    callback remove-variable-mode(id: string);
+    callback set-default-variable-mode(id: string);
+    callback create-variable(name: string, vtype: int);
+    callback rename-variable(id: string, name: string);
+    callback delete-variable(id: string);
+    callback set-variable-value(id: string, value: string);
+    callback set-variable-alias(id: string, target: string);
+    callback export-tokens(format: string, path: string);
+    callback import-tokens(path: string);
+    callback bind-selected-variable(key: string, variable-id: string);
+    callback unbind-selected-variable(key: string);
+
+    callback add-interaction(trigger: string, action: string, target: string, duration: string, easing: string);
+    callback remove-interaction(id: string);
+    callback select-prototype-target(id: string);
+    callback start-preview();
+    callback stop-preview();
+    callback preview-navigate(target: string);
+
+    callback add-motion(trigger: string, duration: string, easing: string);
+    callback remove-motion(id: string);
+    callback toggle-motion(id: string);
+    callback update-motion(id: string, duration: string, easing: string);
+    callback play-motion(id: string);
+    callback pause-motion();
+    callback seek-motion(progress: string);
+
+    callback set-code-language(language: string);
+    callback copy-code();
+    callback refresh-code();
+
+    callback refresh-lint();
+    callback select-lint-issue(index: int);
+    callback fix-lint-issue(index: int);
+    callback fix-all-lint();
+
+    callback set-export-scope(scope: int);
+    callback set-export-format(format: string);
+    callback set-export-scale(scale: string);
+    callback set-export-background(color: string);
+    callback refresh-export-preview();
+    callback export-format(format: string);
+
+    callback set-ai-setting(key: string, value: string);
+    callback set-ai-setting-bool(key: string, value: bool);
+    callback set-ai-api-key(value: string);
+    callback clear-ai-api-key();
+    callback start-mcp-server();
+    callback stop-mcp-server();
+
+    callback add-comment(text: string);
+    callback select-comment(id: string);
+    callback reply-comment(id: string, text: string);
+    callback resolve-comment(id: string);
+    callback delete-comment(id: string);
+
+    callback select-fill(index: int);
+    callback add-fill();
+    callback remove-fill(index: int);
+    callback move-fill(index: int, delta: int);
+    callback set-fill-kind(kind: FillKind);
+    callback set-fill-opacity(value: string);
+    callback set-fill-visible(visible: bool);
+    callback set-fill-image-ref(value: string);
+    callback set-fill-image-scale-mode(mode: int);
+    callback set-fill-image-adjustments(brightness: string, contrast: string, saturation: string, hue: string);
+    callback set-fill-shader(language: string, source: string, fallback: string, params: string);
+    callback set-fill-mesh(points: string);
+    callback set-fill-stop-color(index: int, stop: int, color: string);
+    callback set-fill-stop-position(index: int, stop: int, position: string);
+    callback add-fill-stop(color: string, position: string);
+    callback remove-fill-stop(index: int, stop: int);
+    callback move-fill-stop(index: int, stop: int, delta: int);
+
+    callback select-stroke(index: int);
+    callback add-stroke();
+    callback remove-stroke(index: int);
+    callback move-stroke(index: int, delta: int);
+    callback set-stroke-visible(index: int, visible: bool);
+    callback set-stroke-align(value: int);
+    callback set-stroke-cap(value: int);
+    callback set-stroke-join(value: int);
+    callback set-stroke-dash(value: string);
+    callback set-stroke-opacity(value: string);
+
+    callback select-effect(index: int);
+    callback add-effect(kind: int);
+    callback remove-effect(index: int);
+    callback move-effect(index: int, delta: int);
+    callback toggle-effect(index: int);
+    callback set-effect-field(field: int, value: string);
+
+    callback set-selected-blend-mode(mode: int);
+    callback cycle-selected-blend-mode();
+    callback toggle-selected-is-mask();
+    callback set-selected-mask-type(mode: int);
+    callback set-selected-layout-mode(mode: int);
+    callback set-selected-layout-field(field: int, value: string);
+    callback set-selected-layout-align(primary: int, counter: int);
+    callback set-selected-layout-wrap(wrap: bool);
+    callback set-selected-layout-sizing(horizontal: int, vertical: int);
+    callback set-selected-grid(columns: string, rows: string);
+    callback toggle-selected-clip-content();
+
+    callback set-selected-text-decoration(value: int);
+    callback set-selected-text-letter-case(value: int);
+    callback set-selected-text-baseline(value: int);
+    callback set-selected-text-wrap(value: int);
+    callback set-selected-text-autoresize(value: int);
+
+    callback set-component-property(id: string, value: string);
+    callback toggle-component-property(id: string);
+    callback add-component-property(kind: int, name: string);
+    callback delete-component-property(id: string);
+    callback set-selected-variant(name: string, value: string);
 
     // --- AI assistant and ACP question dialog ---
     callback ai-send(text: string);

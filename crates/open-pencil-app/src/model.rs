@@ -4,6 +4,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, UnixMillis};
 
+use crate::i18n::{self, Locale};
+
 /// User preference for the color scheme, persisted in catalog settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
@@ -143,6 +145,8 @@ pub struct LibrarySnapshot {
     pub sort_label: &'static str,
     /// Persisted theme preference.
     pub theme: ThemeMode,
+    /// Persisted interface locale.
+    pub locale: Locale,
     /// Open editor session, if any.
     pub editor: Option<EditorSession>,
     /// Whether at least one project exists in the catalog.
@@ -150,21 +154,23 @@ pub struct LibrarySnapshot {
 }
 
 /// Human-readable label for a document kind.
-pub const fn design_kind_label(kind: DesignKind) -> &'static str {
+#[must_use]
+pub fn design_kind_label(locale: Locale, kind: DesignKind) -> &'static str {
     match kind {
-        DesignKind::Design => "Design",
-        DesignKind::Board => "Board",
-        DesignKind::Slides => "Slides",
+        DesignKind::Design => i18n::t(locale, "Design"),
+        DesignKind::Board => i18n::t(locale, "Board"),
+        DesignKind::Slides => i18n::t(locale, "Slides"),
     }
 }
 
 /// Human-readable label for a sort option.
-pub const fn sort_label(sort: DesignSort) -> &'static str {
+#[must_use]
+pub fn sort_label(locale: Locale, sort: DesignSort) -> &'static str {
     match sort {
-        DesignSort::Name => "Name",
-        DesignSort::CreatedAt => "Created",
-        DesignSort::UpdatedAt => "Last updated",
-        DesignSort::LastOpenedAt => "Last opened",
+        DesignSort::Name => i18n::t(locale, "Name"),
+        DesignSort::CreatedAt => i18n::t(locale, "Created"),
+        DesignSort::UpdatedAt => i18n::t(locale, "Last updated"),
+        DesignSort::LastOpenedAt => i18n::t(locale, "Last opened"),
     }
 }
 
@@ -178,23 +184,23 @@ pub fn now_millis() -> UnixMillis {
 }
 
 /// Formats a timestamp relative to `now` for recent dates, or as `YYYY-MM-DD` otherwise.
-pub fn format_relative_time(timestamp: UnixMillis, now: UnixMillis) -> String {
+pub fn format_relative_time(locale: Locale, timestamp: UnixMillis, now: UnixMillis) -> String {
     let elapsed = now.saturating_sub(timestamp);
     const MINUTE: u64 = 60_000;
     const HOUR: u64 = 60 * MINUTE;
     const DAY: u64 = 24 * HOUR;
 
     if elapsed < MINUTE {
-        return "Just now".to_owned();
+        return i18n::t(locale, "Just now").to_owned();
     }
     if elapsed < HOUR {
-        return format!("{} min ago", elapsed / MINUTE);
+        return i18n::format(locale, "{0} min ago", &[&(elapsed / MINUTE).to_string()]);
     }
     if elapsed < DAY {
-        return format!("{} h ago", elapsed / HOUR);
+        return i18n::format(locale, "{0} h ago", &[&(elapsed / HOUR).to_string()]);
     }
     if elapsed < 7 * DAY {
-        return format!("{} d ago", elapsed / DAY);
+        return i18n::format(locale, "{0} d ago", &[&(elapsed / DAY).to_string()]);
     }
     format_date_utc(timestamp)
 }
@@ -262,11 +268,30 @@ mod tests {
     #[test]
     fn relative_time_uses_coarse_units_and_dates() {
         let now = 1_795_800_000_000; // 2026-11-27 UTC, precise date is not asserted below
-        assert_eq!(format_relative_time(now - 5_000, now), "Just now");
-        assert_eq!(format_relative_time(now - 3 * 60_000, now), "3 min ago");
-        assert_eq!(format_relative_time(now - 5 * 3_600_000, now), "5 h ago");
-        assert_eq!(format_relative_time(now - 2 * 86_400_000, now), "2 d ago");
-        assert_eq!(format_relative_time(now - 30 * 86_400_000, now).len(), 10);
+        assert_eq!(
+            format_relative_time(Locale::En, now - 5_000, now),
+            "Just now"
+        );
+        assert_eq!(
+            format_relative_time(Locale::En, now - 3 * 60_000, now),
+            "3 min ago"
+        );
+        assert_eq!(
+            format_relative_time(Locale::En, now - 5 * 3_600_000, now),
+            "5 h ago"
+        );
+        assert_eq!(
+            format_relative_time(Locale::En, now - 2 * 86_400_000, now),
+            "2 d ago"
+        );
+        assert_eq!(
+            format_relative_time(Locale::Ru, now - 5_000, now),
+            "Только что"
+        );
+        assert_eq!(
+            format_relative_time(Locale::En, now - 30 * 86_400_000, now).len(),
+            10
+        );
     }
 
     #[test]

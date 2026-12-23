@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tiny_skia as sk;
 
 use crate::glyph::{GlyphPathCache, GlyphPathKey, rasterize_glyph, synthetic_bold_width};
-use crate::scene::{DrawOp, FrameScene};
+use crate::scene::{DrawOp, FrameScene, TextDraw};
 
 const ATLAS_WIDTH: u32 = 1024;
 const MAX_ATLAS_HEIGHT: u32 = 2048;
@@ -74,10 +74,9 @@ pub(crate) fn build_glyph_atlas(scene: &FrameScene) -> GlyphAtlas {
     let mut row_height = 0_u32;
     let mut used_height = 0_u32;
 
-    for op in &scene.ops {
-        let DrawOp::Text(draw) = op else {
-            continue;
-        };
+    let mut text_draws = Vec::new();
+    collect_text_draws(&scene.ops, &mut text_draws);
+    for draw in text_draws {
         for run in &draw.runs {
             for glyph in &run.glyphs {
                 let key = GlyphRasterKey {
@@ -193,6 +192,20 @@ pub(crate) fn build_glyph_atlas(scene: &FrameScene) -> GlyphAtlas {
         height: atlas_height,
         pixels,
         tiles,
+    }
+}
+
+fn collect_text_draws<'a>(ops: &'a [DrawOp], out: &mut Vec<&'a TextDraw>) {
+    for op in ops {
+        match op {
+            DrawOp::Text(draw) => out.push(draw),
+            DrawOp::Group(group) => collect_text_draws(&group.children, out),
+            DrawOp::Mask(mask) => {
+                collect_text_draws(&mask.masks, out);
+                collect_text_draws(&mask.children, out);
+            }
+            DrawOp::Shape(_) => {}
+        }
     }
 }
 

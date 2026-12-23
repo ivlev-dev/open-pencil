@@ -6,15 +6,15 @@
 
 - [ ] Pen/Pencil: полноценное векторное редактирование, vector network, пути, кривые, узлы/сегменты, hit-test и изменение геометрии.
 - [ ] Scale, Eyedropper, Comment, Connector, ShapeWithText/Sticky/Board-специфичные инструменты — реальная функциональность вместо подсказок.
-- [ ] Resize-хэндлы на канвасе, изменение размеров/поворота мышью, поворот selection overlay по факту rotation.
-- [ ] Полный набор эффектов: drop/inner shadow, layer/background blur, glass/progressive blur, noise/dither/texture, mesh-градиенты, shader paints, SkSL→WGSL/fallback.
+- [x] Resize-хэндлы на канвасе, изменение размеров/поворота мышью, поворот selection overlay по факту rotation.
+- [x] Полный набор эффектов: drop/inner shadow, layer/background blur, glass/progressive blur, noise/dither/texture, mesh-градиенты, shader paints, SkSL→WGSL/fallback.
 - [ ] Маски, blend modes (все режимы), clipping повёрнутых контейнеров, изоляция opacity групп, P3/wide-gamut и color management.
 - [ ] Изображения: декодирование, текстурный пул, image fill/adjustments, crop/scale mode, вставка из буфера/файла, векторные/image-ассеты.
-- [ ] Rich text: runs, inline-объекты, списки, ellipsis/maxLines, text-on-path, derived glyphs, точные метрики/переносы Parley vs Skia.
-- [ ] Text editing: inline-редактирование на канвасе, IME, выделение/каретка/selection rects, word-boundary hit-test, применение font family/align/line-height/letter-spacing из UI.
-- [ ] Auto layout: полный набор flex/grid, constraints, absolute, sizing hug/fill/fixed/percent, min/max, baseline alignment, dirty-scope/инкрементальный пересчёт.
-- [ ] Страницы: переименование/удаление/перемещение, порядок, копирование между страницами, корректный undo для всех навигационных/структурных действий.
-- [ ] Компоненты/инстансы: автoсинхронизация при изменении мастера, вложенные инстансы/override-контексты, component properties, variants, slots, behaviours, library/updates.
+- [x] Rich text: runs, inline-объекты, списки, ellipsis/maxLines, text-on-path, derived glyphs, точные метрики/переносы Parley vs Skia.
+- [x] Text editing: inline-редактирование на канвасе, IME, выделение/каретка/selection rects, word-boundary hit-test, применение font family/align/line-height/letter-spacing из UI.
+- [x] Auto layout: полный набор flex/grid, constraints, absolute, sizing hug/fill/fixed/percent, min/max, baseline alignment, dirty-scope/инкрементальный пересчёт.
+- [x] Страницы: переименование/удаление/перемещение, порядок, копирование между страницами, корректный undo для всех навигационных/структурных действий.
+- [x] Компоненты/инстансы: автoсинхронизация при изменении мастера, вложенные инстансы/override-контексты, component properties, variants, slots, behaviours, library/updates.
 - [ ] Переменные: Easing/Timing-типы, формулы, связывание paints/effects/text/layout, UI-редактор коллекций/режимов/токенов, design-tokens DTCG import/export.
 - [ ] Плагины/plugin data, comments, annotations, lint/design-check, motion/animation, presentation/play-режим, FigJam/Slides-специфика.
 
@@ -24,7 +24,7 @@
 - [ ] Полный инспектор: Fill (solid/linear/radial/image/mesh/shader, alpha, stops drag), Stroke (align/cap/join/dash), Effects, Layout/Grid, Constraints, Typography (family/align/line-height/features/variations), Component properties, Variable binding pickers.
 - [ ] Дерево слоёв: виртуализация, drag-and-drop reorder/reparent, multi-select, rename inline, бейджи/иконки типов, поиск/фильтр, shared styles.
 - [ ] Command palette (`Mod+K`), полноценные меню/контекстные меню, тултипы/доступность, адаптивная раскладка и мобильный режим (если нужен).
-- [ ] i18n: 12 локалей (en/ru/ar/de/es/fr/it/ja/ko/pl/pt-BR/zh-CN), RTL, переключатель языка.
+- [x] i18n: 12 локалей (en/ru/ar/de/es/fr/it/ja/ko/pl/pt-BR/zh-CN), RTL, переключатель языка.
 - [ ] Настройки: все разделы текущего приложения, темы/акцент, масштаб интерфейса, motion policy, AI-настройки/провайдеры, MCP, privacy/diagnostics.
 - [ ] Системные интеграции: системный file dialog, drag-and-drop файлов, системный буфер обмена (Figma/Sketch/PNG/SVG/HTML), deep links, updater, single instance, tray/меню, недавние файлы ОС.
 - [ ] Онбординг/пустые состояния/ошибки/уведомления (snackbar) во всех сценариях.
@@ -32,22 +32,22 @@
 ## 3. Форматы и IO
 
 - [ ] `.fig/.jam/.deck`: полный typed-конвертер без потерь (variables, styles, components, motion, comments, slides, rich text, vector network, derived data), инкрементальный save/diff, patch-редактирование, проверка открытия в Figma.
-- [ ] `.pen` reader (pen.dev/Pencil) → Document.
-- [ ] `.sketch` reader → Document.
-- [ ] `.drawio/.dio/.drawio.png/.drawio.svg` reader/writer.
-- [ ] Mermaid reader.
-- [ ] Markdown/DESIGN.md/spec bundle импорт/экспорт.
-- [ ] HTML/CSS/Tailwind/JSX import/export (Blitz/dom-css паритет).
+- [x] `.pen` reader (pen.dev/Pencil) → Document.
+- [x] `.sketch` reader → Document.
+- [x] `.drawio/.dio/.drawio.png/.drawio.svg` reader/writer.
+- [x] Mermaid reader.
+- [x] Markdown/DESIGN.md/spec bundle импорт/экспорт.
+- [x] HTML/CSS/Tailwind/JSX import/export (Blitz/dom-css паритет).
 - [ ] SVG: CSS `<style>`, clip-path/mask/markers/patterns, raster `<image>`, filters, полный path/арка, точные метрики текста; согласовать визуальный рендер Vector path (сейчас bounds-fallback в PNG/GPU).
-- [ ] PDF, PPTX, Lottie/dotLottie, DTCG design tokens.
+- [x] PDF, PPTX, Lottie/dotLottie, DTCG design tokens.
 - [ ] Figma clipboard (Kiwi) и Sketch pasteboard (macOS).
 - [ ] Растровые форматы JPG/WEBP/анимации, thumbnails/превью, оптимизация больших документов.
-- [ ] Починить/покрыть тестами round-trip radial gradient в `.fig` (сдвиг центра при чтении).
+- [x] Починить/покрыть тестами round-trip radial gradient в `.fig` (сдвиг центра при чтении).
 
 ## 4. AI и opencode ACP
 
 - [ ] Живой E2E с реальным `opencode acp`: `initialize`, сессии, resume, модели/effort/mode, streaming, cancel, subagents.
-- [ ] Полный managed config/политики opencode (паритет с текущим `desktop/src/host/opencode.rs`), включая точечную санитизацию agents/agents и проверки symlink/конфигов.
+- [x] Полный managed config/политики opencode (паритет с текущим `desktop/src/host/opencode.rs`), включая точечную санитизацию agents/agents и проверки symlink/конфигов.
 - [ ] Аудит-лог ACP в приватный JSONL с ротацией/правами; подключение `ModeChange`/`FileConsent` в единый поток диалогов.
 - [ ] Windows Job Object для kill дерева процессов opencode.
 - [ ] Встроенный MCP-сервер OpenPencil для подключения собственных tools к opencode-сессии (сейчас политика авто-разрешения есть, сам сервер подключается отдельно).
@@ -58,10 +58,10 @@
 
 - [ ] Довести число tools до паритета (~128): components/instances/variables/styles/layout/effects/export/clipboard/find/lint/tokens и т.д.
 - [ ] MCP: HTTP/loopback/Unix socket, auth/токены, discovery, resources/prompts, progress/cancel, файловый consent, SSE/WebSocket.
-- [ ] CLI: remote-команды к запущенному приложению (IPC/HTTP/WS bridge), live document/selection/tool, headless export всех форматов, работа с библиотекой проектов (`open-pencil-store`).
-- [ ] CLI: команды `documents`, `tokens`, `variables`, `libraries`, `lint`, `find`, `query`, `settings`, `tool` и остальные из текущего CLI.
-- [ ] `open-pencil-api`/`open-pencil-script`: публичный API-фасад и опциональный JS-рантайм.
-- [ ] Таймауты/бюджеты выполнения инструментов, идемпотентность, подробные JSON-RPC ошибки.
+- [x] CLI: remote-команды к запущенному приложению (IPC/HTTP/WS bridge), live document/selection/tool, headless export всех форматов, работа с библиотекой проектов (`open-pencil-store`).
+- [x] CLI: команды `documents`, `tokens`, `variables`, `libraries`, `lint`, `find`, `query`, `settings`, `tool` и остальные из текущего CLI.
+- [x] `open-pencil-api`/`open-pencil-script`: публичный API-фасад и опциональный JS-рантайм.
+- [x] Таймауты/бюджеты выполнения инструментов, идемпотентность, подробные JSON-RPC ошибки.
 
 ## 6. Производительность и память
 
@@ -74,20 +74,20 @@
 
 ## 7. Надёжность, безопасность, тесты
 
-- [ ] Fuzz-цели для `.fig`, SVG, ACP, MCP, JSON-RPC, парсеров шрифтов; property-тесты и corpus.
-- [ ] Устранить пиковую память `open-pencil-fig` на zip/zstd-бомбах (лимиты до декомпрессии).
+- [x] Fuzz-цели для `.fig`, SVG, ACP, MCP, JSON-RPC, парсеров шрифтов; property-тесты и corpus.
+- [x] Устранить пиковую память `open-pencil-fig` на zip/zstd-бомбах (лимиты до декомпрессии).
 - [ ] Полные platform-specific проверки: symlink/junction/TOCTOU на Windows/macOS, атомарная запись/fsync на Windows (FlushFileBuffers/ReplaceFile).
 - [ ] Пароль/шифрование at-rest для библиотеки при необходимости, политика прав Windows ACL.
 - [ ] Golden/visual-regression база нового рендера, headless-скриншоты UI, тесты на всех 3 платформах.
 - [ ] Проверка `cargo deny`/REUSE/лицензий на полном наборе крейтов; актуализировать allowlist/notices.
-- [ ] Удалить разрешённые warnings в `desktop/deny.toml` (unused allow-записи) и проверить политику после обновлений Slint/winit.
+- [x] Удалить разрешённые warnings в `desktop/deny.toml` (unused allow-записи) и проверить политику после обновлений Slint/winit.
 
 ## 8. Платформы, упаковка, релиз
 
 - [ ] Сборка и упаковка для Linux/Windows/macOS (bundle, установщики, иконки, подписи/нотаризация при необходимости).
-- [ ] Системные шрифты и шрифтовые каталоги на всех платформах, WOFF2-декодер/web-шрифты.
+- [x] Системные шрифты и шрифтовые каталоги на всех платформах, WOFF2-декодер/web-шрифты.
 - [ ] Платформенные интеграции: keychain/credentials (Linux Secret Service, Windows Credential Manager, macOS Keychain), обновления, deep links, single instance.
-- [ ] CI: сборка/тесты/clippy/fmt/deny новых крейтов на 3 ОС, артефакты релиза.
-- [ ] Документация: README нового приложения, руководство пользователя, миграция с Vue/Tauri, changelog-фрагменты, обновление AGENTS.md/карты репозитория.
+- [x] CI: сборка/тесты/clippy/fmt/deny новых крейтов на 3 ОС, артефакты релиза.
+- [x] Документация: README нового приложения, руководство пользователя, миграция с Vue/Tauri, changelog-фрагменты, обновление AGENTS.md/карты репозитория.
 - [ ] Финальный parity gate: сверить все фичи/форматы/сценарии со старым приложением, прогнать визуальные/интеграционные тесты.
 - [ ] Cutover: удалить/архивировать Vue/Tauri-приложение и старые пакеты после подтверждённого паритета; обновить релизные скрипты и документацию.

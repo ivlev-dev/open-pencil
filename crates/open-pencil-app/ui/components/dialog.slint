@@ -1,0 +1,171 @@
+import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
+import { Icon, IconName } from "../icons.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "app_button.slint";
+
+export enum DialogSize {
+    sm,
+    md,
+    lg,
+    xl,
+}
+
+export component Dialog inherits Rectangle {
+    in-out property <bool> open: false;
+    in property <string> title;
+    in property <string> message: "";
+    in property <string> confirm-label: I18n.t("Confirm");
+    in property <string> cancel-label: I18n.t("Cancel");
+    in property <bool> destructive: false;
+    in property <bool> show-cancel: true;
+    in property <bool> show-confirm: true;
+    in property <bool> show-close: true;
+    in property <bool> confirm-enabled: true;
+    in property <DialogSize> dialog-size: DialogSize.md;
+    callback confirmed();
+    callback cancelled();
+
+    property <length> card-width:
+        root.dialog-size == DialogSize.sm ? min(384px, root.width * 0.92)
+        : root.dialog-size == DialogSize.lg ? min(736px, root.width * 0.94)
+        : root.dialog-size == DialogSize.xl ? min(1024px, root.width * 0.96)
+        : min(512px, root.width * 0.94);
+
+    visible: root.open;
+    background: transparent;
+
+    TouchArea {
+        mouse-cursor: default;
+        clicked => { root.cancelled(); }
+    }
+
+    Rectangle {
+        background: Theme.scrim;
+        opacity: root.open ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-normal; }
+    }
+
+    card := Rectangle {
+        width: root.card-width;
+        height: min(card-layout.preferred-height, root.height * 0.9);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius-xl;
+        background: Theme.color-panel;
+        drop-shadow-color: Theme.floating-shadow-color;
+        drop-shadow-offset-y: Theme.floating-shadow-y;
+        drop-shadow-blur: Theme.floating-shadow-blur;
+        opacity: root.open ? 1.0 : 0.0;
+        transform-scale-x: root.open ? 100% : 98%;
+        transform-scale-y: root.open ? 100% : 98%;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        animate opacity { duration: Theme.motion-normal; }
+        animate transform-scale-x { duration: Theme.motion-normal; }
+        animate transform-scale-y { duration: Theme.motion-normal; }
+
+        TouchArea {
+            clicked => {}
+        }
+
+        card-layout := VerticalLayout {
+            spacing: 0;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 12px;
+                cross-axis-alignment: start;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.title;
+                        font-size: Theme.text-sm;
+                        font-weight: 600;
+                        color: Theme.color-surface;
+                        wrap: word-wrap;
+                    }
+
+                    if root.message != "" : Text {
+                        text: root.message;
+                        font-size: Theme.text-xs;
+                        color: Theme.color-muted;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.show-close : Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Theme.radius-sm;
+                    background: close-ta.has-hover ? Theme.color-hover : transparent;
+                    accessible-role: AccessibleRole.button;
+                    accessible-label: I18n.t("Close dialog");
+                    accessible-action-default => { root.cancelled(); }
+                    animate background { duration: Theme.motion-colors; }
+
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        name: IconName.X;
+                        icon-size: Theme.icon-md;
+                        colorize: close-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    }
+                    close-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                width: 100%;
+                background: Theme.color-border;
+            }
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                @children
+            }
+
+            Rectangle {
+                height: 1px;
+                width: 100%;
+                background: Theme.color-border;
+            }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                alignment: end;
+                cross-axis-alignment: center;
+                spacing: 8px;
+
+                if root.show-cancel : AppButton {
+                    label: root.cancel-label;
+                    tone: ButtonColor.neutral;
+                    variant: ButtonVariant.ghost;
+                    size: ButtonSize.sm;
+                    clicked => { root.cancelled(); }
+                }
+
+                if root.show-confirm : AppButton {
+                    label: root.confirm-label;
+                    tone: root.destructive ? ButtonColor.error : ButtonColor.primary;
+                    variant: ButtonVariant.solid;
+                    size: ButtonSize.sm;
+                    enabled: root.confirm-enabled;
+                    clicked => { root.confirmed(); }
+                }
+            }
+        }
+    }
+}

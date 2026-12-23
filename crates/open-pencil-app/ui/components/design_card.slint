@@ -1,11 +1,15 @@
 import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
 import { Icon, IconName } from "../icons.slint";
 import { DesignItem, DocKind } from "../types.slint";
-import { M3IconButton, IconButtonVariant } from "m3_icon_button.slint";
+import { IconButton, IconButtonSize } from "icon_button.slint";
+import { Menu } from "menu.slint";
+import { MenuItem } from "../types.slint";
 
-// Library card for one design, board, or slide deck.
 export component DesignCard inherits Rectangle {
     in property <DesignItem> item;
+    in property <bool> list-view: false;
+    in property <bool> last-row: false;
     callback open();
     callback rename();
     callback delete();
@@ -18,151 +22,185 @@ export component DesignCard inherits Rectangle {
         : root.is-slides ? IconName.Presentation
         : IconName.PenTool;
     property <brush> kind-foreground:
-        root.is-board ? Theme.kind-board
-        : root.is-slides ? Theme.kind-slides
-        : Theme.kind-design;
-    property <brush> kind-background:
-        root.is-board ? Theme.kind-board-container
-        : root.is-slides ? Theme.kind-slides-container
-        : Theme.primary-container;
+        root.is-board ? Theme.color-board
+        : root.is-slides ? Theme.color-slides
+        : Theme.color-primary;
+    property <string> meta-line:
+        root.item.updated-label == "" ? root.item.size-label
+        : root.item.project-name == "" ? root.item.updated-label
+        : root.item.updated-label;
+    property <bool> menu-open: false;
+    property <[MenuItem]> card-menu: [
+        { label: I18n.t("Rename"), icon: IconName.Pencil, destructive: false, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Move to project"), icon: IconName.FolderInput, destructive: false, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: true, separator-before: false },
+        { label: I18n.t("Delete"), icon: IconName.Trash2, destructive: true, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: true, separator-before: true },
+    ];
 
     accessible-role: AccessibleRole.button;
     accessible-label: root.item.name;
     accessible-action-default => { root.open(); }
 
-    width: 224px;
-    height: 208px;
-    border-radius: Theme.radius-lg;
-    background: root.item.active ? Theme.surface-container : Theme.surface-container-lowest;
-    border-width: 1px;
-    border-color: (card-ta.has-hover || root.item.active) ? Theme.primary : Theme.outline-variant;
-    drop-shadow-color: card-ta.has-hover ? Theme.shadow-color : transparent;
-    drop-shadow-offset-y: card-ta.has-hover ? Theme.elevation-2-y : 0px;
-    drop-shadow-blur: card-ta.has-hover ? Theme.elevation-2-blur : 0px;
+    height: root.list-view ? 48px : self.width * 9 / 16 + 46px;
+    background: transparent;
+    animate opacity { duration: Theme.motion-colors; }
 
     card-ta := TouchArea {
+        enabled: !root.list-view || true;
         mouse-cursor: pointer;
         clicked => { root.open(); }
     }
 
-    VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
+    if root.list-view : Rectangle {
+        height: 48px;
+        background: card-ta.has-hover ? Theme.color-hover : transparent;
 
-        // --- Preview ---
-        Rectangle {
-            height: 100px;
-            border-radius: Theme.radius-md;
-            background: root.kind-background;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 12px;
+            spacing: 12px;
+            cross-axis-alignment: center;
 
             Icon {
                 name: root.kind-icon;
-                icon-size: 40px;
+                icon-size: Theme.icon-md;
                 colorize: root.kind-foreground;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.item.name;
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
+                font-weight: 500;
+                horizontal-stretch: 1;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: root.item.updated-label;
+                color: Theme.color-muted;
+                font-size: Theme.text-3xs;
+                vertical-alignment: center;
             }
 
             Rectangle {
-                x: 8px;
-                y: 8px;
-                width: kind-badge-layout.preferred-width;
-                height: 22px;
-                border-radius: Theme.radius-full;
-                background: root.kind-foreground.with-alpha(0.14);
+                width: 24px;
+                height: 24px;
+                opacity: card-ta.has-hover || root.menu-open ? 1.0 : 0.0;
+                animate opacity { duration: Theme.motion-reveal; }
 
-                kind-badge-layout := HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 8px;
-                    spacing: 4px;
-                    alignment: center;
-
-                    Icon {
-                        name: root.kind-icon;
-                        icon-size: 12px;
-                        colorize: root.kind-foreground;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        text: root.item.kind-label;
-                        color: root.kind-foreground;
-                        font-size: 11px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
+                IconButton {
+                    icon: IconName.Ellipsis;
+                    label: I18n.tf("File actions for {0}", root.item.name);
+                    size: IconButtonSize.xs;
+                    expanded: root.menu-open;
+                    clicked => { root.menu-open = !root.menu-open; }
                 }
             }
+        }
 
-            if root.item.active : Rectangle {
-                x: parent.width - self.width - 8px;
-                y: 8px;
-                width: 48px;
-                height: 22px;
-                border-radius: Theme.radius-full;
-                background: Theme.primary;
+        if !root.last-row : Rectangle {
+            y: parent.height - 1px;
+            x: 0;
+            width: 100%;
+            height: 1px;
+            background: Theme.color-border;
+        }
+    }
 
+    if !root.list-view : grid-layout := VerticalLayout {
+        spacing: 8px;
+
+        preview-box := Rectangle {
+            width: 100%;
+            height: self.width * 9 / 16;
+            border-radius: Theme.radius-lg;
+            background: Theme.color-panel-field;
+            border-width: 1px;
+            border-color: root.item.active || card-ta.has-hover ? Theme.color-panel-focus : Theme.color-border;
+            animate border-color { duration: Theme.motion-colors; }
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.FileImage;
+                icon-size: Theme.icon-2xl;
+                colorize: Theme.color-muted.with-alpha(0.4);
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Icon {
+                    name: root.kind-icon;
+                    icon-size: Theme.icon-sm;
+                    colorize: root.kind-foreground;
+                    vertical-alignment: center;
+                }
                 Text {
-                    text: "Open";
-                    color: Theme.on-primary;
-                    font-size: 10px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
+                    text: root.item.name;
+                    color: Theme.color-surface;
+                    font-size: Theme.text-xs;
+                    font-weight: 500;
+                    overflow: elide;
+                    horizontal-stretch: 1;
                     vertical-alignment: center;
                 }
             }
-        }
-
-        // --- Name and project ---
-        Text {
-            text: root.item.name;
-            color: Theme.on-surface;
-            font-size: Theme.text-body;
-            font-weight: 600;
-            overflow: elide;
-        }
-
-        Text {
-            text: root.item.project-name;
-            color: Theme.on-surface-variant;
-            font-size: Theme.text-caption;
-            overflow: elide;
-        }
-
-        // --- Metadata and actions ---
-        HorizontalLayout {
-            spacing: 2px;
-            cross-axis-alignment: center;
 
             Text {
-                text: "\{root.item.updated-label} · \{root.item.size-label}";
-                color: Theme.on-surface-variant;
-                font-size: 11px;
-                horizontal-stretch: 1;
+                text: root.meta-line;
+                color: Theme.color-muted;
+                font-size: Theme.text-3xs;
                 vertical-alignment: center;
                 overflow: elide;
             }
+        }
 
-            M3IconButton {
-                icon: IconName.Pencil;
-                label: "Rename";
-                variant: IconButtonVariant.standard;
-                button-size: 28px;
-                icon-size: 15px;
-                clicked => { root.rename(); }
-            }
-            M3IconButton {
-                icon: IconName.FolderInput;
-                label: "Move to project";
-                variant: IconButtonVariant.standard;
-                button-size: 28px;
-                icon-size: 15px;
-                clicked => { root.move(); }
-            }
-            M3IconButton {
-                icon: IconName.Trash2;
-                label: "Delete";
-                variant: IconButtonVariant.standard;
-                button-size: 28px;
-                icon-size: 15px;
-                clicked => { root.delete(); }
+    }
+
+    if !root.list-view : Rectangle {
+        x: root.width - 32px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
+        border-radius: Theme.radius-sm;
+        background: root.menu-open || root.item.active || card-ta.has-hover
+            ? Theme.color-panel.with-alpha(0.9)
+            : transparent;
+        opacity: root.menu-open || root.item.active || card-ta.has-hover ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-reveal; }
+
+        IconButton {
+            icon: IconName.Ellipsis;
+            label: I18n.tf("File actions for {0}", root.item.name);
+            size: IconButtonSize.xs;
+            expanded: root.menu-open;
+            clicked => { root.menu-open = !root.menu-open; }
+        }
+    }
+
+    if root.menu-open : Rectangle {
+        x: root.list-view ? root.width - self.width - 8px : root.width - self.width;
+        y: root.list-view ? root.height : 40px;
+        width: menu.width;
+        height: menu.height;
+        background: transparent;
+
+        menu := Menu {
+            menu-min-width: 176px;
+            items: root.card-menu;
+            selected(index) => {
+                root.menu-open = false;
+                if index == 0 { root.rename(); }
+                if index == 1 { root.move(); }
+                if index == 2 { root.delete(); }
             }
         }
     }

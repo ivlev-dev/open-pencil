@@ -1,12 +1,13 @@
-//! Presentation attribute and inline `style` resolution for SVG import.
+//! Presentation attribute, CSS, and inline `style` resolution for SVG import.
 
 use open_pencil_graph::{Color, StrokeCap, StrokeJoin};
 
 use super::color::{parse_color, parse_opacity};
+use super::css::DeclarationSet;
 use super::math::{parse_length, parse_number, parse_number_list, to_f32, to_font_weight};
 use crate::IoError;
 
-/// A parsed paint value: inherited color, local gradient reference, or no paint.
+/// A parsed paint value: inherited color, local gradient/pattern reference, or no paint.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PaintValue {
     None,
@@ -21,6 +22,42 @@ pub(crate) enum TextAnchor {
     Start,
     Middle,
     End,
+}
+
+/// Vertical baseline keyword from `dominant-baseline` and `alignment-baseline`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Baseline {
+    #[default]
+    Auto,
+    Alphabetic,
+    Middle,
+    Central,
+    Hanging,
+    TextBefore,
+    TextAfter,
+    Ideographic,
+    Mathematical,
+    Top,
+    Bottom,
+}
+
+impl Baseline {
+    fn parse(value: &str) -> Option<Self> {
+        Some(match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "alphabetic" => Self::Alphabetic,
+            "middle" => Self::Middle,
+            "central" => Self::Central,
+            "hanging" => Self::Hanging,
+            "text-before-edge" | "before-edge" => Self::TextBefore,
+            "text-after-edge" | "after-edge" => Self::TextAfter,
+            "ideographic" => Self::Ideographic,
+            "mathematical" => Self::Mathematical,
+            "top" => Self::Top,
+            "bottom" => Self::Bottom,
+            _ => return None,
+        })
+    }
 }
 
 /// Inherited presentation properties.
@@ -40,7 +77,13 @@ pub(crate) struct Style {
     pub(crate) font_size: f32,
     pub(crate) font_weight: u16,
     pub(crate) font_italic: bool,
+    pub(crate) letter_spacing: f32,
     pub(crate) text_anchor: TextAnchor,
+    pub(crate) dominant_baseline: Baseline,
+    pub(crate) alignment_baseline: Baseline,
+    pub(crate) marker_start: Option<String>,
+    pub(crate) marker_mid: Option<String>,
+    pub(crate) marker_end: Option<String>,
     pub(crate) visible: bool,
 }
 
@@ -61,103 +104,101 @@ impl Default for Style {
             font_size: 16.0,
             font_weight: 400,
             font_italic: false,
+            letter_spacing: 0.0,
             text_anchor: TextAnchor::Start,
+            dominant_baseline: Baseline::Auto,
+            alignment_baseline: Baseline::Auto,
+            marker_start: None,
+            marker_mid: None,
+            marker_end: None,
             visible: true,
         }
     }
 }
 
-/// Splits an inline `style` attribute into declarations.
-pub(crate) fn parse_declarations(text: &str) -> Vec<(&str, &str)> {
-    let mut declarations = Vec::new();
-    for declaration in text.split(';') {
-        let declaration = declaration.trim();
-        if declaration.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = declaration.split_once(':') else {
-            continue;
-        };
-        let name = name.trim();
-        let mut value = value.trim();
-        if let Some(stripped) = value.strip_suffix("!important") {
-            value = stripped.trim();
-        }
-        if !name.is_empty() && !value.is_empty() {
-            declarations.push((name, value));
-        }
+/// Looks up a property in cascade declarations, then presentation attributes.
+pub(crate) fn lookup(
+    node: roxmltree::Node<'_, '_>,
+    declarations: &DeclarationSet,
+    name: &str,
+) -> Option<String> {
+    if let Some(value) = declarations.get(name) {
+        return Some(value.to_owned());
     }
-    declarations
+    node.attribute(name).map(str::to_owned)
 }
 
-/// Looks up a property in inline style declarations first, then presentation attributes.
-pub(crate) fn lookup<'a>(
-    node: roxmltree::Node<'a, '_>,
-    declarations: &[(&'a str, &'a str)],
+fn lookup_inheritable(
+    node: roxmltree::Node<'_, '_>,
+    declarations: &DeclarationSet,
     name: &str,
-) -> Option<&'a str> {
-    for (key, value) in declarations {
-        if key.eq_ignore_ascii_case(name) {
-            return Some(*value);
-        }
+) -> Option<String> {
+    let value = lookup(node, declarations, name)?;
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("inherit")
+        || trimmed.eq_ignore_ascii_case("unset")
+        || trimmed.eq_ignore_ascii_case("initial")
+    {
+        None
+    } else {
+        Some(value)
     }
-    node.attribute(name)
 }
 
 /// Returns whether an element has `display="none"`.
-pub(crate) fn display_none(node: roxmltree::Node<'_, '_>, declarations: &[(&str, &str)]) -> bool {
+pub(crate) fn display_none(node: roxmltree::Node<'_, '_>, declarations: &DeclarationSet) -> bool {
     lookup(node, declarations, "display")
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("none"))
 }
 
 /// Parses an element's own `opacity` property (non-inherited).
-pub(crate) fn element_opacity(node: roxmltree::Node<'_, '_>, declarations: &[(&str, &str)]) -> f32 {
+pub(crate) fn element_opacity(node: roxmltree::Node<'_, '_>, declarations: &DeclarationSet) -> f32 {
     lookup(node, declarations, "opacity")
-        .and_then(parse_opacity)
+        .and_then(|value| parse_opacity(&value))
         .unwrap_or(1.0)
 }
 
 /// Resolves inherited styles for one element against its parent style.
 pub(crate) fn resolve_style(
     node: roxmltree::Node<'_, '_>,
-    declarations: &[(&str, &str)],
+    declarations: &DeclarationSet,
     parent: &Style,
     viewport: (f64, f64),
 ) -> Result<Style, IoError> {
     let mut style = parent.clone();
     let viewport_diagonal = viewport.0.hypot(viewport.1);
 
-    if let Some(value) = lookup(node, declarations, "color")
-        && let Some(color) = parse_color(value)
+    if let Some(value) = lookup_inheritable(node, declarations, "color")
+        && let Some(color) = parse_color(&value)
     {
         style.color = color;
     }
-    if let Some(value) = lookup(node, declarations, "fill")
-        && let Some(paint) = parse_paint_value(value, style.color)?
+    if let Some(value) = lookup_inheritable(node, declarations, "fill")
+        && let Some(paint) = parse_paint_value(&value, style.color)?
     {
         style.fill = paint;
     }
-    if let Some(value) = lookup(node, declarations, "fill-opacity")
-        && let Some(opacity) = parse_opacity(value)
+    if let Some(value) = lookup_inheritable(node, declarations, "fill-opacity")
+        && let Some(opacity) = parse_opacity(&value)
     {
         style.fill_opacity = opacity;
     }
-    if let Some(value) = lookup(node, declarations, "stroke")
-        && let Some(paint) = parse_paint_value(value, style.color)?
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke")
+        && let Some(paint) = parse_paint_value(&value, style.color)?
     {
         style.stroke = paint;
     }
-    if let Some(value) = lookup(node, declarations, "stroke-opacity")
-        && let Some(opacity) = parse_opacity(value)
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke-opacity")
+        && let Some(opacity) = parse_opacity(&value)
     {
         style.stroke_opacity = opacity;
     }
-    if let Some(value) = lookup(node, declarations, "stroke-width")
-        && let Some(width) = parse_length(value, Some(viewport_diagonal))
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke-width")
+        && let Some(width) = parse_length(&value, Some(viewport_diagonal))
     {
         style.stroke_width = to_f32(width.max(0.0));
     }
-    if let Some(value) = lookup(node, declarations, "stroke-linecap") {
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke-linecap") {
         style.stroke_cap = match value.trim().to_ascii_lowercase().as_str() {
             "round" => StrokeCap::Round,
             "square" => StrokeCap::Square,
@@ -165,7 +206,7 @@ pub(crate) fn resolve_style(
             _ => style.stroke_cap,
         };
     }
-    if let Some(value) = lookup(node, declarations, "stroke-linejoin") {
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke-linejoin") {
         style.stroke_join = match value.trim().to_ascii_lowercase().as_str() {
             "round" => StrokeJoin::Round,
             "bevel" => StrokeJoin::Bevel,
@@ -173,7 +214,7 @@ pub(crate) fn resolve_style(
             _ => style.stroke_join,
         };
     }
-    if let Some(value) = lookup(node, declarations, "stroke-dasharray") {
+    if let Some(value) = lookup_inheritable(node, declarations, "stroke-dasharray") {
         let trimmed = value.trim();
         if trimmed.eq_ignore_ascii_case("none") {
             style.stroke_dash.clear();
@@ -185,7 +226,7 @@ pub(crate) fn resolve_style(
                 .collect();
         }
     }
-    if let Some(value) = lookup(node, declarations, "fill-rule") {
+    if let Some(value) = lookup_inheritable(node, declarations, "fill-rule") {
         let trimmed = value.trim();
         if trimmed.eq_ignore_ascii_case("evenodd") {
             style.fill_rule_evenodd = true;
@@ -193,19 +234,17 @@ pub(crate) fn resolve_style(
             style.fill_rule_evenodd = false;
         }
     }
-    if let Some(value) = lookup(node, declarations, "font-family")
-        && let Some(family) = parse_font_family(value)
+    if let Some(value) = lookup_inheritable(node, declarations, "font-family")
+        && let Some(family) = parse_font_family(&value)
     {
         style.font_family = family;
     }
-    if let Some(value) = lookup(node, declarations, "font-size")
-        && let Some(size) = parse_length(value, Some(f64::from(style.font_size)))
-        && size.is_finite()
-        && size > 0.0
+    if let Some(value) = lookup_inheritable(node, declarations, "font-size")
+        && let Some(size) = parse_font_size(&value, f64::from(style.font_size))
     {
         style.font_size = to_f32(size);
     }
-    if let Some(value) = lookup(node, declarations, "font-weight") {
+    if let Some(value) = lookup_inheritable(node, declarations, "font-weight") {
         let trimmed = value.trim();
         let weight = if trimmed.eq_ignore_ascii_case("normal") {
             Some(400.0)
@@ -220,15 +259,23 @@ pub(crate) fn resolve_style(
             style.font_weight = to_font_weight(weight);
         }
     }
-    if let Some(value) = lookup(node, declarations, "font-style") {
+    if let Some(value) = lookup_inheritable(node, declarations, "font-style") {
         let trimmed = value.trim();
-        if trimmed.eq_ignore_ascii_case("italic") || trimmed.eq_ignore_ascii_case("oblique") {
+        if trimmed.eq_ignore_ascii_case("italic") || trimmed.starts_with("oblique") {
             style.font_italic = true;
         } else if trimmed.eq_ignore_ascii_case("normal") {
             style.font_italic = false;
         }
     }
-    if let Some(value) = lookup(node, declarations, "text-anchor") {
+    if let Some(value) = lookup_inheritable(node, declarations, "letter-spacing") {
+        let trimmed = value.trim();
+        if trimmed.eq_ignore_ascii_case("normal") {
+            style.letter_spacing = 0.0;
+        } else if let Some(spacing) = parse_length(trimmed, Some(f64::from(style.font_size))) {
+            style.letter_spacing = to_f32(spacing);
+        }
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "text-anchor") {
         style.text_anchor = match value.trim().to_ascii_lowercase().as_str() {
             "middle" => TextAnchor::Middle,
             "end" => TextAnchor::End,
@@ -236,7 +283,26 @@ pub(crate) fn resolve_style(
             _ => style.text_anchor,
         };
     }
-    if let Some(value) = lookup(node, declarations, "visibility") {
+    if let Some(value) = lookup_inheritable(node, declarations, "dominant-baseline")
+        && let Some(baseline) = Baseline::parse(&value)
+    {
+        style.dominant_baseline = baseline;
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "alignment-baseline")
+        && let Some(baseline) = Baseline::parse(&value)
+    {
+        style.alignment_baseline = baseline;
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "marker-start") {
+        style.marker_start = parse_marker_reference(&value);
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "marker-mid") {
+        style.marker_mid = parse_marker_reference(&value);
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "marker-end") {
+        style.marker_end = parse_marker_reference(&value);
+    }
+    if let Some(value) = lookup_inheritable(node, declarations, "visibility") {
         let trimmed = value.trim();
         if trimmed.eq_ignore_ascii_case("hidden") || trimmed.eq_ignore_ascii_case("collapse") {
             style.visible = false;
@@ -245,6 +311,41 @@ pub(crate) fn resolve_style(
         }
     }
     Ok(style)
+}
+
+fn parse_marker_reference(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.eq_ignore_ascii_case("none") || trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let start = lower.find("url(")?;
+    let inner = trimmed
+        .get(start.saturating_add(4)..)?
+        .split(')')
+        .next()?
+        .trim()
+        .trim_matches(['\'', '"']);
+    let id = inner.strip_prefix('#')?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id.to_owned())
+    }
+}
+
+fn parse_font_size(value: &str, parent_size: f64) -> Option<f64> {
+    let trimmed = value.trim();
+    let size = if let Some(percent) = trimmed.strip_suffix('%') {
+        parse_number(percent)? / 100.0 * parent_size
+    } else if let Some(number) = trimmed.strip_suffix("em") {
+        parse_number(number)? * parent_size
+    } else if let Some(number) = trimmed.strip_suffix("ex") {
+        parse_number(number)? * parent_size * 0.5
+    } else {
+        parse_length(trimmed, Some(parent_size))?
+    };
+    (size.is_finite() && size > 0.0).then_some(size)
 }
 
 fn parse_paint_value(value: &str, current_color: Color) -> Result<Option<PaintValue>, IoError> {
@@ -283,6 +384,9 @@ fn parse_paint_value(value: &str, current_color: Color) -> Result<Option<PaintVa
         {
             return Ok(Some(PaintValue::Reference(id.to_owned())));
         }
+        if inner.starts_with("data:") {
+            return Ok(None);
+        }
         return Err(IoError::UnsafeSvg(
             "only local #id paint references are allowed",
         ));
@@ -307,6 +411,12 @@ fn parse_font_family(value: &str) -> Option<String> {
         .trim();
     if unquoted.is_empty() {
         None
+    } else if unquoted.eq_ignore_ascii_case("sans-serif")
+        || unquoted.eq_ignore_ascii_case("serif")
+        || unquoted.eq_ignore_ascii_case("monospace")
+        || unquoted.eq_ignore_ascii_case("system-ui")
+    {
+        Some(String::from("Inter"))
     } else {
         Some(unquoted.to_owned())
     }

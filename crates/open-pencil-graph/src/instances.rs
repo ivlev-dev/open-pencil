@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use smol_str::SmolStr;
 
 use crate::{
-    AutoLayout, BoundVariables, Change, ChangeSet, CornerRadii, Document, DocumentError, Effect,
-    ModeId, Node, NodeField, NodeId, NodeKind, Paint, Point, Rect, Stroke, TextPayload,
-    Transaction, Transform, VariableCollectionId,
+    AutoLayout, BoundVariables, Change, ChangeSet, ComponentPropertyId, ComponentPropertyValue,
+    CornerRadii, Document, DocumentError, Effect, ModeId, Node, NodeField, NodeId, NodeKind, Paint,
+    Point, Rect, Stroke, TextPayload, Transaction, Transform, VariableCollectionId, VectorNetwork,
 };
 
 /// A property override stored on an instance root for one source node.
@@ -41,6 +41,9 @@ pub struct InstanceOverride {
     /// Overridden effects.
     #[serde(default)]
     pub effects: Option<Vec<Effect>>,
+    /// Overridden vector network.
+    #[serde(default)]
+    pub vector_network: Option<VectorNetwork>,
     /// Overridden text payload.
     #[serde(default)]
     pub text: Option<Box<TextPayload>>,
@@ -71,6 +74,7 @@ impl InstanceOverride {
             && self.fills.is_none()
             && self.strokes.is_none()
             && self.effects.is_none()
+            && self.vector_network.is_none()
             && self.text.is_none()
             && self.layout.is_none()
             && self.clip_content.is_none()
@@ -98,6 +102,10 @@ impl InstanceOverride {
                 .effects
                 .as_ref()
                 .is_none_or(|effects| effects.iter().all(|effect| effect.is_valid()))
+            && self
+                .vector_network
+                .as_ref()
+                .is_none_or(VectorNetwork::is_valid)
             && self.text.as_ref().is_none_or(|text| text.is_valid())
             && self.layout.is_none_or(|layout| layout.is_valid())
     }
@@ -130,6 +138,9 @@ impl InstanceOverride {
         }
         if let Some(effects) = &self.effects {
             node.effects = effects.clone();
+        }
+        if let Some(vector_network) = &self.vector_network {
+            node.vector_network = Some(vector_network.clone());
         }
         if let Some(text) = &self.text {
             node.text = Some(text.clone());
@@ -178,6 +189,9 @@ impl InstanceOverride {
             NodeField::Effects(value) => {
                 replace_option(&mut self.effects, value.clone());
             }
+            NodeField::VectorNetwork(value) => {
+                self.vector_network = value.clone();
+            }
             NodeField::Text(value) => {
                 self.text = value.clone();
             }
@@ -195,10 +209,18 @@ impl InstanceOverride {
             }
             NodeField::Kind(_)
             | NodeField::BlendMode(_)
+            | NodeField::IsMask(_)
+            | NodeField::MaskType(_)
             | NodeField::ComponentId(_)
             | NodeField::ComponentSetId(_)
             | NodeField::SourceId(_)
             | NodeField::InstanceOverrides(_)
+            | NodeField::ComponentProperties(_)
+            | NodeField::ComponentPropertyValues(_)
+            | NodeField::VariantDefinitions(_)
+            | NodeField::VariantProperties(_)
+            | NodeField::SlotName(_)
+            | NodeField::Behaviors(_)
             | NodeField::PluginData(_)
             | NodeField::Source(_) => return false,
         }
@@ -222,6 +244,8 @@ fn is_sync_field(field: &NodeField) -> bool {
             | NodeField::Transform(_)
             | NodeField::Opacity(_)
             | NodeField::BlendMode(_)
+            | NodeField::IsMask(_)
+            | NodeField::MaskType(_)
             | NodeField::CornerRadius(_)
             | NodeField::Fills(_)
             | NodeField::Strokes(_)
@@ -231,6 +255,10 @@ fn is_sync_field(field: &NodeField) -> bool {
             | NodeField::ClipContent(_)
             | NodeField::BoundVariables(_)
             | NodeField::VariableModes(_)
+            | NodeField::VariantProperties(_)
+            | NodeField::SlotName(_)
+            | NodeField::Behaviors(_)
+            | NodeField::VectorNetwork(_)
     )
 }
 
@@ -242,15 +270,21 @@ fn node_sync_fields(node: &Node) -> Vec<NodeField> {
         NodeField::Transform(node.transform),
         NodeField::Opacity(node.opacity),
         NodeField::BlendMode(node.blend_mode),
+        NodeField::IsMask(node.is_mask),
+        NodeField::MaskType(node.mask_type),
         NodeField::CornerRadius(node.corner_radius),
         NodeField::Fills(node.fills.clone()),
         NodeField::Strokes(node.strokes.clone()),
         NodeField::Effects(node.effects.clone()),
+        NodeField::VectorNetwork(node.vector_network.clone()),
         NodeField::Text(node.text.clone()),
         NodeField::Layout(node.layout),
         NodeField::ClipContent(node.clip_content),
         NodeField::BoundVariables(node.bound_variables.clone()),
         NodeField::VariableModes(node.variable_modes.clone()),
+        NodeField::VariantProperties(node.variant_properties.clone()),
+        NodeField::SlotName(node.slot_name.clone()),
+        NodeField::Behaviors(node.behaviors.clone()),
     ]
 }
 
@@ -281,11 +315,22 @@ fn copy_root_props_from_component(target: &mut Node, component: &Node, preserve_
     target.fills = component.fills.clone();
     target.strokes = component.strokes.clone();
     target.effects = component.effects.clone();
+    target.vector_network = component.vector_network.clone();
     target.text = component.text.clone();
     target.layout = component.layout;
     target.clip_content = component.clip_content;
     target.bound_variables = component.bound_variables.clone();
     target.variable_modes = component.variable_modes.clone();
+    target.variant_properties = component.variant_properties.clone();
+    target.slot_name = component.slot_name.clone();
+    target.behaviors = component.behaviors.clone();
+}
+
+#[derive(Debug, Clone, Default)]
+struct NestedInstanceState {
+    overrides: InstanceOverrides,
+    property_values: BTreeMap<ComponentPropertyId, ComponentPropertyValue>,
+    variant_properties: BTreeMap<SmolStr, SmolStr>,
 }
 
 #[derive(Debug, Clone)]
@@ -525,6 +570,7 @@ impl Transaction<'_> {
             parent: Some(parent),
             index,
         });
+        self.mark_component_ancestors_dirty(parent);
         Ok(id)
     }
 
@@ -533,6 +579,7 @@ impl Transaction<'_> {
         source_parent: NodeId,
         target_parent: NodeId,
         overrides: &InstanceOverrides,
+        nested: &BTreeMap<NodeId, NestedInstanceState>,
     ) -> Result<(), DocumentError> {
         let source_children: Vec<NodeId> = self
             .doc
@@ -547,15 +594,72 @@ impl Transaction<'_> {
                 .ok_or(DocumentError::NodeNotFound(source_child))?
                 .clone();
             let mut clone = source_node.clone();
-            clone.source_id = Some(source_child);
+            clone.source_id = if source_node.kind == NodeKind::Instance {
+                Some(source_child)
+            } else {
+                source_node.source_id.or(Some(source_child))
+            };
             clone.instance_overrides = source_node.instance_overrides.clone();
-            if let Some(override_value) = overrides.get(&source_child) {
+            if let Some(state) = nested.get(&source_child) {
+                clone.instance_overrides = state.overrides.clone();
+                clone.component_property_values = state.property_values.clone();
+                clone.variant_properties = state.variant_properties.clone();
+            }
+            let canonical = if source_node.kind == NodeKind::Instance {
+                source_child
+            } else {
+                source_node.source_id.unwrap_or(source_child)
+            };
+            if let Some(override_value) = overrides.get(&canonical) {
                 override_value.apply_to_node(&mut clone);
             }
             let new_id = self.insert_prepared_child(clone, target_parent, None)?;
-            self.clone_component_children(source_child, new_id, overrides)?;
+            if source_node.kind == NodeKind::Instance {
+                let child_overrides = self
+                    .doc
+                    .get(new_id)
+                    .map_or_else(InstanceOverrides::new, |node| {
+                        node.instance_overrides.clone()
+                    });
+                self.clone_component_children(source_child, new_id, &child_overrides, nested)?;
+            } else {
+                self.clone_component_children(source_child, new_id, overrides, nested)?;
+            }
         }
         Ok(())
+    }
+
+    fn collect_nested_instance_states(
+        &self,
+        instance_id: NodeId,
+    ) -> BTreeMap<NodeId, NestedInstanceState> {
+        let mut states = BTreeMap::new();
+        for id in self.doc.subtree_preorder(instance_id).skip(1) {
+            let Some(node) = self.doc.get(id) else {
+                continue;
+            };
+            if node.kind != NodeKind::Instance {
+                continue;
+            }
+            let Some(source) = node.source_id else {
+                continue;
+            };
+            if node.instance_overrides.is_empty()
+                && node.component_property_values.is_empty()
+                && node.variant_properties.is_empty()
+            {
+                continue;
+            }
+            states.insert(
+                source,
+                NestedInstanceState {
+                    overrides: node.instance_overrides.clone(),
+                    property_values: node.component_property_values.clone(),
+                    variant_properties: node.variant_properties.clone(),
+                },
+            );
+        }
+        states
     }
 
     fn desired_instance_root(
@@ -625,7 +729,7 @@ impl Transaction<'_> {
         Ok(())
     }
 
-    fn rebuild_instance(&mut self, instance_id: NodeId) -> Result<(), DocumentError> {
+    pub(crate) fn rebuild_instance(&mut self, instance_id: NodeId) -> Result<(), DocumentError> {
         let overrides = self
             .doc
             .get(instance_id)
@@ -640,6 +744,19 @@ impl Transaction<'_> {
                     reason: format!("instance {instance_id} has no main component"),
                 })?;
         self.apply_root_sync_fields(instance_id, &desired)?;
+        let nested_states = self.collect_nested_instance_states(instance_id);
+        let slot_content = self.doc.collect_instance_slot_content(instance_id);
+        let temp_parent = self.doc.parent(instance_id);
+        if let Some(temp_parent) = temp_parent {
+            for entry in &slot_content {
+                for root in &entry.roots {
+                    if self.doc.contains(*root) && self.doc.parent(*root) != Some(temp_parent) {
+                        let index = self.doc.children(temp_parent).map_or(0, <[NodeId]>::len);
+                        self.reparent(*root, temp_parent, index)?;
+                    }
+                }
+            }
+        }
         let children: Vec<NodeId> = self
             .doc
             .get(instance_id)
@@ -651,7 +768,29 @@ impl Transaction<'_> {
                 self.delete_subtree(child)?;
             }
         }
-        self.clone_component_children(component_id, instance_id, &overrides)?;
+        self.clone_component_children(component_id, instance_id, &overrides, &nested_states)?;
+        if let Some(temp_parent) = temp_parent {
+            for entry in &slot_content {
+                let slot = self
+                    .doc
+                    .find_instance_slot(instance_id, entry.slot_name.as_str());
+                if let Some(slot_id) = slot {
+                    for root in &entry.roots {
+                        if self.doc.contains(*root) && self.doc.parent(*root) != Some(slot_id) {
+                            let index = self.node(slot_id)?.children.len();
+                            self.reparent(*root, slot_id, index)?;
+                        }
+                    }
+                } else {
+                    for root in &entry.roots {
+                        if self.doc.contains(*root) && self.doc.parent(*root) == Some(temp_parent) {
+                            self.delete_subtree(*root)?;
+                        }
+                    }
+                }
+            }
+        }
+        self.apply_instance_component_properties(instance_id)?;
         Ok(())
     }
 
@@ -702,7 +841,9 @@ impl Transaction<'_> {
         root.instance_overrides = InstanceOverrides::new();
         let instance_id = self.insert_prepared_child(root, parent, None)?;
         let no_overrides = InstanceOverrides::new();
-        self.clone_component_children(component_id, instance_id, &no_overrides)?;
+        let no_nested = BTreeMap::new();
+        self.clone_component_children(component_id, instance_id, &no_overrides, &no_nested)?;
+        self.apply_instance_component_properties(instance_id)?;
         Ok(instance_id)
     }
 
@@ -949,6 +1090,7 @@ impl Transaction<'_> {
                 )?;
             }
         }
+        self.refresh_component_set_variant_definitions(set_id)?;
         Ok(set_id)
     }
 
@@ -1014,12 +1156,14 @@ impl Transaction<'_> {
                 NodeField::ComponentId(Some(new_component_id)),
             )?;
         }
-        let source_before = node.source_id;
-        if source_before != Some(new_component_id) {
+        let preserve_source = node
+            .source_id
+            .is_some_and(|source| node.component_id != Some(source));
+        if !preserve_source && node.source_id != Some(new_component_id) {
             self.doc.node_mut(instance_id)?.source_id = Some(new_component_id);
             self.record_raw_field(
                 instance_id,
-                NodeField::SourceId(source_before),
+                NodeField::SourceId(node.source_id),
                 NodeField::SourceId(Some(new_component_id)),
             )?;
         }

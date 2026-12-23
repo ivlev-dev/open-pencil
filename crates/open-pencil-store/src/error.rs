@@ -47,6 +47,28 @@ pub enum StoreError {
         /// Human-readable reason for the rejection.
         reason: &'static str,
     },
+    /// A value exceeded a configured limit.
+    #[error("{kind} exceeds the limit of {limit} (found {actual})")]
+    LimitExceeded {
+        /// Kind of the limited value.
+        kind: &'static str,
+        /// Maximum accepted value.
+        limit: u64,
+        /// Actual value observed.
+        actual: u64,
+    },
+    /// A project or design bundle could not be parsed or validated.
+    #[error("invalid bundle: {reason}")]
+    InvalidBundle {
+        /// Human-readable reason for the rejection.
+        reason: String,
+    },
+    /// A published library ID did not resolve to a library record.
+    #[error("published library {0} not found")]
+    LibraryNotFound(Uuid),
+    /// Rendering a design thumbnail failed.
+    #[error("thumbnail render failed: {0}")]
+    Render(#[from] open_pencil_render::RenderError),
     /// A project ID did not resolve to a project record.
     #[error("project {0} not found")]
     ProjectNotFound(Uuid),

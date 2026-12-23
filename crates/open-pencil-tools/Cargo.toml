@@ -14,6 +14,7 @@ open-pencil-editor.workspace = true
 open-pencil-graph.workspace = true
 open-pencil-io.workspace = true
 open-pencil-layout.workspace = true
+open-pencil-protocol.workspace = true
 open-pencil-render.workspace = true
 open-pencil-text.workspace = true
 schemars = "=0.8.22"

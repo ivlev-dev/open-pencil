@@ -2,73 +2,121 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, ThemePreference } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
 import { AppActions, AppState } from "state.slint";
-import { DesignFilter, DocKind, MenuItem, SortOption } from "types.slint";
-import { M3Button, ButtonVariant } from "components/m3_button.slint";
-import { M3IconButton, IconButtonVariant } from "components/m3_icon_button.slint";
-import { M3TextField } from "components/m3_text_field.slint";
-import { M3Chip } from "components/m3_chip.slint";
-import { M3ListItem } from "components/m3_list_item.slint";
-import { M3Dialog } from "components/m3_dialog.slint";
-import { M3Menu } from "components/m3_menu.slint";
+import { I18n } from "i18n.slint";
+import { DesignFilter, DocKind, MenuItem } from "types.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "components/app_button.slint";
+import { IconButton, IconButtonSize } from "components/icon_button.slint";
+import { TextField, FieldSize } from "components/text_field.slint";
+import { ListItem } from "components/list_item.slint";
+import { Dialog, DialogSize } from "components/dialog.slint";
+import { Menu } from "components/menu.slint";
+import { SegmentedControl, SegmentedSize } from "components/segmented_control.slint";
 import { DesignCard } from "components/design_card.slint";
 
-// Home / library screen: project sidebar + recent/project design grid with search, filters,
-// sorting, dialogs, and theme selection.
+component KindFilterSelect inherits Rectangle {
+    in property <DesignFilter> value: DesignFilter.all;
+    property <bool> open: false;
+    callback changed(filter: DesignFilter);
+
+    property <string> label:
+        root.value == DesignFilter.design ? I18n.t("Design")
+        : root.value == DesignFilter.board ? I18n.t("Board")
+        : root.value == DesignFilter.slides ? I18n.t("Slides")
+        : I18n.t("All files");
+    property <[MenuItem]> options: [
+        { label: I18n.t("All files"), icon: IconName.Search, destructive: false, enabled: true, selected: root.value == DesignFilter.all, shortcut: "", has-check: true, has-icon: false, separator-before: false },
+        { label: I18n.t("Design"), icon: IconName.PenTool, destructive: false, enabled: true, selected: root.value == DesignFilter.design, shortcut: "", has-check: true, has-icon: true, separator-before: false },
+        { label: I18n.t("Board"), icon: IconName.StickyNote, destructive: false, enabled: true, selected: root.value == DesignFilter.board, shortcut: "", has-check: true, has-icon: true, separator-before: false },
+        { label: I18n.t("Slides"), icon: IconName.Presentation, destructive: false, enabled: true, selected: root.value == DesignFilter.slides, shortcut: "", has-check: true, has-icon: true, separator-before: false },
+    ];
+
+    width: 112px;
+    height: 24px;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover || root.open ? Theme.color-panel-field-hover : Theme.color-panel-field;
+    animate background { duration: Theme.motion-colors; }
+    accessible-role: AccessibleRole.combobox;
+    accessible-label: I18n.t("File kind");
+    accessible-value: root.label;
+    accessible-action-default => { root.open = !root.open; }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.label;
+            color: Theme.color-surface;
+            font-size: Theme.text-2xs;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            name: IconName.ChevronDown;
+            icon-size: Theme.icon-xs;
+            colorize: Theme.color-muted;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open = !root.open; }
+    }
+
+    if root.open : Rectangle {
+        x: 0px;
+        y: 28px;
+        width: kind-menu.width;
+        height: kind-menu.height;
+        background: transparent;
+
+        kind-menu := Menu {
+            menu-min-width: 132px;
+            check-gutter: true;
+            items: root.options;
+            selected(index) => {
+                root.open = false;
+                if index == 0 { root.changed(DesignFilter.all); }
+                if index == 1 { root.changed(DesignFilter.design); }
+                if index == 2 { root.changed(DesignFilter.board); }
+                if index == 3 { root.changed(DesignFilter.slides); }
+            }
+        }
+    }
+}
+
 export component HomeView inherits Rectangle {
-    // Dialog routing: 0 none, 1 create project, 2 create design, 3 rename project,
-    // 4 delete project, 5 rename design, 6 delete design, 7 move design.
     property <int> dialog: 0;
     property <string> dialog-id;
     property <string> dialog-name;
     property <DocKind> create-kind: DocKind.design;
-    property <bool> sort-menu-open: false;
     property <string> import-path: "";
+    property <int> view-mode: 0;
+    property <bool> palette-open: AppState.command-palette-open;
+    changed palette-open => {
+        if !root.palette-open && !AppState.editor-open {
+            home-focus.focus();
+        }
+    }
 
     property <bool> showing-project:
         !AppState.recent-selected && AppState.selected-project-id != "";
-    property <bool> is-search-empty: AppState.search-query != "";
+    property <bool> has-designs: AppState.designs.length > 0;
+    property <int> grid-columns:
+        max(1, floor((root.width - 328px + 20px) / 220px));
+    property <length> card-width:
+        (root.width - 328px - 20px * max(0, root.grid-columns - 1)) / root.grid-columns;
 
-    property <[MenuItem]> sort-menu-items: [
-        {
-            label: "Name",
-            icon: IconName.FileText,
-            destructive: false,
-            enabled: true,
-            selected: AppState.sort-option == SortOption.name,
-        },
-        {
-            label: "Last opened",
-            icon: IconName.Clock,
-            destructive: false,
-            enabled: true,
-            selected: AppState.sort-option == SortOption.last-opened,
-        },
-        {
-            label: "Last updated",
-            icon: IconName.Pencil,
-            destructive: false,
-            enabled: true,
-            selected: AppState.sort-option == SortOption.updated,
-        },
-        {
-            label: "Created",
-            icon: IconName.FilePlus,
-            destructive: false,
-            enabled: true,
-            selected: AppState.sort-option == SortOption.created,
-        },
-    ];
-
-    function open-create-project() {
+    function open-create-kind(kind: DocKind) {
         root.dialog-id = "";
-        root.dialog-name = "Untitled project";
-        root.dialog = 1;
-    }
-
-    function open-create-design() {
-        root.dialog-id = "";
-        root.dialog-name = "Untitled design";
-        root.create-kind = DocKind.design;
+        root.create-kind = kind;
+        root.dialog-name = kind == DocKind.board ? I18n.t("Untitled board")
+            : kind == DocKind.slides ? I18n.t("Untitled slides")
+            : I18n.t("Untitled design");
         root.dialog = 2;
     }
 
@@ -102,473 +150,461 @@ export component HomeView inherits Rectangle {
         root.dialog = 7;
     }
 
-    background: Theme.surface;
+    background: Theme.color-canvas;
 
-    HorizontalLayout {
-        spacing: 0;
+    home-focus := FocusScope {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
 
-        // ======================= Sidebar =======================
+        init => { home-focus.focus(); }
+
+        capture-key-pressed(event) => {
+            if root.dialog == 0
+                && (event.modifiers.control || event.modifiers.meta)
+                && (event.text == "k" || event.text == "K") {
+                AppActions.command-palette-open();
+                return accept;
+            }
+            return reject;
+        }
+
+        FlexboxLayout {
+            flex-direction: I18n.rtl ? row-reverse : row;
+            flex-wrap: no-wrap;
+            alignment: stretch;
+            cross-axis-alignment: stretch;
+            spacing: 0;
+
         Rectangle {
-            width: 272px;
-            background: Theme.surface-container-low;
+            width: 256px;
+            height: 100%;
+            background: Theme.color-panel;
 
             VerticalLayout {
                 spacing: 0;
 
-                // Brand header
-                HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 16px;
-                    padding-top: 18px;
-                    padding-bottom: 14px;
-                    spacing: 10px;
-                    cross-axis-alignment: center;
-
-                    Image {
-                        source: @image-url("assets/brand-mark.svg");
-                        width: 30px;
-                        height: 30px;
-                        vertical-alignment: center;
-                    }
-
-                    VerticalLayout {
-                        spacing: 0px;
-                        Text {
-                            text: "OpenPencil";
-                            color: Theme.on-surface;
-                            font-size: 17px;
-                            font-weight: 700;
-                        }
-                        Text {
-                            text: "Library";
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.text-caption;
-                        }
-                    }
-                }
-
-                // Search across projects and designs
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-bottom: 12px;
-                    M3TextField {
-                        horizontal-stretch: 1;
-                        placeholder: "Search projects and designs";
-                        has-leading-icon: true;
-                        leading-icon: IconName.Search;
-                        text <=> AppState.search-query;
-                        edited(text) => { AppActions.search-changed(text); }
-                    }
-                }
-
-                // Recent designs
-                HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-bottom: 8px;
-                    M3ListItem {
-                        horizontal-stretch: 1;
-                        title: "Recent designs";
-                        icon: IconName.Clock;
-                        active: AppState.recent-selected;
-                        clicked => {
-                            root.dialog = 0;
-                            AppActions.select-section("");
-                        }
-                    }
-                }
-
-                // Projects heading
-                HorizontalLayout {
-                    padding-left: 20px;
-                    padding-right: 10px;
-                    padding-top: 6px;
-                    padding-bottom: 4px;
-                    cross-axis-alignment: center;
-                    spacing: 4px;
-
-                    Text {
-                        text: "PROJECTS";
-                        color: Theme.on-surface-variant;
-                        font-size: Theme.text-overline;
-                        font-weight: 700;
-                        letter-spacing: 0.8px;
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                    }
-
-                    M3IconButton {
-                        icon: IconName.FolderPlus;
-                        label: "New project";
-                        button-size: 30px;
-                        icon-size: 17px;
-                        clicked => { root.open-create-project(); }
-                    }
-                }
-
-                // Project list
                 ScrollView {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
 
                     VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-bottom: 8px;
-                        spacing: 2px;
+                        spacing: 0px;
                         alignment: start;
 
-                        if AppState.projects.length == 0 : VerticalLayout {
-                            padding: 12px;
-                            spacing: 4px;
-                            Text {
-                                text: AppState.has-projects ? "No matching projects" : "No projects yet";
-                                color: Theme.on-surface;
-                                font-size: Theme.text-body;
-                                font-weight: 600;
-                            }
-                            Text {
-                                text: AppState.has-projects
-                                    ? "Try a different search."
-                                    : "Create a project to organize your designs.";
-                                color: Theme.on-surface-variant;
-                                font-size: Theme.text-caption;
-                                wrap: word-wrap;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 2px;
+
+                            ListItem {
+                                title: I18n.t("Recent files");
+                                icon: IconName.Clock;
+                                active: AppState.recent-selected;
+                                compact: false;
+                                horizontal-stretch: 1;
+                                clicked => { AppActions.select-section(""); }
                             }
                         }
 
-                        for project in AppState.projects : M3ListItem {
-                            title: project.name;
-                            subtitle: "\{project.count} \{project.count == 1 ? "design" : "designs"}";
-                            icon: project.active ? IconName.FolderOpen : IconName.Folder;
-                            active: project.active;
-                            has-trailing: true;
-                            trailing-icon: IconName.Pencil;
-                            trailing-label: "Rename project";
-                            has-secondary-trailing: true;
-                            secondary-trailing-icon: IconName.Trash2;
-                            secondary-trailing-label: "Delete project";
-                            clicked => { AppActions.select-section(project.id); }
-                            trailing-clicked => { root.open-rename-project(project.id, project.name); }
-                            secondary-trailing-clicked => { root.open-delete-project(project.id, project.name); }
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.color-border;
+                        }
+
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 2px;
+
+                            HorizontalLayout {
+                                height: 28px;
+                                padding-left: 8px;
+                                padding-right: 2px;
+                                spacing: 2px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: I18n.t("Projects");
+                                    color: Theme.color-muted;
+                                    font-size: Theme.text-2xs;
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+
+                                IconButton {
+                                    icon: IconName.Plus;
+                                    label: I18n.t("New project");
+                                    size: IconButtonSize.xs;
+                                    clicked => {
+                                        root.dialog-id = "";
+                                        root.dialog-name = I18n.t("Untitled project");
+                                        root.dialog = 1;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 2px;
+
+                                if AppState.projects.length == 0 : VerticalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: AppState.has-projects ? I18n.t("No matching projects") : I18n.t("No projects yet");
+                                        color: Theme.color-surface;
+                                        font-size: Theme.text-xs;
+                                        font-weight: 500;
+                                    }
+                                    Text {
+                                        text: AppState.has-projects
+                                            ? I18n.t("Try a different search.")
+                                            : I18n.t("Create a project to organize your files.");
+                                        color: Theme.color-muted;
+                                        font-size: Theme.text-2xs;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                for project in AppState.projects : ListItem {
+                                    title: project.name;
+                                    icon: project.active ? IconName.FolderOpen : IconName.Folder;
+                                    active: project.active;
+                                    compact: false;
+                                    trailing-text: "\{project.count}";
+                                    horizontal-stretch: 1;
+                                    has-trailing: true;
+                                    trailing-icon: IconName.Pencil;
+                                    trailing-label: I18n.t("Rename project");
+                                    has-secondary-trailing: true;
+                                    secondary-trailing-icon: IconName.Trash2;
+                                    secondary-trailing-label: I18n.t("Delete project");
+                                    clicked => { AppActions.select-section(project.id); }
+                                    trailing-clicked => { root.open-rename-project(project.id, project.name); }
+                                    secondary-trailing-clicked => { root.open-delete-project(project.id, project.name); }
+                                }
+                            }
                         }
                     }
                 }
 
-                // Divider
                 Rectangle {
                     height: 1px;
-                    background: Theme.outline-variant;
+                    background: Theme.color-border;
                 }
 
-                // Theme switch
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 12px;
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    spacing: 4px;
+                    padding: 8px;
+                    spacing: 2px;
                     cross-axis-alignment: center;
 
-                    Text {
-                        text: "Theme";
-                        color: Theme.on-surface-variant;
-                        font-size: Theme.text-caption;
-                        font-weight: 500;
+                    ListItem {
                         horizontal-stretch: 1;
-                        vertical-alignment: center;
+                        title: I18n.t("Settings");
+                        icon: IconName.Settings;
+                        compact: false;
+                        clicked => { root.dialog = 9; }
                     }
 
-                    M3IconButton {
+                    IconButton {
                         icon: IconName.Sun;
-                        label: "Light theme";
+                        label: I18n.t("Light theme");
+                        size: IconButtonSize.xs;
                         selected: AppState.theme-mode == ThemePreference.light;
-                        variant: IconButtonVariant.standard;
-                        button-size: 32px;
-                        icon-size: 16px;
                         clicked => { AppActions.theme-mode-changed(ThemePreference.light); }
                     }
-                    M3IconButton {
+                    IconButton {
                         icon: IconName.Monitor;
-                        label: "System theme";
+                        label: I18n.t("System theme");
+                        size: IconButtonSize.xs;
                         selected: AppState.theme-mode == ThemePreference.system;
-                        variant: IconButtonVariant.standard;
-                        button-size: 32px;
-                        icon-size: 16px;
                         clicked => { AppActions.theme-mode-changed(ThemePreference.system); }
                     }
-                    M3IconButton {
+                    IconButton {
                         icon: IconName.Moon;
-                        label: "Dark theme";
+                        label: I18n.t("Dark theme");
+                        size: IconButtonSize.xs;
                         selected: AppState.theme-mode == ThemePreference.dark;
-                        variant: IconButtonVariant.standard;
-                        button-size: 32px;
-                        icon-size: 16px;
                         clicked => { AppActions.theme-mode-changed(ThemePreference.dark); }
                     }
                 }
             }
 
-            // 1px right divider
             Rectangle {
                 x: parent.width - 1px;
                 y: 0;
                 width: 1px;
                 height: 100%;
-                background: Theme.outline-variant;
+                background: Theme.color-border;
             }
         }
 
-        // ======================= Main area =======================
         Rectangle {
             horizontal-stretch: 1;
-            background: Theme.surface;
+            height: 100%;
+            background: Theme.color-canvas;
 
-            VerticalLayout {
-                spacing: 0;
+            ScrollView {
+                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: always-off;
 
-                // Header: title, subtitle, primary action
-                HorizontalLayout {
-                    padding-left: 32px;
-                    padding-right: 32px;
-                    padding-top: 24px;
-                    padding-bottom: 14px;
-                    spacing: 16px;
-                    cross-axis-alignment: center;
+                VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 20px;
+                    padding-bottom: 20px;
+                    spacing: 0px;
+                    alignment: start;
 
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 4px;
-
-                        Text {
-                            text: AppState.section-title;
-                            color: Theme.on-surface;
-                            font-size: Theme.text-display;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: AppState.section-subtitle;
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.text-body;
-                            overflow: elide;
-                        }
-                    }
-
-                    M3Button {
-                        label: "Import";
-                        has-icon: true;
-                        icon: IconName.FolderInput;
-                        variant: ButtonVariant.outlined;
-                        clicked => {
-                            root.import-path = "";
-                            root.dialog = 8;
-                        }
-                    }
-
-                    M3Button {
-                        label: "New design";
-                        has-icon: true;
-                        icon: IconName.Plus;
-                        variant: ButtonVariant.filled;
-                        clicked => { root.open-create-design(); }
-                    }
-                }
-
-                // Toolbar: kind filter chips + sort
-                HorizontalLayout {
-                    padding-left: 32px;
-                    padding-right: 32px;
-                    padding-bottom: 12px;
-                    spacing: 8px;
-                    cross-axis-alignment: center;
-
-                    M3Chip {
-                        label: "All";
-                        selected: AppState.kind-filter == DesignFilter.all;
-                        clicked => { AppActions.kind-filter-changed(DesignFilter.all); }
-                    }
-                    M3Chip {
-                        label: "Design";
-                        has-icon: true;
-                        icon: IconName.PenTool;
-                        selected: AppState.kind-filter == DesignFilter.design;
-                        clicked => { AppActions.kind-filter-changed(DesignFilter.design); }
-                    }
-                    M3Chip {
-                        label: "Board";
-                        has-icon: true;
-                        icon: IconName.StickyNote;
-                        selected: AppState.kind-filter == DesignFilter.board;
-                        clicked => { AppActions.kind-filter-changed(DesignFilter.board); }
-                    }
-                    M3Chip {
-                        label: "Slides";
-                        has-icon: true;
-                        icon: IconName.Presentation;
-                        selected: AppState.kind-filter == DesignFilter.slides;
-                        clicked => { AppActions.kind-filter-changed(DesignFilter.slides); }
-                    }
-
-                    Rectangle {
-                        horizontal-stretch: 1;
-                    }
-
-                    sort-button := M3Button {
-                        label: "Sort: \{AppState.sort-label}";
-                        has-icon: true;
-                        icon: IconName.ArrowUpDown;
-                        variant: ButtonVariant.outlined;
-                        clicked => { root.sort-menu-open = !root.sort-menu-open; }
-                    }
-
-                    M3IconButton {
-                        icon: AppState.sort-descending ? IconName.ArrowDown : IconName.ArrowUp;
-                        label: AppState.sort-descending ? "Sort descending" : "Sort ascending";
-                        variant: IconButtonVariant.outlined;
-                        clicked => { AppActions.toggle-sort-direction(); }
-                    }
-                }
-
-                // Content
-                if AppState.library-error != "" : Rectangle {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
-                    background: transparent;
-
-                    VerticalLayout {
-                        alignment: center;
-                        padding: 32px;
-                        spacing: 10px;
-
-                        Icon {
-                            name: IconName.CircleAlert;
-                            icon-size: 40px;
-                            colorize: Theme.error;
-                        }
-                        Text {
-                            text: "Library unavailable";
-                            color: Theme.on-surface;
-                            font-size: Theme.text-title;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-                        Text {
-                            text: AppState.library-error;
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.text-body;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-                if AppState.library-error == "" && AppState.loading : Rectangle {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
-                    background: transparent;
-
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Text {
-                            text: "Opening library…";
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.text-body;
-                            horizontal-alignment: center;
-                        }
-                    }
-                }
-                if AppState.library-error == "" && !AppState.loading && AppState.designs.length == 0 : Rectangle {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
-                    background: transparent;
-
-                    VerticalLayout {
-                        alignment: center;
-                        padding: 32px;
+                    HorizontalLayout {
+                        height: 32px;
                         spacing: 12px;
+                        cross-axis-alignment: center;
 
-                        Rectangle {
-                            width: 72px;
-                            height: 72px;
-                            border-radius: 36px;
-                            background: Theme.surface-container;
-                            border-width: 1px;
-                            border-color: Theme.outline-variant;
-
-                            Icon {
-                                name: AppState.search-active ? IconName.Search
-                                    : root.showing-project ? IconName.FolderOpen
-                                    : IconName.FileImage;
-                                icon-size: 30px;
-                                colorize: Theme.on-surface-variant;
-                            }
+                        TextField {
+                            horizontal-stretch: 1;
+                            size: FieldSize.md;
+                                            placeholder: I18n.t("Search recent and storage files...");
+                            has-leading-icon: true;
+                            leading-icon: IconName.Search;
+                            clearable: true;
+                            text <=> AppState.search-query;
+                            edited(text) => { AppActions.search-changed(text); }
+                            accepted(text) => { AppActions.search-changed(text); }
                         }
 
-                        Text {
-                            text: AppState.search-active ? "No designs match your search"
-                                : root.showing-project ? "No designs here yet"
-                                : "Start your library";
-                            color: Theme.on-surface;
-                            font-size: Theme.text-title-large;
-                            font-weight: 600;
-                            horizontal-alignment: center;
+                        AppButton {
+                            label: I18n.t("Join room...");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.md;
+                            has-icon: true;
+                            icon: IconName.Users;
+                            clicked => { }
                         }
 
-                        Text {
-                            text: AppState.search-active
-                                ? "Try a different name, or clear the search to see everything."
-                                : root.showing-project
-                                    ? "Create a design, board, or slides deck in this project."
-                                    : "Create a design to get started. It will live in your local library.";
-                            color: Theme.on-surface-variant;
-                            font-size: Theme.text-body;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: center;
-                            if AppState.search-active : M3Button {
-                                label: "Clear search";
-                                variant: ButtonVariant.outlined;
-                                has-icon: true;
-                                icon: IconName.X;
-                                clicked => {
-                                    AppState.search-query = "";
-                                    AppActions.search-changed("");
+                        AppButton {
+                            label: I18n.t("Open...");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.md;
+                            has-icon: true;
+                            icon: IconName.FolderOpen;
+                            clicked => {
+                                root.import-path = AppActions.pick-open-file();
+                                if root.import-path == "" {
+                                    root.dialog = 8;
+                                } else {
+                                    AppActions.open-document-path(root.import-path);
                                 }
                             }
-                            if !AppState.search-active : M3Button {
-                                label: "New design";
-                                variant: ButtonVariant.filled;
-                                has-icon: true;
-                                icon: IconName.Plus;
-                                clicked => { root.open-create-design(); }
+                        }
+
+                        AppButton {
+                            label: I18n.t("Design");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.md;
+                            has-icon: true;
+                            icon: IconName.PenTool;
+                            clicked => { root.open-create-kind(DocKind.design); }
+                        }
+
+                        AppButton {
+                            label: I18n.t("Board");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.md;
+                            has-icon: true;
+                            icon: IconName.StickyNote;
+                            clicked => { root.open-create-kind(DocKind.board); }
+                        }
+
+                        AppButton {
+                            label: I18n.t("Slides");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.md;
+                            has-icon: true;
+                            icon: IconName.Presentation;
+                            clicked => { root.open-create-kind(DocKind.slides); }
+                        }
+                    }
+
+                    Rectangle { height: 24px; background: transparent; }
+
+                    HorizontalLayout {
+                        padding-bottom: 12px;
+                        spacing: 12px;
+                        cross-axis-alignment: start;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 2px;
+
+                            Text {
+                                text: AppState.section-title;
+                                color: Theme.color-surface;
+                                font-size: Theme.text-base;
+                                font-weight: 600;
+                                horizontal-alignment: I18n.rtl ? right : left;
+                                overflow: elide;
+                            }
+                            if !root.showing-project : Text {
+                                text: I18n.t("Continue working on a design or start a new one.");
+                                color: Theme.color-muted;
+                                font-size: Theme.text-xs;
+                                horizontal-alignment: I18n.rtl ? right : left;
+                                overflow: elide;
+                                visible: !AppState.search-active;
+                            }
+                            if root.showing-project : Text {
+                                text: AppState.section-subtitle;
+                                color: Theme.color-muted;
+                                font-size: Theme.text-xs;
+                                overflow: elide;
+                            }
+                            if AppState.search-active : Text {
+                                text: I18n.t("Search results across your library");
+                                color: Theme.color-muted;
+                                font-size: Theme.text-xs;
+                                overflow: elide;
+                            }
+                        }
+
+                        if root.has-designs : HorizontalLayout {
+                            spacing: 4px;
+                            cross-axis-alignment: center;
+
+                            KindFilterSelect {
+                                value: AppState.kind-filter;
+                                changed(filter) => { AppActions.kind-filter-changed(filter); }
+                            }
+
+                            SegmentedControl {
+                                options: [
+                                    { label: I18n.t("Grid view"), icon: IconName.LayoutGrid, has-icon: true },
+                                    { label: I18n.t("List view"), icon: IconName.List, has-icon: true },
+                                ];
+                                current: root.view-mode;
+                                size: SegmentedSize.md;
+                                icon-only: true;
+                                selected(index) => { root.view-mode = index; }
                             }
                         }
                     }
-                }
-                if AppState.library-error == "" && !AppState.loading && AppState.designs.length > 0 : ScrollView {
-                    horizontal-stretch: 1;
-                    vertical-stretch: 1;
-                    horizontal-scrollbar-policy: always-off;
 
-                    VerticalLayout {
-                        padding-left: 32px;
-                        padding-right: 32px;
-                        padding-top: 8px;
-                        padding-bottom: 32px;
+                    if AppState.library-error != "" : Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.color-error-border;
+                        background: Theme.color-error-bg;
+
+                        VerticalLayout {
+                            padding: 12px;
+
+                            Text {
+                                text: AppState.library-error;
+                                color: Theme.color-error;
+                                font-size: Theme.text-xs;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if AppState.library-error == "" && AppState.loading : VerticalLayout {
+                        spacing: 24px;
+
+                        HorizontalLayout {
+                            spacing: 20px;
+                            for i in [0, 1, 2] : Rectangle {
+                                horizontal-stretch: 1;
+                                height: 160px;
+                                border-radius: Theme.radius-lg;
+                                background: Theme.color-panel;
+                                opacity: 0.7;
+                            }
+                        }
+                    }
+
+                    if AppState.library-error == "" && !AppState.loading && !root.has-designs : Rectangle {
+                        horizontal-stretch: 1;
+                        height: 84px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.color-border;
+
+                        VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 20px;
+                            padding-bottom: 20px;
+                            spacing: 4px;
+                            alignment: center;
+
+                            Text {
+                                text: AppState.search-active ? I18n.t("No matching files")
+                                    : AppState.kind-filter != DesignFilter.all ? I18n.t("No files of this kind yet")
+                                    : root.showing-project ? I18n.t("No files here yet")
+                                    : I18n.t("No recent files yet");
+                                color: Theme.color-surface;
+                                font-size: Theme.text-xs;
+                                font-weight: 500;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: AppState.search-active
+                                    ? I18n.t("Try another name or clear the search.")
+                                    : root.showing-project ? I18n.t("Create a design to get started.")
+                                    : I18n.t("Files you open from a workspace will appear here.");
+                                color: Theme.color-muted;
+                                font-size: Theme.text-xs;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if AppState.library-error == "" && !AppState.loading && root.has-designs && root.view-mode == 0 : FlexboxLayout {
+                        flex-wrap: wrap;
                         alignment: start;
+                        cross-axis-alignment: start;
+                        cross-axis-line-alignment: start;
+                        spacing-horizontal: 20px;
+                        spacing-vertical: 24px;
 
-                        FlexboxLayout {
-                            spacing: 16px;
+                        for design in AppState.designs : DesignCard {
+                            width: root.card-width;
+                            item: design;
+                            open => { AppActions.open-design(design.id); }
+                            rename => { root.open-rename-design(design.id, design.name); }
+                            delete => { root.open-delete-design(design.id, design.name); }
+                            move => { root.open-move-design(design.id, design.name); }
+                        }
+                    }
 
-                            for design in AppState.designs : DesignCard {
+                    if AppState.library-error == "" && !AppState.loading && root.has-designs && root.view-mode == 1 : Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.color-border;
+                        clip: true;
+
+                        VerticalLayout {
+                            spacing: 0px;
+
+                            for design[index] in AppState.designs : DesignCard {
                                 item: design;
+                                list-view: true;
+                                last-row: index == AppState.designs.length - 1;
+                                horizontal-stretch: 1;
                                 open => { AppActions.open-design(design.id); }
                                 rename => { root.open-rename-design(design.id, design.name); }
                                 delete => { root.open-delete-design(design.id, design.name); }
@@ -576,60 +612,30 @@ export component HomeView inherits Rectangle {
                             }
                         }
                     }
+
+                    Rectangle { height: 24px; background: transparent; }
                 }
             }
         }
-    }
-
-    // ======================= Sort menu overlay =======================
-    if root.sort-menu-open : Rectangle {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        background: transparent;
-
-        TouchArea {
-            mouse-cursor: default;
-            clicked => { root.sort-menu-open = false; }
-        }
-
-        M3Menu {
-            x: min(
-                max(8px, sort-button.absolute-position.x - root.absolute-position.x),
-                root.width - self.width - 8px,
-            );
-            y: sort-button.absolute-position.y - root.absolute-position.y
-                + sort-button.height + 4px;
-            menu-width: 210px;
-            items: root.sort-menu-items;
-            selected(index) => {
-                root.sort-menu-open = false;
-                if index == 0 { AppActions.sort-changed(SortOption.name); }
-                if index == 1 { AppActions.sort-changed(SortOption.last-opened); }
-                if index == 2 { AppActions.sort-changed(SortOption.updated); }
-                if index == 3 { AppActions.sort-changed(SortOption.created); }
-            }
         }
     }
 
-    // ======================= Dialogs =======================
-
-    // Create project
-    M3Dialog {
+    Dialog {
         open: root.dialog == 1;
-        title: "New project";
-        message: "Projects group related designs in your local library.";
-        confirm-label: "Create project";
-        cancel-label: "Cancel";
+        title: I18n.t("New project");
+        message: I18n.t("Projects group related files in your local library.");
+        confirm-label: I18n.t("Create project");
+        cancel-label: I18n.t("Cancel");
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.create-project(root.dialog-name);
             root.dialog = 0;
         }
         cancelled => { root.dialog = 0; }
 
-        M3TextField {
-            placeholder: "Project name";
+        TextField {
+            placeholder: I18n.t("Project name");
+            size: FieldSize.md;
             text <=> root.dialog-name;
             accepted(text) => {
                 AppActions.create-project(text);
@@ -638,15 +644,17 @@ export component HomeView inherits Rectangle {
         }
     }
 
-    // Create design (name + kind)
-    M3Dialog {
+    Dialog {
         open: root.dialog == 2;
-        title: "New design";
+        title: root.create-kind == DocKind.board ? I18n.t("New board")
+            : root.create-kind == DocKind.slides ? I18n.t("New slides")
+            : I18n.t("New design");
         message: AppState.has-projects
-            ? "Choose a name and a document kind."
-            : "Choose a name and a document kind. A new project will be created for it.";
-        confirm-label: "Create design";
-        cancel-label: "Cancel";
+            ? I18n.t("Choose a name and a file kind.")
+            : I18n.t("Choose a name and a file kind. A new project will be created for it.");
+        confirm-label: I18n.t("Create design");
+        cancel-label: I18n.t("Cancel");
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.create-design(root.dialog-name, root.create-kind);
             root.dialog = 0;
@@ -654,54 +662,41 @@ export component HomeView inherits Rectangle {
         cancelled => { root.dialog = 0; }
 
         VerticalLayout {
-            spacing: 14px;
+            spacing: 12px;
 
-            M3TextField {
-                placeholder: "Design name";
+            TextField {
+                placeholder: I18n.t("Design name");
+                size: FieldSize.md;
                 text <=> root.dialog-name;
             }
 
-            HorizontalLayout {
-                spacing: 8px;
-                M3Chip {
-                    label: "Design";
-                    has-icon: true;
-                    icon: IconName.PenTool;
-                    selected: root.create-kind == DocKind.design;
-                    clicked => {
+            SegmentedControl {
+                horizontal-stretch: 1;
+                options: [
+                    { label: I18n.t("Design"), icon: IconName.PenTool, has-icon: true },
+                    { label: I18n.t("Board"), icon: IconName.StickyNote, has-icon: true },
+                    { label: I18n.t("Slides"), icon: IconName.Presentation, has-icon: true },
+                ];
+                current: root.create-kind == DocKind.design ? 0
+                    : root.create-kind == DocKind.board ? 1 : 2;
+                size: SegmentedSize.touch;
+                selected(index) => {
+                    if index == 0 {
                         root.create-kind = DocKind.design;
-                        if root.dialog-name == "Untitled design"
-                            || root.dialog-name == "Untitled board"
-                            || root.dialog-name == "Untitled slides" {
-                            root.dialog-name = "Untitled design";
+                        if root.dialog-name == I18n.t("Untitled design") || root.dialog-name == I18n.t("Untitled board") || root.dialog-name == I18n.t("Untitled slides") {
+                            root.dialog-name = I18n.t("Untitled design");
                         }
                     }
-                }
-                M3Chip {
-                    label: "Board";
-                    has-icon: true;
-                    icon: IconName.StickyNote;
-                    selected: root.create-kind == DocKind.board;
-                    clicked => {
+                    if index == 1 {
                         root.create-kind = DocKind.board;
-                        if root.dialog-name == "Untitled design"
-                            || root.dialog-name == "Untitled board"
-                            || root.dialog-name == "Untitled slides" {
-                            root.dialog-name = "Untitled board";
+                        if root.dialog-name == I18n.t("Untitled design") || root.dialog-name == I18n.t("Untitled board") || root.dialog-name == I18n.t("Untitled slides") {
+                            root.dialog-name = I18n.t("Untitled board");
                         }
                     }
-                }
-                M3Chip {
-                    label: "Slides";
-                    has-icon: true;
-                    icon: IconName.Presentation;
-                    selected: root.create-kind == DocKind.slides;
-                    clicked => {
+                    if index == 2 {
                         root.create-kind = DocKind.slides;
-                        if root.dialog-name == "Untitled design"
-                            || root.dialog-name == "Untitled board"
-                            || root.dialog-name == "Untitled slides" {
-                            root.dialog-name = "Untitled slides";
+                        if root.dialog-name == I18n.t("Untitled design") || root.dialog-name == I18n.t("Untitled board") || root.dialog-name == I18n.t("Untitled slides") {
+                            root.dialog-name = I18n.t("Untitled slides");
                         }
                     }
                 }
@@ -709,20 +704,21 @@ export component HomeView inherits Rectangle {
         }
     }
 
-    // Rename project
-    M3Dialog {
+    Dialog {
         open: root.dialog == 3;
-        title: "Rename project";
-        confirm-label: "Rename";
-        cancel-label: "Cancel";
+        title: I18n.t("Rename project");
+        confirm-label: I18n.t("Rename");
+        cancel-label: I18n.t("Cancel");
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.rename-project(root.dialog-id, root.dialog-name);
             root.dialog = 0;
         }
         cancelled => { root.dialog = 0; }
 
-        M3TextField {
-            placeholder: "Project name";
+        TextField {
+            placeholder: I18n.t("Project name");
+            size: FieldSize.md;
             text <=> root.dialog-name;
             accepted(text) => {
                 AppActions.rename-project(root.dialog-id, text);
@@ -731,14 +727,14 @@ export component HomeView inherits Rectangle {
         }
     }
 
-    // Delete project confirmation
-    M3Dialog {
+    Dialog {
         open: root.dialog == 4;
-        title: "Delete project";
-        message: "Delete “\{root.dialog-name}” and all designs inside it? This cannot be undone.";
-        confirm-label: "Delete project";
-        cancel-label: "Cancel";
+        title: I18n.t("Delete project");
+        message: I18n.tf("Delete “{0}” and all files inside it? This cannot be undone.", root.dialog-name);
+        confirm-label: I18n.t("Delete project");
+        cancel-label: I18n.t("Cancel");
         destructive: true;
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.delete-project(root.dialog-id);
             root.dialog = 0;
@@ -746,20 +742,21 @@ export component HomeView inherits Rectangle {
         cancelled => { root.dialog = 0; }
     }
 
-    // Rename design
-    M3Dialog {
+    Dialog {
         open: root.dialog == 5;
-        title: "Rename design";
-        confirm-label: "Rename";
-        cancel-label: "Cancel";
+        title: I18n.t("Rename design");
+        confirm-label: I18n.t("Rename");
+        cancel-label: I18n.t("Cancel");
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.rename-design(root.dialog-id, root.dialog-name);
             root.dialog = 0;
         }
         cancelled => { root.dialog = 0; }
 
-        M3TextField {
-            placeholder: "Design name";
+        TextField {
+            placeholder: I18n.t("Design name");
+            size: FieldSize.md;
             text <=> root.dialog-name;
             accepted(text) => {
                 AppActions.rename-design(root.dialog-id, text);
@@ -768,14 +765,14 @@ export component HomeView inherits Rectangle {
         }
     }
 
-    // Delete design confirmation
-    M3Dialog {
+    Dialog {
         open: root.dialog == 6;
-        title: "Delete design";
-        message: "Delete “\{root.dialog-name}”? The document file will be removed permanently.";
-        confirm-label: "Delete design";
-        cancel-label: "Cancel";
+        title: I18n.t("Delete design");
+        message: I18n.tf("Delete “{0}”? The document file will be removed permanently.", root.dialog-name);
+        confirm-label: I18n.t("Delete design");
+        cancel-label: I18n.t("Cancel");
         destructive: true;
+        dialog-size: DialogSize.sm;
         confirmed => {
             AppActions.delete-design(root.dialog-id);
             root.dialog = 0;
@@ -783,32 +780,34 @@ export component HomeView inherits Rectangle {
         cancelled => { root.dialog = 0; }
     }
 
-    // Move design to another project
-    M3Dialog {
+    Dialog {
         open: root.dialog == 7;
-        title: "Move design";
-        message: "Choose a project for “\{root.dialog-name}”.";
-        cancel-label: "Cancel";
+        title: I18n.t("Move design");
+        message: I18n.tf("Choose a project for “{0}”.", root.dialog-name);
+        cancel-label: I18n.t("Cancel");
         show-confirm: false;
+        dialog-size: DialogSize.sm;
         cancelled => { root.dialog = 0; }
 
         if AppState.move-targets.length == 0 : Text {
-            text: "Create another project first to move this design.";
-            color: Theme.on-surface-variant;
-            font-size: Theme.text-body;
+            text: I18n.t("Create another project first to move this design.");
+            color: Theme.color-muted;
+            font-size: Theme.text-xs;
             wrap: word-wrap;
         }
         if AppState.move-targets.length > 0 : ScrollView {
-            height: min(240px, max(48px, AppState.move-targets.length * 48px));
+            height: min(216px, max(40px, AppState.move-targets.length * 28px));
             horizontal-scrollbar-policy: always-off;
 
             VerticalLayout {
                 spacing: 2px;
                 alignment: start;
-                for target in AppState.move-targets : M3ListItem {
+                for target in AppState.move-targets : ListItem {
                     title: target.name;
-                    subtitle: "\{target.count} \{target.count == 1 ? "design" : "designs"}";
+                    trailing-text: "\{target.count}";
                     icon: IconName.Folder;
+                    compact: false;
+                    horizontal-stretch: 1;
                     clicked => {
                         AppActions.move-design(root.dialog-id, target.id);
                         root.dialog = 0;
@@ -818,25 +817,66 @@ export component HomeView inherits Rectangle {
         }
     }
 
-    // Import an existing .fig/.jam/.deck file into the library.
-    M3Dialog {
+    Dialog {
         open: root.dialog == 8;
-        title: "Import design";
-        message: "Enter the path of a .fig, .jam, or .deck file to import into this project.";
-        confirm-label: "Import design";
-        cancel-label: "Cancel";
+        title: I18n.t("Import design");
+        message: I18n.t("Enter the path of a .fig, .jam, or .deck file to import into this project.");
+        confirm-label: I18n.t("Import design");
+        cancel-label: I18n.t("Cancel");
+        dialog-size: DialogSize.md;
         confirmed => {
-            AppActions.import-design(root.import-path);
+            AppActions.open-document-path(root.import-path);
             root.dialog = 0;
         }
         cancelled => { root.dialog = 0; }
 
-        M3TextField {
-            placeholder: "File path (.fig, .jam, .deck)";
+        TextField {
+            placeholder: I18n.t("File path (.fig, .jam, .deck)");
+            size: FieldSize.md;
             text <=> root.import-path;
             accepted(text) => {
-                AppActions.import-design(text);
+                AppActions.open-document-path(text);
                 root.dialog = 0;
+            }
+        }
+    }
+
+    Dialog {
+        open: root.dialog == 9;
+        title: I18n.t("Settings");
+        message: I18n.t("Choose the interface language.");
+        cancel-label: I18n.t("Close");
+        show-confirm: false;
+        dialog-size: DialogSize.sm;
+        cancelled => { root.dialog = 0; }
+
+        VerticalLayout {
+            spacing: 8px;
+
+            Text {
+                text: I18n.t("Interface language");
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+            }
+
+            ScrollView {
+                height: min(360px, max(120px, AppState.locales.length * 28px));
+                horizontal-scrollbar-policy: always-off;
+
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+
+                    for locale-item in AppState.locales : ListItem {
+                        title: locale-item.name;
+                        icon: locale-item.selected ? IconName.Check : IconName.Globe;
+                        active: locale-item.selected;
+                        compact: false;
+                        horizontal-stretch: 1;
+                        clicked => { AppActions.locale-changed(locale-item.id); }
+                    }
+                }
             }
         }
     }

@@ -1,31 +1,56 @@
 import { Theme } from "theme.slint";
 import { AppActions, AppState } from "state.slint";
+import { I18n } from "i18n.slint";
 import { HomeView } from "home.slint";
 import { EditorView } from "editor.slint";
-import { M3Snackbar } from "components/m3_snackbar.slint";
+import { AppTabBar } from "tab_bar.slint";
+import { Snackbar } from "components/snackbar.slint";
+import { CommandPalette } from "command_palette.slint";
 import { QuestionDialog } from "question_dialog.slint";
 
 export { AppActions, AppState }
 export { Theme }
+export { I18n }
 export { MaterialGalleryWindow } from "gallery.slint";
 
-// Main application window. Library and editor are swapped by `AppState.editor-open`; dialogs live
-// inside HomeView, and the snackbar is the single global status surface on top of both screens.
 export component AppWindow inherits Window {
     title: "OpenPencil";
     preferred-width: 1280px;
     preferred-height: 800px;
     min-width: 1024px;
     min-height: 640px;
-    background: Theme.surface;
+    background: Theme.color-canvas;
+    default-font-family: Theme.font-family;
 
-    if AppState.editor-open : EditorView {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
+    VerticalLayout {
+        spacing: 0;
+
+        AppTabBar {
+            width: 100%;
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.color-canvas;
+            max-width: 100000px;
+            max-height: 100000px;
+
+            if AppState.editor-open : EditorView {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+            }
+            if !AppState.editor-open : HomeView {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+            }
+        }
     }
-    if !AppState.editor-open : HomeView {
+
+    if AppState.command-palette-open : CommandPalette {
         x: 0;
         y: 0;
         width: 100%;
@@ -39,12 +64,22 @@ export component AppWindow inherits Window {
         height: 100%;
     }
 
-    if AppState.status-message != "" : M3Snackbar {
-        width: min(560px, root.width - 48px);
+    if AppState.status-message != "" : Snackbar {
+        width: min(448px, root.width - 16px);
         x: (root.width - self.width) / 2;
-        y: root.height - self.height - 24px;
+        y: 8px;
         message: AppState.status-message;
         error: AppState.status-error;
         dismissed => { AppActions.dismiss-status(); }
+    }
+
+    DropArea {
+        can-drop(event) => {
+            return event.proposed-action;
+        }
+        dropped(event) => {
+            AppActions.files-dropped(event.data);
+            return event.proposed-action;
+        }
     }
 }

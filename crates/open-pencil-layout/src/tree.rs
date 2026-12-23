@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use taffy::geometry::Size;
-use taffy::style::AvailableSpace;
-use taffy::tree::{LayoutInput, LayoutOutput, NodeId as TaffyNodeId, TaffyTree};
+use taffy::style::{AvailableSpace, ExpandedLengthPercentage, LengthPercentage};
+use taffy::tree::{Baselines, LayoutInput, LayoutOutput, NodeId as TaffyNodeId, TaffyTree};
 use taffy::{Style as TaffyStyle, compute_leaf_layout};
 
 use open_pencil_text::{TextEngine, TextError, TextStyle};
@@ -345,17 +345,84 @@ impl LayoutTree {
     /// Replaces the layout style of an existing node.
     pub fn set_style(&mut self, id: LayoutNodeId, style: LayoutStyle) -> Result<(), LayoutError> {
         let taffy_id = self.taffy_id(id)?;
+        let parent = self.parent_layout(taffy_id);
+        let next_taffy_style = style.to_taffy_style(parent)?;
         let children = self.taffy.children(taffy_id)?;
         let child_ids: Vec<LayoutNodeId> = children
             .iter()
             .filter_map(|child| self.reverse.get(child).copied())
             .collect();
+        let child_parent = ParentLayout {
+            display: style.display,
+            flex_direction: style.flex_direction,
+        };
+        let mut child_styles = Vec::with_capacity(child_ids.len());
+        for child in &child_ids {
+            let child_style = self
+                .styles
+                .get(child)
+                .ok_or(LayoutError::UnknownNode(*child))?;
+            child_styles.push((*child, child_style.to_taffy_style(Some(child_parent))?));
+        }
+        if self.taffy.style(taffy_id)? != &next_taffy_style {
+            self.taffy.set_style(taffy_id, next_taffy_style)?;
+        }
+        for (child, child_style) in child_styles {
+            let child_taffy = self.taffy_id(child)?;
+            if self.taffy.style(child_taffy)? != &child_style {
+                self.taffy.set_style(child_taffy, child_style)?;
+            }
+        }
         self.styles.insert(id, style);
-        self.apply_style(id)?;
-        for child in child_ids {
-            self.apply_style(child)?;
+        Ok(())
+    }
+
+    /// Updates a node's layout style in place through a mutating callback.
+    pub fn update_style(
+        &mut self,
+        id: LayoutNodeId,
+        update: impl FnOnce(&mut LayoutStyle),
+    ) -> Result<(), LayoutError> {
+        let mut style = self
+            .styles
+            .get(&id)
+            .ok_or(LayoutError::UnknownNode(id))?
+            .clone();
+        update(&mut style);
+        self.set_style(id, style)
+    }
+
+    /// Marks a node and its ancestors dirty so the next layout pass recomputes them.
+    pub fn invalidate_node(&mut self, id: LayoutNodeId) -> Result<(), LayoutError> {
+        let taffy_id = self.taffy_id(id)?;
+        self.taffy.mark_dirty(taffy_id)?;
+        Ok(())
+    }
+
+    /// Marks a node and all of its descendants dirty without removing them.
+    pub fn invalidate_subtree(&mut self, id: LayoutNodeId) -> Result<(), LayoutError> {
+        let root_taffy = self.taffy_id(id)?;
+        let mut stack = vec![root_taffy];
+        let mut visited = HashSet::new();
+        let mut nodes = Vec::new();
+        while let Some(node) = stack.pop() {
+            if !visited.insert(node) {
+                continue;
+            }
+            nodes.push(node);
+            let children = self.taffy.children(node)?;
+            stack.extend(children);
+        }
+        for node in nodes {
+            self.taffy.mark_dirty(node)?;
         }
         Ok(())
+    }
+
+    /// Whether a node's cached layout is dirty and will be recomputed.
+    pub fn is_dirty(&self, id: LayoutNodeId) -> Result<bool, LayoutError> {
+        let taffy_id = self.taffy_id(id)?;
+        Ok(self.taffy.dirty(taffy_id)?)
     }
 
     /// Returns the configured layout style of a node.
@@ -397,6 +464,52 @@ impl LayoutTree {
             self.apply_style(*child)?;
         }
         Ok(())
+    }
+
+    /// Inserts an existing child node at the given index under a parent.
+    pub fn insert_child(
+        &mut self,
+        parent: LayoutNodeId,
+        index: usize,
+        child: LayoutNodeId,
+    ) -> Result<(), LayoutError> {
+        let mut children = self.children(parent)?;
+        if index > children.len() {
+            return Err(LayoutError::ChildIndexOutOfBounds {
+                parent,
+                index,
+                len: children.len(),
+            });
+        }
+        if children.contains(&child) {
+            return Err(LayoutError::DuplicateChild(child));
+        }
+        children.insert(index, child);
+        self.set_children(parent, &children)
+    }
+
+    /// Appends an existing child node to the end of a parent's children.
+    pub fn append_child(
+        &mut self,
+        parent: LayoutNodeId,
+        child: LayoutNodeId,
+    ) -> Result<(), LayoutError> {
+        let len = self.children(parent)?.len();
+        self.insert_child(parent, len, child)
+    }
+
+    /// Detaches a child node from a parent without removing the child subtree.
+    pub fn remove_child(
+        &mut self,
+        parent: LayoutNodeId,
+        child: LayoutNodeId,
+    ) -> Result<(), LayoutError> {
+        let mut children = self.children(parent)?;
+        let Some(index) = children.iter().position(|candidate| *candidate == child) else {
+            return Err(LayoutError::ChildNotFound { parent, child });
+        };
+        children.remove(index);
+        self.set_children(parent, &children)
     }
 
     /// Returns the direct children of a node in order.
@@ -474,7 +587,8 @@ impl LayoutTree {
                                         style: &TaffyStyle|
              -> LayoutOutput {
                 let text_content = context.and_then(|context| context.text.as_ref());
-                compute_leaf_layout(
+                let mut text_baseline: Option<f32> = None;
+                let mut output = compute_leaf_layout(
                     inputs,
                     style,
                     |_, _| 0.0,
@@ -508,6 +622,17 @@ impl LayoutTree {
                                     }
                                     return Size::ZERO;
                                 }
+                                if let Some(baseline) = measurement.baseline {
+                                    if !baseline.is_finite() || baseline < 0.0 {
+                                        if measure_error.is_none() {
+                                            measure_error = Some(LayoutError::InvalidMeasurement(
+                                                "measurer returned a non-finite or negative baseline",
+                                            ));
+                                        }
+                                        return Size::ZERO;
+                                    }
+                                    text_baseline = Some(baseline);
+                                }
                                 Size {
                                     width: known_dimensions.width.unwrap_or(width),
                                     height: known_dimensions.height.unwrap_or(height),
@@ -521,7 +646,14 @@ impl LayoutTree {
                             }
                         }
                     },
-                )
+                );
+                if let Some(baseline) = text_baseline {
+                    let top_inset = resolve_inset_top(style.padding.top, inputs.parent_size.width)
+                        + resolve_inset_top(style.border.top, inputs.parent_size.width);
+                    let baseline = baseline + top_inset;
+                    output.baselines = Baselines::new(Some(baseline), Some(baseline));
+                }
+                output
             };
             self.taffy.compute_layout_with_measure(
                 root_taffy,
@@ -590,6 +722,14 @@ impl LayoutTree {
             current = parent;
         }
         false
+    }
+}
+
+fn resolve_inset_top(length: LengthPercentage, basis: Option<f32>) -> f32 {
+    match length.expand() {
+        ExpandedLengthPercentage::Length(value) => value,
+        ExpandedLengthPercentage::Percent(percent) => basis.unwrap_or(0.0) * percent,
+        ExpandedLengthPercentage::Calc(_) => 0.0,
     }
 }
 

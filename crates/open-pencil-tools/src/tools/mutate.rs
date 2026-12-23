@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use open_pencil_graph::{CornerRadii, Paint, TextPayload, Transform};
+use open_pencil_graph::{
+    CornerRadii, Paint, TextAlign, TextAutoResize, TextPayload, TextWrap, Transform, VerticalAlign,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,6 +49,183 @@ pub struct CreateNodeArgs {
     pub visible: Option<bool>,
     /// Lock flag.
     pub locked: Option<bool>,
+    /// Optional typography settings for text-capable nodes.
+    pub style: Option<TextStyleArgs>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlignArg {
+    Left,
+    Center,
+    Right,
+    Justified,
+}
+
+impl TextAlignArg {
+    pub(crate) const fn to_graph(self) -> TextAlign {
+        match self {
+            Self::Left => TextAlign::Left,
+            Self::Center => TextAlign::Center,
+            Self::Right => TextAlign::Right,
+            Self::Justified => TextAlign::Justified,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VerticalAlignArg {
+    Top,
+    Center,
+    Bottom,
+}
+
+impl VerticalAlignArg {
+    pub(crate) const fn to_graph(self) -> VerticalAlign {
+        match self {
+            Self::Top => VerticalAlign::Top,
+            Self::Center => VerticalAlign::Center,
+            Self::Bottom => VerticalAlign::Bottom,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextWrapArg {
+    Word,
+    Character,
+    NoWrap,
+}
+
+impl TextWrapArg {
+    pub(crate) const fn to_graph(self) -> TextWrap {
+        match self {
+            Self::Word => TextWrap::Word,
+            Self::Character => TextWrap::Character,
+            Self::NoWrap => TextWrap::NoWrap,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAutoResizeArg {
+    None,
+    Height,
+    WidthAndHeight,
+}
+
+impl TextAutoResizeArg {
+    pub(crate) const fn to_graph(self) -> TextAutoResize {
+        match self {
+            Self::None => TextAutoResize::None,
+            Self::Height => TextAutoResize::Height,
+            Self::WidthAndHeight => TextAutoResize::WidthAndHeight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TextStyleArgs {
+    /// Font family name.
+    pub font_family: Option<String>,
+    /// Font size in logical pixels.
+    pub font_size: Option<f32>,
+    /// Font weight from 1 to 1000.
+    pub font_weight: Option<u16>,
+    /// Italic style.
+    pub italic: Option<bool>,
+    /// Letter spacing in logical pixels.
+    pub letter_spacing: Option<f32>,
+    /// Explicit line height in logical pixels.
+    pub line_height: Option<f32>,
+    /// Horizontal text alignment.
+    pub align: Option<TextAlignArg>,
+    /// Vertical text alignment.
+    pub vertical_align: Option<VerticalAlignArg>,
+    /// Text wrapping mode.
+    pub wrap: Option<TextWrapArg>,
+    /// Auto-resize mode.
+    pub auto_resize: Option<TextAutoResizeArg>,
+}
+
+pub(crate) fn validate_text_style(
+    style: &TextStyleArgs,
+    max_name_bytes: usize,
+) -> Result<(), ToolError> {
+    if let Some(family) = &style.font_family {
+        if family.trim().is_empty() {
+            return Err(ToolError::InvalidInput(
+                "font_family must not be empty".to_owned(),
+            ));
+        }
+        validate_string("font_family", family, max_name_bytes)?;
+    }
+    if let Some(size) = style.font_size
+        && (!size.is_finite() || size <= 0.0)
+    {
+        return Err(ToolError::InvalidInput(
+            "font_size must be finite and positive".to_owned(),
+        ));
+    }
+    if let Some(weight) = style.font_weight
+        && !(1..=1000).contains(&weight)
+    {
+        return Err(ToolError::InvalidInput(
+            "font_weight must be between 1 and 1000".to_owned(),
+        ));
+    }
+    if let Some(spacing) = style.letter_spacing
+        && !spacing.is_finite()
+    {
+        return Err(ToolError::InvalidInput(
+            "letter_spacing must be finite".to_owned(),
+        ));
+    }
+    if let Some(height) = style.line_height
+        && (!height.is_finite() || height <= 0.0)
+    {
+        return Err(ToolError::InvalidInput(
+            "line_height must be finite and positive".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_text_style(payload: &mut TextPayload, style: &TextStyleArgs) {
+    if let Some(family) = &style.font_family {
+        payload.font_family = family.as_str().into();
+    }
+    if let Some(size) = style.font_size {
+        payload.font_size = size;
+    }
+    if let Some(weight) = style.font_weight {
+        payload.font_weight = weight;
+    }
+    if let Some(italic) = style.italic {
+        payload.italic = italic;
+    }
+    if let Some(spacing) = style.letter_spacing {
+        payload.letter_spacing = spacing;
+    }
+    if let Some(height) = style.line_height {
+        payload.line_height = Some(height);
+    }
+    if let Some(align) = style.align {
+        payload.align = align.to_graph();
+    }
+    if let Some(vertical) = style.vertical_align {
+        payload.vertical_align = vertical.to_graph();
+    }
+    if let Some(wrap) = style.wrap {
+        payload.wrap = wrap.to_graph();
+    }
+    if let Some(auto_resize) = style.auto_resize {
+        payload.auto_resize = auto_resize.to_graph();
+    }
 }
 
 /// Arguments for `update_node`.
@@ -79,6 +258,8 @@ pub struct UpdateNodeArgs {
     pub clear_fill: Option<bool>,
     /// New text content for text-capable nodes.
     pub text: Option<String>,
+    /// Typography changes for text-capable nodes.
+    pub style: Option<TextStyleArgs>,
     /// New uniform corner radius.
     pub corner_radius: Option<f32>,
 }
@@ -153,6 +334,14 @@ fn create_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
             ));
         }
     }
+    if let Some(style) = &args.style {
+        if !kind.supports_text() {
+            return Err(ToolError::InvalidInput(
+                "style can only be set on text-capable node kinds".to_owned(),
+            ));
+        }
+        validate_text_style(style, limits.max_name_bytes)?;
+    }
     if let Some(opacity) = args.opacity
         && (!opacity.is_finite() || !(0.0..=1.0).contains(&opacity))
     {
@@ -219,10 +408,13 @@ fn create_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
         let id = transaction.create_node(Some(parent), kind, name.as_str())?;
         transaction.set_transform(id, transform)?;
         if kind.supports_text() {
-            let payload = match &args.text {
+            let mut payload = match &args.text {
                 Some(text) => TextPayload::with_content(text.as_str()),
                 None => TextPayload::default(),
             };
+            if let Some(style) = &args.style {
+                apply_text_style(&mut payload, style);
+            }
             transaction.set_text(id, payload)?;
         }
         if let Some(color) = fill {
@@ -288,6 +480,7 @@ fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
         || args.fill.is_some()
         || args.clear_fill == Some(true)
         || args.text.is_some()
+        || args.style.is_some()
         || args.corner_radius.is_some();
     if !has_change {
         return Err(ToolError::InvalidInput(
@@ -311,6 +504,26 @@ fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
             ));
         }
     }
+    if let Some(style) = &args.style {
+        if !supports_text {
+            return Err(ToolError::InvalidInput(
+                "style can only be set on text-capable node kinds".to_owned(),
+            ));
+        }
+        validate_text_style(style, limits.max_name_bytes)?;
+    }
+    let next_text = if supports_text && (args.text.is_some() || args.style.is_some()) {
+        let mut payload = node.text.as_deref().cloned().unwrap_or_default();
+        if let Some(text) = &args.text {
+            payload.content = Arc::<str>::from(text.as_str());
+        }
+        if let Some(style) = &args.style {
+            apply_text_style(&mut payload, style);
+        }
+        Some(payload)
+    } else {
+        None
+    };
     if let Some(opacity) = args.opacity
         && (!opacity.is_finite() || !(0.0..=1.0).contains(&opacity))
     {
@@ -379,8 +592,8 @@ fn update_node(context: &mut ToolContext, arguments: &Value) -> Result<Value, To
         if let Some(radius) = args.corner_radius {
             transaction.set_corner_radius(id, CornerRadii::uniform(radius))?;
         }
-        if let Some(text) = &args.text {
-            transaction.set_text_content(id, Arc::<str>::from(text.as_str()))?;
+        if let Some(payload) = next_text {
+            transaction.set_text(id, payload)?;
         }
         Ok(())
     })?;

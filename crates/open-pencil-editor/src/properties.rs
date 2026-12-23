@@ -1,6 +1,9 @@
 //! Property-editing commands that mutate node appearance and content with undo history.
 
-use open_pencil_graph::{Color, CornerRadii, DocumentError, NodeId, Paint, Stroke};
+use open_pencil_graph::{
+    Color, CornerRadii, DocumentError, InlineObject, ListStyle, NodeId, Paint, Stroke, TextAlign,
+    TextOnPath, TextPayload, TextRun, VerticalAlign,
+};
 
 use crate::{Editor, EditorError};
 
@@ -290,6 +293,213 @@ impl Editor {
                 payload.font_size = font_size;
                 payload.font_weight = font_weight;
                 tx.set_text(*id, payload)?;
+            }
+            Ok(((), None))
+        })
+    }
+
+    /// Sets the font family of every top-level selected text-capable node.
+    pub fn set_selection_text_family(
+        &mut self,
+        font_family: impl Into<String>,
+    ) -> Result<(), EditorError> {
+        let font_family = font_family.into();
+        if font_family.trim().is_empty() {
+            return Err(EditorError::InvalidValue {
+                field: "text",
+                reason: "font family must not be empty".to_owned(),
+            });
+        }
+        self.update_selection_text("Set text family", |payload| {
+            payload.font_family = font_family.trim().into();
+        })
+    }
+
+    /// Sets italic styling on every top-level selected text-capable node.
+    pub fn set_selection_text_italic(&mut self, italic: bool) -> Result<(), EditorError> {
+        self.update_selection_text("Set text italic", |payload| {
+            payload.italic = italic;
+        })
+    }
+
+    /// Sets horizontal alignment on every top-level selected text-capable node.
+    pub fn set_selection_text_align(&mut self, align: TextAlign) -> Result<(), EditorError> {
+        self.update_selection_text("Set text alignment", |payload| {
+            payload.align = align;
+        })
+    }
+
+    /// Sets vertical alignment on every top-level selected text-capable node.
+    pub fn set_selection_text_vertical_align(
+        &mut self,
+        vertical_align: VerticalAlign,
+    ) -> Result<(), EditorError> {
+        self.update_selection_text("Set text vertical alignment", |payload| {
+            payload.vertical_align = vertical_align;
+        })
+    }
+
+    /// Sets an explicit pixel line height, or `None` for automatic line height.
+    pub fn set_selection_text_line_height(
+        &mut self,
+        line_height: Option<f32>,
+    ) -> Result<(), EditorError> {
+        if let Some(height) = line_height
+            && (!height.is_finite() || height <= 0.0)
+        {
+            return Err(EditorError::InvalidValue {
+                field: "text",
+                reason: "line height must be finite and positive".to_owned(),
+            });
+        }
+        self.update_selection_text("Set line height", |payload| {
+            payload.line_height = line_height;
+        })
+    }
+
+    /// Replaces styled runs on one text-capable node.
+    pub fn set_node_text_runs(
+        &mut self,
+        id: NodeId,
+        runs: Vec<TextRun>,
+    ) -> Result<(), EditorError> {
+        self.update_node_text(id, "Set text runs", |payload| payload.runs = runs)
+    }
+
+    /// Replaces styled runs on every top-level selected text node.
+    pub fn set_selection_text_runs(&mut self, runs: &[TextRun]) -> Result<(), EditorError> {
+        let ids = self.selected_top_ids();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.with_tx("Set text runs", None, |tx| {
+            for id in &ids {
+                let Some(node) = tx.document().get(*id) else {
+                    continue;
+                };
+                if !node.kind.supports_text() {
+                    return Err(DocumentError::UnsupportedForKind {
+                        node: *id,
+                        kind: node.kind,
+                        operation: "text",
+                    }
+                    .into());
+                }
+                let mut payload = node.text.as_deref().cloned().unwrap_or_default();
+                payload.runs = runs.to_vec();
+                tx.set_text(*id, payload)?;
+            }
+            Ok(((), None))
+        })
+    }
+
+    /// Sets list formatting on one text-capable node.
+    pub fn set_node_text_list(
+        &mut self,
+        id: NodeId,
+        list: Option<ListStyle>,
+    ) -> Result<(), EditorError> {
+        self.update_node_text(id, "Set text list", |payload| payload.list = list)
+    }
+
+    /// Replaces inline objects on one text-capable node.
+    pub fn set_node_text_inline_objects(
+        &mut self,
+        id: NodeId,
+        inline_objects: Vec<InlineObject>,
+    ) -> Result<(), EditorError> {
+        self.update_node_text(id, "Set inline objects", |payload| {
+            payload.inline_objects = inline_objects;
+        })
+    }
+
+    /// Sets path placement on one text-capable node.
+    pub fn set_node_text_on_path(
+        &mut self,
+        id: NodeId,
+        on_path: Option<TextOnPath>,
+    ) -> Result<(), EditorError> {
+        self.update_node_text(id, "Set text on path", |payload| payload.on_path = on_path)
+    }
+
+    fn update_node_text(
+        &mut self,
+        id: NodeId,
+        label: &'static str,
+        mutate: impl FnOnce(&mut TextPayload),
+    ) -> Result<(), EditorError> {
+        let mut payload = {
+            let Some(node) = self.document.get(id) else {
+                return Err(DocumentError::NodeNotFound(id).into());
+            };
+            if !node.kind.supports_text() {
+                return Err(DocumentError::UnsupportedForKind {
+                    node: id,
+                    kind: node.kind,
+                    operation: "text",
+                }
+                .into());
+            }
+            node.text.as_deref().cloned().unwrap_or_default()
+        };
+        let before = payload.clone();
+        mutate(&mut payload);
+        if payload == before {
+            return Ok(());
+        }
+        self.with_tx(label, None, |tx| {
+            tx.set_text(id, payload)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Sets letter spacing in logical pixels on every top-level selected text node.
+    pub fn set_selection_text_letter_spacing(
+        &mut self,
+        letter_spacing: f32,
+    ) -> Result<(), EditorError> {
+        if !letter_spacing.is_finite() {
+            return Err(EditorError::InvalidValue {
+                field: "text",
+                reason: "letter spacing must be finite".to_owned(),
+            });
+        }
+        self.update_selection_text("Set letter spacing", |payload| {
+            payload.letter_spacing = letter_spacing;
+        })
+    }
+
+    fn update_selection_text(
+        &mut self,
+        label: &'static str,
+        mutate: impl Fn(&mut TextPayload),
+    ) -> Result<(), EditorError> {
+        let ids = self.selected_top_ids();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.with_tx(label, None, |tx| {
+            for id in &ids {
+                if !tx.document().contains(*id) {
+                    continue;
+                }
+                let Some(node) = tx.document().get(*id) else {
+                    continue;
+                };
+                if !node.kind.supports_text() {
+                    return Err(DocumentError::UnsupportedForKind {
+                        node: *id,
+                        kind: node.kind,
+                        operation: "text",
+                    }
+                    .into());
+                }
+                let mut payload = node.text.as_deref().cloned().unwrap_or_default();
+                let before = payload.clone();
+                mutate(&mut payload);
+                if payload != before {
+                    tx.set_text(*id, payload)?;
+                }
             }
             Ok(((), None))
         })

@@ -76,6 +76,7 @@ fn rich_document() -> Document {
                 kind: PaintKind::Image(ImagePaint {
                     image_ref: "sha256:abc".into(),
                     scale_mode: ImageScaleMode::Fill,
+                    adjustments: Default::default(),
                 }),
                 opacity: 1.0,
                 visible: true,
@@ -1150,4 +1151,226 @@ fn graph_change_mismatch_is_rejected() {
     // Failed revert leaves the document unchanged.
     assert_eq!(doc.get(node).unwrap().name, "Other");
     doc.validate().unwrap();
+}
+
+#[test]
+fn move_page_reorders_pages_and_change_set_round_trips() {
+    let mut doc = Document::new(DocumentKind::Design);
+    let first = page_of(&doc);
+    let (second, _) = doc.create_page("Second").unwrap();
+    let (third, _) = doc.create_page("Third").unwrap();
+    assert_eq!(doc.pages(), &[first, second, third]);
+
+    let changes = doc.move_page(third, 0).unwrap();
+    assert_eq!(doc.pages(), &[third, first, second]);
+    assert!(
+        changes
+            .iter()
+            .any(|change| matches!(change, Change::PageReordered { page, .. } if *page == third))
+    );
+    doc.validate().unwrap();
+
+    doc.revert(&changes).unwrap();
+    assert_eq!(doc.pages(), &[first, second, third]);
+    doc.validate().unwrap();
+    doc.apply(&changes).unwrap();
+    assert_eq!(doc.pages(), &[third, first, second]);
+    doc.validate().unwrap();
+
+    assert!(doc.move_page(second, 2).unwrap().is_empty());
+    assert!(matches!(
+        doc.move_page(first, 3),
+        Err(DocumentError::InvalidChildIndex {
+            parent,
+            index: 3,
+            len: 3
+        }) if parent == first
+    ));
+    let frame = doc
+        .create_node(Some(first), NodeKind::Rectangle, "Rect")
+        .unwrap()
+        .0;
+    assert!(matches!(
+        doc.move_page(frame, 0),
+        Err(DocumentError::NotAPageRoot(id)) if id == frame
+    ));
+    assert_eq!(doc.pages(), &[third, first, second]);
+    doc.validate().unwrap();
+}
+
+#[test]
+fn clone_page_subtree_inserts_at_index_and_undo_removes_copy() {
+    let mut doc = Document::new(DocumentKind::Design);
+    let first = page_of(&doc);
+    let (second, _) = doc.create_page("Second").unwrap();
+    let (frame, _) = doc
+        .create_node(Some(first), NodeKind::Frame, "Frame")
+        .unwrap();
+    let (child, _) = doc
+        .create_node(Some(frame), NodeKind::Rectangle, "Child")
+        .unwrap();
+
+    let (copy, changes) = doc.clone_subtree(first, None, Some(1)).unwrap();
+    assert_ne!(copy, first);
+    assert_eq!(doc.pages(), &[first, copy, second]);
+    assert_eq!(doc.children(copy).unwrap().len(), 1);
+    let copied_frame = doc.children(copy).unwrap()[0];
+    assert_ne!(copied_frame, frame);
+    assert_eq!(doc.children(copied_frame).unwrap().len(), 1);
+    assert_ne!(doc.children(copied_frame).unwrap()[0], child);
+    doc.validate().unwrap();
+
+    doc.revert(&changes).unwrap();
+    assert_eq!(doc.pages(), &[first, second]);
+    assert!(!doc.contains(copy));
+    assert!(!doc.contains(copied_frame));
+    assert_eq!(doc.children(first).unwrap(), &[frame]);
+    doc.validate().unwrap();
+    doc.apply(&changes).unwrap();
+    assert_eq!(doc.pages(), &[first, copy, second]);
+    doc.validate().unwrap();
+
+    let (appended, _) = doc.clone_subtree(first, None, None).unwrap();
+    assert_eq!(doc.pages(), &[first, copy, second, appended]);
+    assert!(matches!(
+        doc.clone_subtree(first, None, Some(5)),
+        Err(DocumentError::InvalidChildIndex { .. })
+    ));
+}
+
+#[test]
+fn text_payload_rich_fields_validate_and_default_from_serde() {
+    let mut payload = TextPayload::with_content("Hello world");
+    payload.runs.push(TextRun {
+        start: 0,
+        end: 5,
+        font_family: Some(SmolStr::new("Inter")),
+        font_size: Some(24.0),
+        font_weight: Some(700),
+        italic: Some(true),
+        letter_spacing: Some(0.5),
+        line_height: Some(30.0),
+        color: Some(Color::from_rgb8(255, 0, 0)),
+        decoration: Some(TextDecoration::Underline),
+        letter_case: LetterCase::Uppercase,
+        baseline_shift: BaselineShift::Superscript,
+    });
+    payload.inline_objects.push(InlineObject {
+        offset: 5,
+        width: 20.0,
+        height: 16.0,
+        baseline: Some(12.0),
+        node_id: None,
+        asset_ref: Some(SmolStr::new("asset:badge")),
+    });
+    payload.list = Some(ListStyle {
+        kind: ListKind::Ordered,
+        indent: 18.0,
+        start: 2,
+    });
+    payload.on_path = Some(TextOnPath {
+        node_id: None,
+        path: vec![TextPathSegment::Linear {
+            from: Point::new(0.0, 0.0),
+            to: Point::new(100.0, 0.0),
+        }],
+        start_offset: 4.0,
+    });
+    assert!(payload.is_valid());
+
+    let json = serde_json::to_value(&payload).unwrap();
+    let roundtrip: TextPayload = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(roundtrip, payload);
+
+    let mut legacy = json;
+    let object = legacy.as_object_mut().unwrap();
+    object.remove("runs");
+    object.remove("inline_objects");
+    object.remove("list");
+    object.remove("on_path");
+    let deserialized: TextPayload = serde_json::from_value(legacy).unwrap();
+    assert!(deserialized.runs.is_empty());
+    assert!(deserialized.inline_objects.is_empty());
+    assert!(deserialized.list.is_none());
+    assert!(deserialized.on_path.is_none());
+
+    let mut invalid = TextPayload::with_content("Hello");
+    invalid.runs.push(TextRun {
+        start: 2,
+        end: 9,
+        ..TextRun::default()
+    });
+    assert!(!invalid.is_valid());
+    invalid.runs[0] = TextRun {
+        start: 0,
+        end: 4,
+        ..TextRun::default()
+    };
+    invalid.runs.push(TextRun {
+        start: 3,
+        end: 5,
+        ..TextRun::default()
+    });
+    assert!(!invalid.is_valid());
+    invalid.runs[0] = TextRun {
+        start: 0,
+        end: 5,
+        font_weight: Some(1200),
+        ..TextRun::default()
+    };
+    invalid.runs.truncate(1);
+    assert!(!invalid.is_valid());
+
+    let mut too_many = TextPayload::with_content("x".repeat(MAX_TEXT_RUNS + 1));
+    too_many.runs = (0..=MAX_TEXT_RUNS)
+        .map(|index| TextRun {
+            start: index,
+            end: index + 1,
+            ..TextRun::default()
+        })
+        .collect();
+    assert!(!too_many.is_valid());
+
+    let mut duplicate_object = TextPayload::with_content("abc");
+    for _ in 0..2 {
+        duplicate_object.inline_objects.push(InlineObject {
+            offset: 1,
+            width: 10.0,
+            height: 10.0,
+            baseline: None,
+            node_id: None,
+            asset_ref: None,
+        });
+    }
+    assert!(!duplicate_object.is_valid());
+
+    let mut invalid_list = TextPayload::with_content("abc");
+    invalid_list.list = Some(ListStyle {
+        kind: ListKind::Bullet,
+        indent: -4.0,
+        start: 1,
+    });
+    assert!(!invalid_list.is_valid());
+
+    let mut invalid_path = TextPayload::with_content("abc");
+    invalid_path.on_path = Some(TextOnPath {
+        node_id: None,
+        path: vec![TextPathSegment::Linear {
+            from: Point::new(f32::NAN, 0.0),
+            to: Point::new(1.0, 1.0),
+        }],
+        start_offset: 0.0,
+    });
+    assert!(!invalid_path.is_valid());
+
+    let mut doc = Document::new_named(DocumentKind::Design, "Rich text");
+    let page = doc.default_page().unwrap();
+    let mut tx = doc.transaction();
+    let text = tx.create_node(Some(page), NodeKind::Text, "Text").unwrap();
+    tx.set_text(text, payload).unwrap();
+    assert!(matches!(
+        tx.set_text(text, invalid),
+        Err(DocumentError::InvalidValue { .. })
+    ));
+    tx.commit().unwrap();
 }

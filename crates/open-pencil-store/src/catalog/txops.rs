@@ -11,12 +11,14 @@ use uuid::Uuid;
 use super::{
     DESIGNS_BY_NAME_TABLE, DESIGNS_BY_PROJECT_TABLE, DESIGNS_BY_UPDATED_TABLE, DESIGNS_TABLE,
     MAX_RECENTS, META_TABLE, PENDING_WRITES_TABLE, PROJECT_NAMES_TABLE, PROJECTS_TABLE,
-    RECENT_IDS_TABLE, RECENTS_SEQ_KEY, RECENTS_TABLE, SETTINGS_TABLE,
+    RECENT_IDS_TABLE, RECENTS_SEQ_KEY, RECENTS_TABLE, SETTINGS_TABLE, libraries,
 };
 use crate::error::StoreError;
 use crate::files::DocumentFiles;
 use crate::hash::{now_millis, random_uuid};
-use crate::model::{Design, DesignId, DesignKind, PendingWrite, Project, ProjectId, UnixMillis};
+use crate::model::{
+    Design, DesignId, DesignKind, ImportDesignSpec, PendingWrite, Project, ProjectId, UnixMillis,
+};
 
 const EMPTY: &[u8] = &[];
 const ID_LEN: usize = 16;
@@ -141,7 +143,7 @@ pub(crate) fn decode_updated_key(key: &[u8]) -> Option<(UnixMillis, Uuid)> {
     Some((updated_at, id))
 }
 
-fn unique_uuid(
+pub(crate) fn unique_uuid(
     tx: &WriteTransaction,
     table: TableDefinition<&[u8], &[u8]>,
 ) -> Result<Uuid, StoreError> {
@@ -408,6 +410,7 @@ pub(crate) fn delete_design_in(
     };
     remove_design_indexes(tx, &design)?;
     remove_recent_for_design(tx, id)?;
+    libraries::remove_libraries_for_design(tx, id)?;
     {
         let mut pending = tx.open_table(PENDING_WRITES_TABLE)?;
         pending.remove(id.as_bytes().as_slice())?;
@@ -596,6 +599,111 @@ pub(crate) fn remove_pending_write(
     let mut table = tx.open_table(PENDING_WRITES_TABLE)?;
     table.remove(design_id.as_bytes().as_slice())?;
     Ok(())
+}
+
+pub(crate) fn clear_recents(tx: &WriteTransaction) -> Result<(), StoreError> {
+    let recent_keys: Vec<Vec<u8>> = {
+        let recents = tx.open_table(RECENTS_TABLE)?;
+        let mut keys = Vec::new();
+        for entry in recents.iter()? {
+            let (key, _) = entry?;
+            keys.push(key.value().to_vec());
+        }
+        keys
+    };
+    {
+        let mut recents = tx.open_table(RECENTS_TABLE)?;
+        for key in recent_keys {
+            recents.remove(key.as_slice())?;
+        }
+    }
+    let id_keys: Vec<Vec<u8>> = {
+        let ids = tx.open_table(RECENT_IDS_TABLE)?;
+        let mut keys = Vec::new();
+        for entry in ids.iter()? {
+            let (key, _) = entry?;
+            keys.push(key.value().to_vec());
+        }
+        keys
+    };
+    {
+        let mut ids = tx.open_table(RECENT_IDS_TABLE)?;
+        for key in id_keys {
+            ids.remove(key.as_slice())?;
+        }
+    }
+    let mut meta = tx.open_table(META_TABLE)?;
+    meta.remove(RECENTS_SEQ_KEY)?;
+    Ok(())
+}
+
+pub(crate) fn import_project(
+    tx: &WriteTransaction,
+    requested_id: Option<ProjectId>,
+    name: &str,
+    metadata: Value,
+    created_at: UnixMillis,
+    updated_at: UnixMillis,
+) -> Result<(Project, bool), StoreError> {
+    let name = validate_name(name)?;
+    let (id, remapped) = match requested_id {
+        Some(id) => {
+            if read_project(tx, id)?.is_none() {
+                (id, false)
+            } else {
+                (unique_uuid(tx, PROJECTS_TABLE)?, true)
+            }
+        }
+        None => (unique_uuid(tx, PROJECTS_TABLE)?, false),
+    };
+    let project = Project {
+        id,
+        name,
+        created_at,
+        updated_at,
+        metadata,
+    };
+    write_project(tx, &project)?;
+    insert_project_index(tx, &project)?;
+    Ok((project, remapped))
+}
+
+pub(crate) fn import_design(
+    tx: &WriteTransaction,
+    spec: &ImportDesignSpec<'_>,
+) -> Result<(Design, bool), StoreError> {
+    let name = validate_name(spec.name)?;
+    if read_project(tx, spec.project_id)?.is_none() {
+        return Err(StoreError::ProjectNotFound(spec.project_id));
+    }
+    let (id, remapped) = match spec.requested_id {
+        Some(id) => {
+            if read_design(tx, id)?.is_none() {
+                (id, false)
+            } else {
+                (unique_uuid(tx, DESIGNS_TABLE)?, true)
+            }
+        }
+        None => (unique_uuid(tx, DESIGNS_TABLE)?, false),
+    };
+    let design = Design {
+        id,
+        project_id: spec.project_id,
+        name,
+        kind: spec.kind,
+        file_path: DocumentFiles::design_relative_path(spec.project_id, id, spec.kind),
+        thumbnail: None,
+        size: 0,
+        content_hash: None,
+        created_at: spec.created_at,
+        updated_at: spec.updated_at,
+        last_opened_at: spec.last_opened_at,
+        file_mtime: None,
+        version: 0,
+    };
+    write_design(tx, &design)?;
+    insert_design_indexes(tx, &design)?;
+    Ok((design, remapped))
 }
 
 pub(crate) fn set_setting(

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=OpenPencil
+Comment=Open-source design editor
+Exec=open-pencil-desktop %U
+TryExec=open-pencil-desktop
+Icon=open-pencil
+Terminal=false
+Categories=Graphics;VectorGraphics;
+StartupWMClass=open-pencil-desktop
+MimeType=application/x-figma;application/x-pencil-pen;application/x-sketch;application/x-figjam;application/x-figma-slides;application/vnd.jgraph.mxfile;

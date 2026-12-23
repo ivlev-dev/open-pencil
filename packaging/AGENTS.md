@@ -1,6 +1,8 @@
 # Packaging
 
-Store and package-manager definitions for the desktop app, one folder per channel. Each repackages a release artifact that `.github/workflows/build.yml` builds; code that fills in versions or publishes a channel lives in `tools/release/release-packages/src/<channel>/`, beside `native/`.
+Store and package-manager definitions for the released desktop app, one folder per channel. Each channel repackages a release artifact that `.github/workflows/build.yml` builds; code that fills in versions or publishes a channel lives in `tools/release/release-packages/src/<channel>/`, beside `native/`.
+
+- `rust/` holds draft packaging templates and scripts for the Rust + Slint rewrite app (`open-pencil-desktop` and the `open-pencil` CLI): Linux tar.gz/deb, macOS app/zip/dmg, Windows zip/NSIS. It is not yet wired into `build.yml`, signed, or published; `packaging/rust/README.md` owns its build commands and limitations.
 
 - Store text, links, and categories come from the AppStream metainfo in `desktop/linux/net.dannote.open-pencil.metainfo.xml`, which the `.deb`, `.rpm`, and AppImage install; a channel reads it from the artifact rather than repeating it (`packaging/snap/snapcraft.yaml`, `parse-info`).
 - A channel takes its version from the artifact it repackages, never from a second manifest, so a release cannot ship mismatched versions (`dpkg-deb -f` in `packaging/snap/snapcraft.yaml`).

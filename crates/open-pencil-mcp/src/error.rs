@@ -19,6 +19,9 @@ pub enum McpError {
     /// JSON serialization failed.
     #[error("serialization failed: {0}")]
     Serialization(String),
+    /// The `HTTP` transport failed.
+    #[error("HTTP transport error: {0}")]
+    Http(String),
     /// A tool or context operation failed.
     #[error(transparent)]
     Tool(#[from] ToolError),

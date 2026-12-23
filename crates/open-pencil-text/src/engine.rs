@@ -7,13 +7,22 @@ use std::sync::Arc;
 
 use parley::{
     Alignment, AlignmentOptions, FontFamily, FontFamilyName, FontStyle, FontWeight, GenericFamily,
-    LineHeight as ParleyLineHeight, PositionedLayoutItem, StyleProperty,
+    InlineBox as ParleyInlineBox, LineHeight as ParleyLineHeight, PositionedLayoutItem,
+    StyleProperty, VerticalAlign as ParleyVerticalAlign,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::cache::{CacheStats, LayoutCache};
+use crate::display::DisplayText;
 use crate::error::TextError;
 use crate::layout::{
-    FontResource, GlyphCluster, GlyphRun, PositionedGlyph, TextLayout, TextLine, TextMetrics,
+    FontResource, GlyphCluster, GlyphRun, InlineObjectPlacement, PositionedGlyph, TextLayout,
+    TextLine, TextMetrics,
+};
+use crate::path::{FlattenedPath, TextPathSegment, TextPathSpec};
+use crate::rich::{
+    BaselineShift, LetterCase, ListKind, ListSpec, RichTextOptions, StyleRun, TextColor,
+    TextDecoration,
 };
 use crate::style::{LineHeight, OverflowWrap, TextAlign, TextStyle, WordBreak};
 
@@ -67,7 +76,61 @@ pub(crate) struct LayoutKey {
     overflow_wrap: OverflowWrap,
     underline: bool,
     strikethrough: bool,
+    max_lines: Option<usize>,
+    ellipsis: bool,
+    rich: RichLayoutKey,
     font_generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RichLayoutKey {
+    runs: Vec<RunKey>,
+    inline_objects: Vec<InlineObjectKey>,
+    list: Option<ListKey>,
+    on_path: Option<PathKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct RunKey {
+    start: usize,
+    end: usize,
+    family: Option<String>,
+    size: Option<u32>,
+    weight: Option<u16>,
+    italic: Option<bool>,
+    letter_spacing: Option<u32>,
+    line_height: Option<(u8, u32)>,
+    color: Option<[u32; 4]>,
+    decoration: Option<u8>,
+    letter_case: u8,
+    baseline_shift: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct InlineObjectKey {
+    offset: usize,
+    width: u32,
+    height: u32,
+    baseline: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ListKey {
+    kind: u8,
+    indent: u32,
+    start: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PathKey {
+    start_offset: u32,
+    segments: Vec<PathSegmentKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum PathSegmentKey {
+    Linear([u32; 4]),
+    Cubic([u32; 8]),
 }
 
 impl Hash for LayoutKey {
@@ -90,12 +153,21 @@ impl Hash for LayoutKey {
         self.overflow_wrap.hash(state);
         self.underline.hash(state);
         self.strikethrough.hash(state);
+        self.max_lines.hash(state);
+        self.ellipsis.hash(state);
+        self.rich.hash(state);
         self.font_generation.hash(state);
     }
 }
 
 impl LayoutKey {
-    fn new(text: &str, style: &TextStyle, max_width: Option<f32>, font_generation: u64) -> Self {
+    fn new(
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        rich: &RichLayoutKey,
+        font_generation: u64,
+    ) -> Self {
         let (line_height_kind, line_height_value) = match style.line_height {
             LineHeight::Normal => (0, 0),
             LineHeight::Multiple(value) => (1, f32_bits(value)),
@@ -128,8 +200,139 @@ impl LayoutKey {
             overflow_wrap: style.overflow_wrap,
             underline: style.underline,
             strikethrough: style.strikethrough,
+            max_lines: style.max_lines,
+            ellipsis: style.ellipsis,
+            rich: rich.clone(),
             font_generation,
         }
+    }
+}
+
+impl RichLayoutKey {
+    fn new(options: &RichTextOptions) -> Self {
+        let mut runs: Vec<&StyleRun> = options.runs.iter().collect();
+        runs.sort_by_key(|run| run.range.start);
+        Self {
+            runs: runs
+                .into_iter()
+                .map(|run| RunKey {
+                    start: run.range.start,
+                    end: run.range.end,
+                    family: run.family.clone(),
+                    size: run.size.map(f32_bits),
+                    weight: run.weight,
+                    italic: run.italic,
+                    letter_spacing: run.letter_spacing.map(f32_bits),
+                    line_height: run.line_height.map(line_height_bits),
+                    color: run.color.map(color_bits),
+                    decoration: run.decoration.map(decoration_code),
+                    letter_case: letter_case_code(run.letter_case),
+                    baseline_shift: baseline_shift_code(run.baseline_shift),
+                })
+                .collect(),
+            inline_objects: options
+                .inline_objects
+                .iter()
+                .map(|object| InlineObjectKey {
+                    offset: object.offset,
+                    width: f32_bits(object.width),
+                    height: f32_bits(object.height),
+                    baseline: object.baseline.map(f32_bits),
+                })
+                .collect(),
+            list: options.list.map(|list| ListKey {
+                kind: match list.kind {
+                    ListKind::Bullet => 0,
+                    ListKind::Ordered => 1,
+                },
+                indent: f32_bits(list.indent),
+                start: list.start,
+            }),
+            on_path: options.on_path.as_ref().map(|path| PathKey {
+                start_offset: f32_bits(path.start_offset),
+                segments: path
+                    .segments
+                    .iter()
+                    .map(|segment| match *segment {
+                        TextPathSegment::Linear { from, to } => {
+                            PathSegmentKey::Linear(point_bits(from.x, from.y, to.x, to.y))
+                        }
+                        TextPathSegment::Cubic { from, c1, c2, to } => {
+                            PathSegmentKey::Cubic(cubic_bits(from, c1, c2, to))
+                        }
+                    })
+                    .collect(),
+            }),
+        }
+    }
+}
+
+fn point_bits(from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> [u32; 4] {
+    [
+        f32_bits(from_x),
+        f32_bits(from_y),
+        f32_bits(to_x),
+        f32_bits(to_y),
+    ]
+}
+
+fn cubic_bits(
+    from: crate::path::PathPoint,
+    c1: crate::path::PathPoint,
+    c2: crate::path::PathPoint,
+    to: crate::path::PathPoint,
+) -> [u32; 8] {
+    [
+        f32_bits(from.x),
+        f32_bits(from.y),
+        f32_bits(c1.x),
+        f32_bits(c1.y),
+        f32_bits(c2.x),
+        f32_bits(c2.y),
+        f32_bits(to.x),
+        f32_bits(to.y),
+    ]
+}
+
+fn line_height_bits(line_height: LineHeight) -> (u8, u32) {
+    match line_height {
+        LineHeight::Normal => (0, 0),
+        LineHeight::Multiple(value) => (1, f32_bits(value)),
+        LineHeight::Pixels(value) => (2, f32_bits(value)),
+    }
+}
+
+fn color_bits(color: TextColor) -> [u32; 4] {
+    [
+        f32_bits(color.r),
+        f32_bits(color.g),
+        f32_bits(color.b),
+        f32_bits(color.a),
+    ]
+}
+
+fn decoration_code(decoration: TextDecoration) -> u8 {
+    match decoration {
+        TextDecoration::None => 0,
+        TextDecoration::Underline => 1,
+        TextDecoration::Strikethrough => 2,
+    }
+}
+
+fn letter_case_code(case: LetterCase) -> u8 {
+    match case {
+        LetterCase::None => 0,
+        LetterCase::Uppercase => 1,
+        LetterCase::Lowercase => 2,
+        LetterCase::Title => 3,
+    }
+}
+
+fn baseline_shift_code(shift: BaselineShift) -> u8 {
+    match shift {
+        BaselineShift::None => 0,
+        BaselineShift::Superscript => 1,
+        BaselineShift::Subscript => 2,
     }
 }
 
@@ -140,7 +343,7 @@ impl LayoutKey {
 /// mutable state.
 pub struct TextEngine {
     font_cx: parley::FontContext,
-    layout_cx: parley::LayoutContext<[u8; 4]>,
+    layout_cx: parley::LayoutContext<Option<TextColor>>,
     cache: LayoutCache,
     font_generation: u64,
     fallback_families: Vec<String>,
@@ -207,8 +410,8 @@ impl TextEngine {
 
     /// Registers all font faces contained in the supplied bytes.
     ///
-    /// Returns the families that received faces. Bumps [`Self::font_generation`] and clears the
-    /// layout cache on success.
+    /// WOFF and WOFF2 data is decoded before registration. Returns the families that received
+    /// faces. Bumps [`Self::font_generation`] and clears the layout cache on success.
     pub fn register_font_bytes(
         &mut self,
         data: impl AsRef<[u8]>,
@@ -218,6 +421,66 @@ impl TextEngine {
         if bytes.is_empty() {
             return Err(TextError::NoFontsInData);
         }
+        let decoded = if crate::web::is_web_font(bytes) {
+            Some(
+                crate::web::decode_font_data(bytes, &crate::web::FontDataLimits::default())?
+                    .into_bytes(),
+            )
+        } else {
+            None
+        };
+        let bytes = match decoded.as_deref() {
+            Some(decoded) => decoded,
+            None => bytes,
+        };
+        self.register_prepared_bytes(bytes, registration)
+    }
+
+    /// Loads and registers font bytes, including WOFF and WOFF2 data.
+    pub fn load_font_bytes(
+        &mut self,
+        data: impl AsRef<[u8]>,
+        registration: Option<&FontRegistration>,
+    ) -> Result<Vec<RegisteredFamily>, TextError> {
+        self.register_font_bytes(data, registration)
+    }
+
+    /// Decodes and registers a web font under an explicit family name.
+    ///
+    /// When container decoding fails, raw font bytes are tried as a fallback before returning the
+    /// decoding error.
+    pub fn register_web_font(
+        &mut self,
+        family: impl Into<String>,
+        data: impl AsRef<[u8]>,
+    ) -> Result<Vec<RegisteredFamily>, TextError> {
+        let family = family.into();
+        if family.trim().is_empty() {
+            return Err(TextError::InvalidFont("web font family must not be empty"));
+        }
+        let data = data.as_ref();
+        let registration = FontRegistration {
+            family_name: Some(family),
+            ..FontRegistration::default()
+        };
+        let limits = crate::web::FontDataLimits::default();
+        match crate::web::decode_font_data(data, &limits) {
+            Ok(decoded) => self.register_prepared_bytes(decoded.bytes(), Some(&registration)),
+            Err(error @ TextError::InvalidFont(_)) => {
+                match self.register_prepared_bytes(data, Some(&registration)) {
+                    Ok(families) => Ok(families),
+                    Err(_) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn register_prepared_bytes(
+        &mut self,
+        bytes: &[u8],
+        registration: Option<&FontRegistration>,
+    ) -> Result<Vec<RegisteredFamily>, TextError> {
         let override_weight = registration
             .and_then(|registration| registration.weight)
             .map(|weight| FontWeight::new(f32::from(weight)));
@@ -313,13 +576,26 @@ impl TextEngine {
         style: &TextStyle,
         max_width: Option<f32>,
     ) -> Result<Arc<TextLayout>, TextError> {
+        self.layout_rich(text, style, max_width, &RichTextOptions::default())
+    }
+
+    /// Shapes a paragraph with styled runs, inline objects, list formatting, or a baseline path.
+    pub fn layout_rich(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        options: &RichTextOptions,
+    ) -> Result<Arc<TextLayout>, TextError> {
         style.validate(max_width)?;
+        options.validate(text)?;
         let max_width = max_width.or(style.max_width).map(normalize_zero);
-        let key = LayoutKey::new(text, style, max_width, self.font_generation);
+        let rich_key = RichLayoutKey::new(options);
+        let key = LayoutKey::new(text, style, max_width, &rich_key, self.font_generation);
         if let Some(layout) = self.cache.get(&key) {
             return Ok(layout);
         }
-        let layout = self.shape(text, style, max_width);
+        let layout = self.shape(text, style, max_width, options);
         let weight = layout.cache_weight();
         let layout = Arc::new(layout);
         self.cache.insert(key, Arc::clone(&layout), weight);
@@ -374,14 +650,200 @@ impl TextEngine {
         }
     }
 
-    fn shape(&mut self, text: &str, style: &TextStyle, max_width: Option<f32>) -> TextLayout {
+    fn shape(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        options: &RichTextOptions,
+    ) -> TextLayout {
+        if let Some(path) = &options.on_path
+            && let Some(flattened) = FlattenedPath::from_segments(&path.segments)
+        {
+            let mut base_options = options.clone();
+            base_options.on_path = None;
+            let base = self.shape(text, style, None, &base_options);
+            return shape_along_path(base, &flattened, path);
+        }
+        if let Some(list) = options.list {
+            return self.shape_list(text, style, max_width, options, list);
+        }
+        let raw = self.shape_raw(text, style, max_width, options);
+        let Some(max_lines) = style.max_lines else {
+            return raw;
+        };
+        if max_lines == 0 {
+            return TextLayout::new(Arc::from(text), 0.0, 0.0, 0.0, None, raw.is_rtl, Vec::new());
+        }
+        if raw.lines.len() <= max_lines {
+            return raw;
+        }
+        if !style.ellipsis {
+            return truncate_layout_lines(raw, max_lines);
+        }
+        self.shape_with_ellipsis(text, style, max_width, options, &raw, max_lines)
+    }
+
+    fn shape_with_ellipsis(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        options: &RichTextOptions,
+        raw: &TextLayout,
+        max_lines: usize,
+    ) -> TextLayout {
+        let Some(last_line) = raw.lines.get(max_lines.saturating_sub(1)) else {
+            return truncate_layout_lines(raw.clone(), max_lines);
+        };
+        let line_start = clamp_boundary(text, last_line.range.start);
+        let line_end = trim_trailing_line_breaks(text, clamp_boundary(text, last_line.range.end))
+            .max(line_start);
+        let line_text = &text[line_start..line_end];
+        let prefix = &text[..line_start];
+        let mut offsets = vec![0usize];
+        for (offset, grapheme) in line_text.grapheme_indices(true) {
+            offsets.push(offset + grapheme.len());
+        }
+        let mut low = 0usize;
+        let mut high = offsets.len();
+        let mut best: Option<TextLayout> = None;
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let display = build_ellipsis_text(prefix, line_text, offsets[mid]);
+            let trimmed = options_for_display(options, display.len());
+            let shaped = self.shape_raw(&display, style, max_width, &trimmed);
+            if ellipsis_fits(&shaped, max_lines, max_width) {
+                best = Some(shaped);
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        if let Some(layout) = best {
+            return layout;
+        }
+        let display = build_ellipsis_text(prefix, line_text, 0);
+        let trimmed = options_for_display(options, display.len());
+        let mut shaped = self.shape_raw(&display, style, max_width, &trimmed);
+        if shaped.lines.len() > max_lines {
+            shaped = truncate_layout_lines(shaped, max_lines);
+        }
+        shaped
+    }
+
+    fn shape_list(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        options: &RichTextOptions,
+        list: ListSpec,
+    ) -> TextLayout {
+        let mut inner = options.clone();
+        inner.list = None;
+        let paragraph_count = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let markers: Vec<String> = (0..paragraph_count)
+            .map(|index| match list.kind {
+                ListKind::Bullet => String::from("• "),
+                ListKind::Ordered => {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "paragraph counts are bounded by the text length"
+                    )]
+                    let number = list.start.saturating_add(index as u32);
+                    format!("{number}. ")
+                }
+            })
+            .collect();
+        let empty_options = RichTextOptions::default();
+        let mut marker_layouts = Vec::with_capacity(markers.len());
+        let mut max_marker_width = 0.0_f32;
+        for marker in &markers {
+            let marker_layout = self.shape_raw(marker, style, None, &empty_options);
+            max_marker_width = max_marker_width.max(marker_layout.width);
+            marker_layouts.push(marker_layout);
+        }
+        let offset_x = list.indent + max_marker_width;
+        let text_width = max_width.map(|width| (width - offset_x).max(0.0));
+        let mut layout = self.shape(text, style, text_width, &inner);
+        if layout.lines.is_empty() {
+            return layout;
+        }
+        for line_index in 0..layout.lines.len() {
+            let line_range_start = layout.lines[line_index].range.start.min(text.len());
+            let paragraph_index = text[..line_range_start]
+                .bytes()
+                .filter(|byte| *byte == b'\n')
+                .count();
+            let paragraph_start = paragraph_start_offset(text, paragraph_index);
+            let line = &mut layout.lines[line_index];
+            line.x += offset_x;
+            for cluster in &mut line.clusters {
+                cluster.x += offset_x;
+            }
+            for object in &mut line.inline_objects {
+                object.x += offset_x;
+            }
+            for run in &mut line.runs {
+                run.x += offset_x;
+                for glyph in &mut run.glyphs {
+                    glyph.x += offset_x;
+                }
+            }
+            line.width += offset_x;
+            if line_range_start == paragraph_start
+                && let Some(marker_layout) = marker_layouts.get(paragraph_index)
+            {
+                let marker_baseline = marker_layout.first_baseline.unwrap_or(0.0);
+                let baseline_delta = line.baseline - marker_baseline;
+                let mut marker_runs = Vec::new();
+                for run in marker_layout.glyph_runs() {
+                    if run.glyphs.is_empty() {
+                        continue;
+                    }
+                    let mut run = run.clone();
+                    run.range = 0..0;
+                    run.x += list.indent;
+                    run.y = line.baseline;
+                    for glyph in &mut run.glyphs {
+                        glyph.x += list.indent;
+                        glyph.y += baseline_delta;
+                    }
+                    marker_runs.push(run);
+                }
+                marker_runs.append(&mut line.runs);
+                line.runs = marker_runs;
+            }
+        }
+        layout.width = layout
+            .lines
+            .iter()
+            .map(|line| line.width)
+            .fold(0.0_f32, f32::max);
+        layout.full_width = layout
+            .lines
+            .iter()
+            .map(|line| line.width + line.hanging_advance)
+            .fold(0.0_f32, f32::max);
+        layout
+    }
+
+    fn shape_raw(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: Option<f32>,
+        options: &RichTextOptions,
+    ) -> TextLayout {
         let Self {
             font_cx,
             layout_cx,
             fallback_families,
             ..
         } = self;
-        let mut builder = layout_cx.ranged_builder(font_cx, text, 1.0, false);
+        let display = DisplayText::build(text, options);
+        let mut builder = layout_cx.ranged_builder(font_cx, &display.text, 1.0, false);
         builder.push_default(StyleProperty::FontFamily(build_font_family(
             style,
             fallback_families,
@@ -406,6 +868,7 @@ impl TextEngine {
         )));
         builder.push_default(StyleProperty::Underline(style.underline));
         builder.push_default(StyleProperty::Strikethrough(style.strikethrough));
+        builder.push_default(StyleProperty::Brush(None::<TextColor>));
         if !style.features.is_empty() {
             let features: Vec<parley::FontFeature> = style
                 .features
@@ -436,7 +899,103 @@ impl TextEngine {
                 Cow::Owned(variations),
             )));
         }
-        let mut layout = builder.build(text);
+        for (index, object) in options.inline_objects.iter().enumerate() {
+            let Some(position) = display.object_position(index) else {
+                continue;
+            };
+            builder.push_inline_box(ParleyInlineBox {
+                id: index as u64,
+                index: position,
+                width: object.width,
+                height: object.height,
+                baseline: Some(object.baseline.unwrap_or(object.height)),
+                vertical_align: ParleyVerticalAlign::BASELINE,
+            });
+        }
+        let mut sorted_runs: Vec<&StyleRun> = options.runs.iter().collect();
+        sorted_runs.sort_by_key(|run| run.range.start);
+        for run in sorted_runs {
+            let (Some(start), Some(end)) = (
+                display.source_to_display(run.range.start),
+                display.source_to_display(run.range.end),
+            ) else {
+                continue;
+            };
+            if start >= end {
+                continue;
+            }
+            let range = start..end;
+            if let Some(family) = &run.family {
+                builder.push(
+                    StyleProperty::FontFamily(build_font_family_with_primary(
+                        family,
+                        style,
+                        fallback_families,
+                    )),
+                    range.clone(),
+                );
+            }
+            if let Some(size) = run.size {
+                builder.push(StyleProperty::FontSize(size), range.clone());
+            }
+            if let Some(weight) = run.weight {
+                builder.push(
+                    StyleProperty::FontWeight(FontWeight::new(f32::from(weight))),
+                    range.clone(),
+                );
+            }
+            if let Some(italic) = run.italic {
+                builder.push(
+                    StyleProperty::FontStyle(if italic {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    }),
+                    range.clone(),
+                );
+            }
+            if let Some(letter_spacing) = run.letter_spacing {
+                builder.push(StyleProperty::LetterSpacing(letter_spacing), range.clone());
+            }
+            if let Some(line_height) = run.line_height {
+                builder.push(
+                    StyleProperty::LineHeight(map_line_height(line_height)),
+                    range.clone(),
+                );
+            }
+            if let Some(color) = run.color {
+                builder.push(StyleProperty::Brush(Some(color)), range.clone());
+            }
+            if let Some(decoration) = run.decoration {
+                builder.push(
+                    StyleProperty::Underline(matches!(decoration, TextDecoration::Underline)),
+                    range.clone(),
+                );
+                builder.push(
+                    StyleProperty::Strikethrough(matches!(
+                        decoration,
+                        TextDecoration::Strikethrough
+                    )),
+                    range.clone(),
+                );
+            }
+            match run.baseline_shift {
+                BaselineShift::None => {}
+                BaselineShift::Superscript => {
+                    builder.push(
+                        StyleProperty::VerticalAlign(ParleyVerticalAlign::SUPER),
+                        range,
+                    );
+                }
+                BaselineShift::Subscript => {
+                    builder.push(
+                        StyleProperty::VerticalAlign(ParleyVerticalAlign::SUB),
+                        range,
+                    );
+                }
+            }
+        }
+        let mut layout = builder.build(&display.text);
         layout.set_alignment(map_alignment(style.text_align), AlignmentOptions::default());
         layout.break_all_lines(max_width);
 
@@ -444,40 +1003,63 @@ impl TextEngine {
         for line in layout.lines() {
             let metrics = *line.metrics();
             let mut runs = Vec::new();
+            let mut inline_objects = Vec::new();
             for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                    continue;
-                };
-                let run = glyph_run.run();
-                let synthesis = run.synthesis();
-                let style_ref = glyph_run.style();
-                let glyphs: Vec<PositionedGlyph> = glyph_run
-                    .positioned_glyphs()
-                    .map(|glyph| PositionedGlyph {
-                        glyph_id: glyph.id,
-                        x: glyph.x,
-                        y: glyph.y,
-                        advance: glyph.advance,
-                    })
-                    .collect();
-                runs.push(GlyphRun {
-                    range: run.text_range(),
-                    font: FontResource::from_parley(run.font().clone()),
-                    font_size: run.font_size(),
-                    x: glyph_run.offset(),
-                    y: glyph_run.baseline(),
-                    advance: glyph_run.advance(),
-                    synthetic_bold: synthesis.embolden(),
-                    synthetic_skew_degrees: synthesis.skew(),
-                    normalized_coords: run
-                        .normalized_coords()
-                        .iter()
-                        .map(|coord| coord.to_bits())
-                        .collect(),
-                    underline: style_ref.underline.is_some(),
-                    strikethrough: style_ref.strikethrough.is_some(),
-                    glyphs,
-                });
+                match item {
+                    PositionedLayoutItem::GlyphRun(glyph_run) => {
+                        let run = glyph_run.run();
+                        let synthesis = run.synthesis();
+                        let style_ref = glyph_run.style();
+                        let glyphs: Vec<PositionedGlyph> = glyph_run
+                            .positioned_glyphs()
+                            .map(|glyph| PositionedGlyph {
+                                glyph_id: glyph.id,
+                                x: glyph.x,
+                                y: glyph.y,
+                                advance: glyph.advance,
+                                rotation_degrees: 0.0,
+                            })
+                            .collect();
+                        runs.push(GlyphRun {
+                            range: display.source_range(run.text_range()),
+                            font: FontResource::from_parley(run.font().clone()),
+                            font_size: run.font_size(),
+                            x: glyph_run.offset(),
+                            y: glyph_run.baseline(),
+                            advance: glyph_run.advance(),
+                            synthetic_bold: synthesis.embolden(),
+                            synthetic_skew_degrees: synthesis.skew(),
+                            normalized_coords: run
+                                .normalized_coords()
+                                .iter()
+                                .map(|coord| coord.to_bits())
+                                .collect(),
+                            underline: style_ref.underline.is_some(),
+                            strikethrough: style_ref.strikethrough.is_some(),
+                            color: style_ref.brush,
+                            glyphs,
+                        });
+                    }
+                    PositionedLayoutItem::InlineBox(inline_box) => {
+                        let Ok(index) = usize::try_from(inline_box.id) else {
+                            continue;
+                        };
+                        if let Some(object) = options.inline_objects.get(index) {
+                            let range = display.object_range(index);
+                            let offset = range.map_or(object.offset, |range| range.start);
+                            let end = range.map_or(object.offset, |range| range.end);
+                            inline_objects.push(InlineObjectPlacement {
+                                index,
+                                offset,
+                                end,
+                                x: inline_box.x,
+                                y: inline_box.y,
+                                width: inline_box.width,
+                                height: inline_box.height,
+                            });
+                        }
+                    }
+                }
             }
             let mut clusters = Vec::new();
             let mut run_x = metrics.offset + metrics.inline_min_coord;
@@ -486,11 +1068,14 @@ impl TextEngine {
                 let rtl = run.is_rtl();
                 for cluster in run.visual_clusters() {
                     let advance = cluster.advance();
+                    let display_range = cluster.text_range();
+                    let range = display.source_range(display_range.clone());
                     clusters.push(GlyphCluster {
-                        range: cluster.text_range(),
+                        range,
                         x: cluster_x,
                         advance,
                         rtl,
+                        inline_object: display.object_at_display_start(display_range.start),
                     });
                     cluster_x += advance;
                 }
@@ -498,7 +1083,7 @@ impl TextEngine {
             }
             let height = metrics.block_max_coord - metrics.block_min_coord;
             lines.push(TextLine {
-                range: line.text_range(),
+                range: display.source_range(line.text_range()),
                 x: metrics.offset + metrics.inline_min_coord,
                 y: metrics.block_min_coord,
                 width: (metrics.advance - metrics.hanging_advance).max(0.0),
@@ -510,6 +1095,7 @@ impl TextEngine {
                 hanging_advance: metrics.hanging_advance,
                 clusters,
                 runs,
+                inline_objects,
             });
         }
 
@@ -525,6 +1111,156 @@ impl TextEngine {
     }
 }
 
+fn shape_along_path(
+    mut layout: TextLayout,
+    path: &FlattenedPath,
+    spec: &TextPathSpec,
+) -> TextLayout {
+    let total = path.total_length();
+    if total <= 0.0 || layout.lines.is_empty() {
+        return layout;
+    }
+    layout.lines.truncate(1);
+    let start = spec.start_offset.max(0.0);
+    let Some(line) = layout.lines.first_mut() else {
+        return layout;
+    };
+    let base_x = line.x;
+    let mut last_distance = start;
+    for run in &mut line.runs {
+        let mut placed = Vec::with_capacity(run.glyphs.len());
+        let mut advance = 0.0_f32;
+        for mut glyph in std::mem::take(&mut run.glyphs) {
+            let progress = glyph.x - base_x;
+            let distance = start + progress;
+            if distance < 0.0 || distance + glyph.advance > total + 0.01 {
+                continue;
+            }
+            let Some(position) = path.sample(distance) else {
+                continue;
+            };
+            let Some(tangent) = path.sample(distance + glyph.advance * 0.5) else {
+                continue;
+            };
+            glyph.x = position.point.x;
+            glyph.y = position.point.y;
+            glyph.rotation_degrees = tangent.angle_degrees;
+            last_distance = last_distance.max(distance + glyph.advance);
+            advance += glyph.advance;
+            placed.push(glyph);
+        }
+        run.x = placed.first().map_or(0.0, |glyph| glyph.x);
+        run.y = placed.first().map_or(line.baseline, |glyph| glyph.y);
+        run.advance = advance;
+        run.glyphs = placed;
+    }
+    line.width = (last_distance - start).max(0.0);
+    line.x = path.sample(start).map_or(0.0, |sample| sample.point.x);
+    let width = line.width;
+    let height = line.height;
+    let baseline = line.baseline;
+    layout.width = width;
+    layout.full_width = width;
+    layout.height = height;
+    layout.first_baseline = Some(baseline);
+    layout
+}
+
+fn options_for_display(options: &RichTextOptions, display_len: usize) -> RichTextOptions {
+    let mut trimmed = options.clone();
+    trimmed.runs = options
+        .runs
+        .iter()
+        .filter_map(|run| {
+            if run.range.start >= display_len {
+                return None;
+            }
+            let mut run = run.clone();
+            run.range.end = run.range.end.min(display_len);
+            (run.range.start < run.range.end).then_some(run)
+        })
+        .collect();
+    trimmed.inline_objects = options
+        .inline_objects
+        .iter()
+        .copied()
+        .filter(|object| object.offset <= display_len)
+        .collect();
+    trimmed.on_path = None;
+    trimmed
+}
+
+fn paragraph_start_offset(text: &str, paragraph_index: usize) -> usize {
+    let mut offset = 0usize;
+    for _ in 0..paragraph_index {
+        let Some(position) = text[offset..].find('\n') else {
+            break;
+        };
+        offset += position + 1;
+    }
+    offset
+}
+
+fn truncate_layout_lines(mut layout: TextLayout, max_lines: usize) -> TextLayout {
+    layout.lines.truncate(max_lines);
+    let top = layout.lines.first().map_or(0.0, |line| line.y);
+    let bottom = layout.lines.last().map_or(top, |line| line.y + line.height);
+    layout.height = (bottom - top).max(0.0);
+    layout.width = layout
+        .lines
+        .iter()
+        .map(|line| line.width)
+        .fold(0.0_f32, f32::max);
+    layout.full_width = layout
+        .lines
+        .iter()
+        .map(|line| line.width + line.hanging_advance)
+        .fold(0.0_f32, f32::max);
+    layout.first_baseline = layout.lines.first().map(|line| line.baseline);
+    layout
+}
+
+fn ellipsis_fits(layout: &TextLayout, max_lines: usize, max_width: Option<f32>) -> bool {
+    if layout.lines.len() > max_lines {
+        return false;
+    }
+    match max_width {
+        Some(width) => layout.lines.iter().all(|line| line.width <= width + 0.01),
+        None => true,
+    }
+}
+
+fn build_ellipsis_text(prefix: &str, line_text: &str, offset: usize) -> String {
+    let mut display = String::with_capacity(prefix.len() + offset + '…'.len_utf8());
+    display.push_str(prefix);
+    display.push_str(&line_text[..offset]);
+    display.push('…');
+    display
+}
+
+fn trim_trailing_line_breaks(text: &str, end: usize) -> usize {
+    let mut end = end.min(text.len());
+    while let Some(character) = text[..end].chars().next_back() {
+        if matches!(
+            character,
+            '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        ) {
+            end -= character.len_utf8();
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+fn clamp_boundary(text: &str, index: usize) -> usize {
+    let mut clamped = index.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
+    clamped
+}
+
 fn normalize_zero(value: f32) -> f32 {
     if value == 0.0 { 0.0 } else { value }
 }
@@ -534,9 +1270,17 @@ fn f32_bits(value: f32) -> u32 {
 }
 
 fn build_font_family(style: &TextStyle, engine_fallbacks: &[String]) -> FontFamily<'static> {
+    build_font_family_with_primary(&style.family, style, engine_fallbacks)
+}
+
+fn build_font_family_with_primary(
+    primary: &str,
+    style: &TextStyle,
+    engine_fallbacks: &[String],
+) -> FontFamily<'static> {
     let mut names: Vec<FontFamilyName<'static>> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    let primary = style.family.trim();
+    let primary = primary.trim();
     if primary.is_empty() {
         names.push(FontFamilyName::Generic(GenericFamily::SansSerif));
         seen.push(String::from("sans-serif"));

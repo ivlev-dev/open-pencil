@@ -1,6 +1,11 @@
 //! Undoable editor commands for components, instances, component sets, and overrides.
 
-use open_pencil_graph::{NodeId, NodeKind, Point};
+use std::collections::BTreeMap;
+
+use open_pencil_graph::{
+    Behavior, ComponentPropertyDefinition, ComponentPropertyId, ComponentPropertyType,
+    ComponentPropertyValue, NodeId, NodeKind, Point, VariantPropertyDefinition,
+};
 use smol_str::SmolStr;
 
 use crate::{Editor, EditorError};
@@ -180,6 +185,223 @@ impl Editor {
                 }
             }
             Ok((count, None))
+        })
+    }
+
+    /// Creates a component property on a component or component set.
+    pub fn create_component_property(
+        &mut self,
+        target: NodeId,
+        name: impl Into<SmolStr>,
+        kind: ComponentPropertyType,
+        default_value: Option<ComponentPropertyValue>,
+        target_node_id: Option<NodeId>,
+    ) -> Result<ComponentPropertyId, EditorError> {
+        let name = name.into();
+        self.with_tx("Create component property", None, |tx| {
+            let id = tx.create_component_property(
+                target,
+                name.clone(),
+                kind,
+                default_value,
+                target_node_id,
+            )?;
+            Ok((id, None))
+        })
+    }
+
+    /// Updates an existing component property definition.
+    pub fn update_component_property(
+        &mut self,
+        target: NodeId,
+        definition: ComponentPropertyDefinition,
+    ) -> Result<(), EditorError> {
+        self.with_tx("Update component property", None, |tx| {
+            tx.update_component_property(target, definition)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Deletes a component property definition and its values from instances.
+    pub fn delete_component_property(
+        &mut self,
+        target: NodeId,
+        property_id: &ComponentPropertyId,
+    ) -> Result<(), EditorError> {
+        let property_id = property_id.clone();
+        self.with_tx("Delete component property", None, |tx| {
+            tx.delete_component_property(target, &property_id)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Sets a component property value on an instance and applies it.
+    pub fn set_instance_property_value(
+        &mut self,
+        instance: NodeId,
+        property_id: &ComponentPropertyId,
+        value: ComponentPropertyValue,
+    ) -> Result<(), EditorError> {
+        let property_id = property_id.clone();
+        self.with_tx("Set component property", None, |tx| {
+            tx.set_instance_property_value(instance, &property_id, value)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Clears a component property value on an instance and rebuilds it.
+    pub fn clear_instance_property_value(
+        &mut self,
+        instance: NodeId,
+        property_id: &ComponentPropertyId,
+    ) -> Result<(), EditorError> {
+        let property_id = property_id.clone();
+        self.with_tx("Clear component property", None, |tx| {
+            tx.clear_instance_property_value(instance, &property_id)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Sets variant property values that identify a component variant.
+    pub fn set_component_variant_properties(
+        &mut self,
+        component: NodeId,
+        properties: BTreeMap<SmolStr, SmolStr>,
+    ) -> Result<(), EditorError> {
+        self.with_tx("Set variant properties", None, |tx| {
+            tx.set_component_variant_properties(component, properties)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Sets one variant property value on a component.
+    pub fn set_component_variant_property(
+        &mut self,
+        component: NodeId,
+        name: impl Into<SmolStr>,
+        value: impl Into<SmolStr>,
+    ) -> Result<(), EditorError> {
+        let name = name.into();
+        let value = value.into();
+        self.with_tx("Set variant property", None, |tx| {
+            tx.set_component_variant_property(component, name, value)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Replaces the variant property definitions on a component set.
+    pub fn set_component_set_variant_definitions(
+        &mut self,
+        set: NodeId,
+        definitions: Vec<VariantPropertyDefinition>,
+    ) -> Result<(), EditorError> {
+        self.with_tx("Set component set variants", None, |tx| {
+            tx.set_component_set_variant_definitions(set, definitions)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Adds or updates one variant property definition on a component set.
+    pub fn add_component_set_variant_property(
+        &mut self,
+        set: NodeId,
+        name: impl Into<SmolStr>,
+        values: Vec<SmolStr>,
+        default_value: Option<SmolStr>,
+    ) -> Result<(), EditorError> {
+        let name = name.into();
+        self.with_tx("Add variant property", None, |tx| {
+            tx.add_component_set_variant_property(set, name, values, default_value)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Selects variant properties on an instance and swaps it to the matching variant.
+    pub fn set_instance_variant_properties(
+        &mut self,
+        instance: NodeId,
+        properties: BTreeMap<SmolStr, SmolStr>,
+    ) -> Result<(), EditorError> {
+        self.with_tx("Set instance variant", None, |tx| {
+            tx.set_instance_variant_properties(instance, properties)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Selects one variant property value on an instance and swaps to the matching variant.
+    pub fn set_instance_variant_property(
+        &mut self,
+        instance: NodeId,
+        name: impl Into<SmolStr>,
+        value: impl Into<SmolStr>,
+    ) -> Result<(), EditorError> {
+        let name = name.into();
+        let value = value.into();
+        self.with_tx("Set instance variant", None, |tx| {
+            tx.set_instance_variant_property(instance, name, value)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Marks a container node as a named slot.
+    pub fn set_slot_name(
+        &mut self,
+        id: NodeId,
+        slot_name: impl Into<SmolStr>,
+    ) -> Result<(), EditorError> {
+        let slot_name = slot_name.into();
+        self.with_tx("Set slot", None, |tx| {
+            tx.set_slot_name(id, slot_name)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Clears a slot marker from a node.
+    pub fn clear_slot_name(&mut self, id: NodeId) -> Result<(), EditorError> {
+        self.with_tx("Clear slot", None, |tx| {
+            tx.clear_slot_name(id)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Replaces the content of a named slot on an instance.
+    pub fn set_instance_slot_content(
+        &mut self,
+        instance: NodeId,
+        slot_name: impl Into<SmolStr>,
+        content_ids: &[NodeId],
+    ) -> Result<(), EditorError> {
+        let slot_name = slot_name.into();
+        let content_ids = content_ids.to_vec();
+        self.with_tx("Set slot content", None, |tx| {
+            tx.set_instance_slot_content(instance, slot_name, &content_ids)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Inserts one node as additional content of a named slot on an instance.
+    pub fn insert_into_instance_slot(
+        &mut self,
+        instance: NodeId,
+        slot_name: impl Into<SmolStr>,
+        content_id: NodeId,
+    ) -> Result<(), EditorError> {
+        let slot_name = slot_name.into();
+        self.with_tx("Insert slot content", None, |tx| {
+            tx.insert_into_instance_slot(instance, slot_name, content_id)?;
+            Ok(((), None))
+        })
+    }
+
+    /// Replaces the behaviors attached to a node.
+    pub fn set_behaviors(
+        &mut self,
+        id: NodeId,
+        behaviors: Vec<Behavior>,
+    ) -> Result<(), EditorError> {
+        self.with_tx("Set behaviors", None, |tx| {
+            tx.set_behaviors(id, behaviors)?;
+            Ok(((), None))
         })
     }
 }

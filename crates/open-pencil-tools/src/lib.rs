@@ -19,17 +19,21 @@ mod values;
 mod tests;
 
 pub use context::{
-    ContextSnapshot, DEFAULT_MAX_FIND_RESULTS, DEFAULT_MAX_HISTORY, DEFAULT_MAX_NAME_BYTES,
-    DEFAULT_MAX_QUERY_BYTES, DEFAULT_MAX_RENDER_PIXELS, DEFAULT_MAX_TEXT_BYTES,
-    DEFAULT_MAX_TREE_DEPTH, DEFAULT_MAX_TREE_NODES, HistoryOutcome, ToolContext, ToolLimits,
+    ContextSnapshot, DEFAULT_MAX_EXECUTION_MS, DEFAULT_MAX_FIND_RESULTS, DEFAULT_MAX_HISTORY,
+    DEFAULT_MAX_IDEMPOTENT_ENTRIES, DEFAULT_MAX_IDEMPOTENT_RESULT_BYTES, DEFAULT_MAX_NAME_BYTES,
+    DEFAULT_MAX_OPERATIONS, DEFAULT_MAX_QUERY_BYTES, DEFAULT_MAX_RENDER_PIXELS,
+    DEFAULT_MAX_TEXT_BYTES, DEFAULT_MAX_TREE_DEPTH, DEFAULT_MAX_TREE_NODES, HistoryOutcome,
+    ToolContext, ToolLimits,
 };
 pub use error::{
-    TOOL_ACCESS_DENIED, TOOL_EXECUTION_ERROR, TOOL_INVALID_PARAMS, TOOL_LIMIT_EXCEEDED, ToolError,
+    TOOL_ACCESS_DENIED, TOOL_BUDGET_EXCEEDED, TOOL_EXECUTION_ERROR, TOOL_INVALID_PARAMS,
+    TOOL_LIMIT_EXCEEDED, TOOL_TIMEOUT, ToolError,
 };
 pub use layout_engine::{LayoutApplyResult, apply_layout_in_transaction};
 pub use policy::{PathPolicy, write_atomic};
 pub use registry::{
-    FileAccess, ToolAccess, ToolCategory, ToolDef, ToolHandler, ToolInfo, ToolPolicy, ToolRegistry,
+    FileAccess, ToolAccess, ToolCategory, ToolDef, ToolExecutionOptions, ToolHandler, ToolInfo,
+    ToolPolicy, ToolRegistry,
 };
 pub use rendering::{
     EMPTY_PAGE_HEIGHT, EMPTY_PAGE_WIDTH, MAX_RENDER_SCALE, MIN_RENDER_SCALE, RenderOptions,

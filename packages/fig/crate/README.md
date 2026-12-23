@@ -28,6 +28,15 @@ for page in 0..document.index.pages.len() {
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+## Limits
+
+`FigArchive::read` and `Document::open` apply `Limits::default()`: at most 65,536 archive entries,
+8 MiB schema, 256 MiB message, 512 MiB `canvas.fig`, 16 MiB thumbnail, 1 MiB `meta.json`, 128 MiB
+per asset, and 512 MiB total decompressed bytes. Declared ZIP entry sizes are rejected before
+inflation, overlapping entries are rejected, and Zstandard chunks decode through a bounded
+streaming decoder in 64 KiB chunks. `FigArchive::read_with_limits`, `Document::open_with_limits`,
+and `container::read_canvas_with_limits` take explicit `Limits`.
+
 ## Status
 
 Expansion follows instances, swaps, component property assignments, and slot content, leaves out

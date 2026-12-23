@@ -83,6 +83,42 @@ pub enum IoError {
     /// SVG markup uses active content or external references that are forbidden.
     #[error("unsafe SVG content: {0}")]
     UnsafeSvg(&'static str),
+    /// A `.pen` document is malformed or lacks required fields.
+    #[error("invalid .pen document: {0}")]
+    InvalidPen(&'static str),
+    /// HTML or CSS markup cannot be imported or exported safely.
+    #[error("invalid HTML: {0}")]
+    InvalidHtml(&'static str),
+    /// JSX or TSX markup cannot be generated safely.
+    #[error("invalid JSX: {0}")]
+    InvalidJsx(&'static str),
+    /// A `.sketch` archive is malformed or lacks required fields.
+    #[error("invalid .sketch archive: {0}")]
+    InvalidSketch(&'static str),
+    /// A draw.io diagram is malformed, unsafe, or lacks required fields.
+    #[error("invalid draw.io diagram: {0}")]
+    InvalidDrawio(&'static str),
+    /// A Mermaid diagram is malformed or uses an unsupported construct.
+    #[error("invalid Mermaid diagram: {0}")]
+    InvalidMermaid(&'static str),
+    /// A Markdown or DESIGN.md document is malformed.
+    #[error("invalid Markdown document: {0}")]
+    InvalidMarkdown(&'static str),
+    /// A spec bundle is malformed or uses an unsupported format.
+    #[error("invalid spec bundle: {0}")]
+    InvalidSpecBundle(&'static str),
+    /// A PDF export request or document value cannot be represented safely.
+    #[error("invalid PDF export: {0}")]
+    InvalidPdf(&'static str),
+    /// A Lottie or dotLottie document is malformed or cannot be represented safely.
+    #[error("invalid Lottie animation: {0}")]
+    InvalidLottie(&'static str),
+    /// A `PowerPoint` export request or document value cannot be represented safely.
+    #[error("invalid PPTX export: {0}")]
+    InvalidPptx(&'static str),
+    /// A DTCG design tokens file is malformed or cannot be represented safely.
+    #[error("invalid design tokens: {0}")]
+    InvalidDesignTokens(&'static str),
     /// A stream could not be read.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),

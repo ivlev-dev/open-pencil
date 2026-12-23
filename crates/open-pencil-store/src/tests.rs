@@ -908,3 +908,560 @@ fn relative_path_helper_validates_generated_paths() {
     assert!(validate_relative_path("..").is_err());
     assert!(validate_relative_path(".").is_err());
 }
+
+fn sample_document() -> open_pencil_graph::Document {
+    use open_pencil_graph::{Color, Document, DocumentKind, NodeKind, Paint, Transform};
+    let mut document = Document::new(DocumentKind::Design);
+    let page = document.default_page().unwrap();
+    let (rect, _) = document
+        .create_node(Some(page), NodeKind::Rectangle, "Rect")
+        .unwrap();
+    document
+        .set_transform(rect, Transform::new(10.0, 20.0, 100.0, 50.0))
+        .unwrap();
+    document
+        .set_fills(rect, vec![Paint::solid(Color::new(1.0, 0.0, 0.0, 1.0))])
+        .unwrap();
+    document
+}
+
+fn document_bytes(name: &str) -> Vec<u8> {
+    format!("document:{name}").into_bytes()
+}
+
+fn zip_entries(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let mut output = Vec::new();
+    {
+        let mut archive = rawzip::ZipArchiveWriter::new(&mut output);
+        for (name, data) in entries {
+            let (mut file, config) = archive
+                .new_file(*name)
+                .compression_method(rawzip::CompressionMethod::STORE)
+                .start()
+                .unwrap();
+            let mut writer = config.wrap(&mut file);
+            writer.write_all(data).unwrap();
+            let (_, descriptor) = writer.finish().unwrap();
+            file.finish(descriptor).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    output
+}
+
+#[test]
+fn thumbnail_generation_validation_store_clear_and_invalidation() {
+    let dir = tempdir().unwrap();
+    let store = open_store(dir.path());
+    let project = store.catalog().create_project("P", json!({})).unwrap();
+    let design = create_design(&store, project.id, "Doc");
+    let document = sample_document();
+
+    let png = generate_design_thumbnail(&document, 64).unwrap();
+    let dimensions = validate_thumbnail_png(&png).unwrap();
+    assert!(dimensions.width > 0 && dimensions.width <= 64);
+    assert!(dimensions.height > 0 && dimensions.height <= 64);
+
+    let decoded = open_pencil_render::decode_image_bytes(&png).unwrap();
+    assert_eq!(decoded.width(), dimensions.width);
+    assert_eq!(decoded.height(), dimensions.height);
+
+    assert!(matches!(
+        generate_design_thumbnail(&document, 0),
+        Err(StoreError::InvalidInput {
+            kind: "thumbnail size",
+            ..
+        })
+    ));
+    assert!(matches!(
+        generate_design_thumbnail(&document, MAX_THUMBNAIL_DIMENSION + 1),
+        Err(StoreError::LimitExceeded {
+            kind: "thumbnail size",
+            ..
+        })
+    ));
+
+    let saved = store
+        .store_design_thumbnail(design.id, &document, 64)
+        .unwrap();
+    assert!(saved.thumbnail.is_some());
+    assert_eq!(
+        store.get_design_thumbnail(design.id).unwrap(),
+        Some(png.clone())
+    );
+
+    let regenerated = store
+        .regenerate_thumbnail(design.id, &document, 32)
+        .unwrap();
+    assert!(regenerated.thumbnail.is_some());
+    let small =
+        validate_thumbnail_png(&store.get_design_thumbnail(design.id).unwrap().unwrap()).unwrap();
+    assert!(small.width <= 32 && small.height <= 32);
+
+    store.save_document(design.id, b"new content").unwrap();
+    assert_eq!(store.get_design_thumbnail(design.id).unwrap(), None);
+    assert!(
+        !store
+            .files()
+            .exists(&DocumentFiles::thumbnail_relative_path(design.id))
+            .unwrap()
+    );
+
+    let stored = store.store_thumbnail_from_png(design.id, &png).unwrap();
+    assert_eq!(
+        stored.thumbnail.as_deref(),
+        Some(DocumentFiles::thumbnail_relative_path(design.id).as_str())
+    );
+    let cleared = store.clear_design_thumbnail(design.id).unwrap();
+    assert!(cleared.thumbnail.is_none());
+    assert_eq!(store.get_design_thumbnail(design.id).unwrap(), None);
+
+    assert!(matches!(
+        store.store_thumbnail_from_png(design.id, b"not a png"),
+        Err(StoreError::InvalidInput {
+            kind: "thumbnail",
+            ..
+        })
+    ));
+    let oversized = vec![0u8; MAX_THUMBNAIL_BYTES + 1];
+    assert!(matches!(
+        store.store_thumbnail_from_png(design.id, &oversized),
+        Err(StoreError::LimitExceeded {
+            kind: "thumbnail bytes",
+            ..
+        })
+    ));
+    let mut bad_dimensions = png.clone();
+    bad_dimensions[16..20].copy_from_slice(&5000u32.to_be_bytes());
+    assert!(matches!(
+        validate_thumbnail_png(&bad_dimensions),
+        Err(StoreError::LimitExceeded {
+            kind: "thumbnail dimension",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn recent_files_record_limit_dedupe_clear_and_persist() {
+    let dir = tempdir().unwrap();
+    let design_id;
+    {
+        let store = open_store(dir.path());
+        let project = store.catalog().create_project("P", json!({})).unwrap();
+        let first = create_design(&store, project.id, "First");
+        let second = create_design(&store, project.id, "Second");
+        let third = create_design(&store, project.id, "Third");
+        design_id = second.id;
+
+        store.record_recent(first.id).unwrap();
+        store.record_recent(second.id).unwrap();
+        store.record_recent(first.id).unwrap();
+        let recent: Vec<_> = store
+            .list_recent(10)
+            .unwrap()
+            .into_iter()
+            .map(|design| design.id)
+            .collect();
+        assert_eq!(recent, vec![first.id, second.id]);
+        assert_eq!(store.list_recent(1).unwrap()[0].id, first.id);
+        assert!(store.list_recent(0).unwrap().is_empty());
+
+        store.record_recent(third.id).unwrap();
+        let recent: Vec<_> = store
+            .list_recent(10)
+            .unwrap()
+            .into_iter()
+            .map(|design| design.id)
+            .collect();
+        assert_eq!(recent, vec![third.id, first.id, second.id]);
+
+        store.clear_recent().unwrap();
+        assert!(store.list_recent(10).unwrap().is_empty());
+        store.record_recent(second.id).unwrap();
+        assert_eq!(store.list_recent(10).unwrap()[0].id, second.id);
+        assert!(matches!(
+            store.record_recent(Uuid::nil()),
+            Err(StoreError::DesignNotFound(_))
+        ));
+    }
+    let store = open_store(dir.path());
+    assert_eq!(store.list_recent(10).unwrap()[0].id, design_id);
+}
+
+#[test]
+fn project_bundle_roundtrip_conflicts_limits_and_design_export() {
+    let source_dir = tempdir().unwrap();
+    let source = open_store(source_dir.path());
+    let project = source
+        .catalog()
+        .create_project("Bundle", json!({"version": 1}))
+        .unwrap();
+    let first = create_design(&source, project.id, "First");
+    let second = create_design(&source, project.id, "Second");
+    let first_bytes = document_bytes("First");
+    let second_bytes = document_bytes("Second");
+    source.save_document(first.id, &first_bytes).unwrap();
+    source.save_document(second.id, &second_bytes).unwrap();
+    let thumbnail = generate_design_thumbnail(&sample_document(), 32).unwrap();
+    source
+        .store_thumbnail_from_png(first.id, &thumbnail)
+        .unwrap();
+
+    let bundle = source.export_project_bundle(project.id).unwrap();
+    assert!(bundle.starts_with(b"PK"));
+
+    let dest_dir = tempdir().unwrap();
+    let dest = open_store(dest_dir.path());
+    let report = dest.import_project_bundle(&bundle).unwrap();
+    assert!(!report.remapped_project);
+    assert_eq!(report.remapped_designs, 0);
+    assert_eq!(report.project.id, project.id);
+    assert_eq!(report.project.name, "Bundle");
+    assert_eq!(report.project.metadata, json!({"version": 1}));
+    assert_eq!(report.designs.len(), 2);
+    let imported_first = report
+        .designs
+        .iter()
+        .find(|design| design.name == "First")
+        .unwrap();
+    let imported_second = report
+        .designs
+        .iter()
+        .find(|design| design.name == "Second")
+        .unwrap();
+    assert_eq!(imported_first.id, first.id);
+    assert_eq!(imported_second.id, second.id);
+    assert_eq!(dest.load_document(first.id).unwrap(), first_bytes);
+    assert_eq!(dest.load_document(second.id).unwrap(), second_bytes);
+    assert_eq!(
+        dest.get_design_thumbnail(first.id).unwrap(),
+        Some(thumbnail.clone())
+    );
+
+    let second_import = dest.import_project_bundle(&bundle).unwrap();
+    assert!(second_import.remapped_project);
+    assert_eq!(second_import.remapped_designs, 2);
+    assert_ne!(second_import.project.id, project.id);
+    for imported in &second_import.designs {
+        assert!(
+            !report
+                .designs
+                .iter()
+                .any(|original| original.id == imported.id)
+        );
+    }
+    assert_eq!(dest.catalog().list_projects().unwrap().len(), 2);
+    assert_eq!(second_import.designs.len(), 2);
+    assert_eq!(
+        dest.load_document(second_import.designs[0].id).unwrap(),
+        if second_import.designs[0].name == "First" {
+            first_bytes.clone()
+        } else {
+            second_bytes.clone()
+        }
+    );
+
+    let single_bundle = source.export_design_bundle(first.id).unwrap();
+    let single_store_dir = tempdir().unwrap();
+    let single_store = open_store(single_store_dir.path());
+    let single = single_store.import_project_bundle(&single_bundle).unwrap();
+    assert_eq!(single.designs.len(), 1);
+    assert_eq!(single.designs[0].id, first.id);
+    assert_eq!(single_store.load_document(first.id).unwrap(), first_bytes);
+    assert_eq!(
+        single_store.get_design_thumbnail(first.id).unwrap(),
+        Some(thumbnail)
+    );
+
+    assert!(matches!(
+        source.export_project_bundle(Uuid::nil()),
+        Err(StoreError::ProjectNotFound(_))
+    ));
+    let design_limit = BundleLimits {
+        max_designs: 1,
+        ..BundleLimits::default()
+    };
+    assert!(matches!(
+        source.export_project_bundle_with_limits(project.id, &design_limit),
+        Err(StoreError::LimitExceeded {
+            kind: "bundle designs",
+            ..
+        })
+    ));
+    let size_limit = BundleLimits {
+        max_bundle_bytes: 16,
+        ..BundleLimits::default()
+    };
+    assert!(matches!(
+        dest.import_project_bundle_with_limits(&bundle, &size_limit),
+        Err(StoreError::LimitExceeded {
+            kind: "bundle bytes",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn project_bundle_rejects_corrupt_and_unsafe_archives() {
+    let dir = tempdir().unwrap();
+    let store = open_store(dir.path());
+
+    assert!(matches!(
+        store.import_project_bundle(b"not a zip archive"),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+    assert!(matches!(
+        store.import_project_bundle(b""),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+
+    let project_id = Uuid::new_v4();
+    let design_id = Uuid::new_v4();
+    let project_json = json!({
+        "id": project_id,
+        "name": "P",
+        "metadata": {},
+        "created_at": 1,
+        "updated_at": 1
+    });
+    let wrong_format = json!({
+        "format": "wrong",
+        "exported_at": 1,
+        "project": project_json,
+        "designs": []
+    });
+    let wrong_manifest = serde_json::to_vec(&wrong_format).unwrap();
+    let archive = zip_entries(&[("manifest.json", &wrong_manifest)]);
+    assert!(matches!(
+        store.import_project_bundle(&archive),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+
+    let missing_document = json!({
+        "format": PROJECT_BUNDLE_FORMAT,
+        "exported_at": 1,
+        "project": project_json,
+        "designs": [{
+            "id": design_id,
+            "name": "D",
+            "kind": "Design",
+            "created_at": 1,
+            "updated_at": 1,
+            "document": {
+                "path": "documents/missing.fig",
+                "size": 1,
+                "sha256": sha256_hex(b"x")
+            }
+        }]
+    });
+    let missing_manifest = serde_json::to_vec(&missing_document).unwrap();
+    let archive = zip_entries(&[("manifest.json", &missing_manifest)]);
+    assert!(matches!(
+        store.import_project_bundle(&archive),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+
+    let bad_hash = json!({
+        "format": PROJECT_BUNDLE_FORMAT,
+        "exported_at": 1,
+        "project": project_json,
+        "designs": [{
+            "id": design_id,
+            "name": "D",
+            "kind": "Design",
+            "created_at": 1,
+            "updated_at": 1,
+            "document": {
+                "path": "documents/x.fig",
+                "size": 1,
+                "sha256": sha256_hex(b"different")
+            }
+        }]
+    });
+    let bad_hash_manifest = serde_json::to_vec(&bad_hash).unwrap();
+    let archive = zip_entries(&[
+        ("manifest.json", &bad_hash_manifest),
+        ("documents/x.fig", b"y"),
+    ]);
+    assert!(matches!(
+        store.import_project_bundle(&archive),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+
+    let archive = zip_entries(&[("../escape", b"evil")]);
+    assert!(matches!(
+        store.import_project_bundle(&archive),
+        Err(StoreError::InvalidBundle { .. })
+    ));
+}
+
+#[test]
+fn cache_cleanup_prunes_stale_thumbnails_and_enforces_budget() {
+    let dir = tempdir().unwrap();
+    let store = open_store(dir.path());
+    let project = store.catalog().create_project("P", json!({})).unwrap();
+    let first = create_design(&store, project.id, "First");
+    let second = create_design(&store, project.id, "Second");
+    let thumbnail = generate_design_thumbnail(&sample_document(), 16).unwrap();
+    store
+        .store_thumbnail_from_png(first.id, &thumbnail)
+        .unwrap();
+    store
+        .store_thumbnail_from_png(second.id, &thumbnail)
+        .unwrap();
+    let thumbnails_dir = store.files().root().join(THUMBNAILS_DIR);
+    let temp_name = "stale.png.tmp-1-abc";
+    fs::write(thumbnails_dir.join(temp_name), b"temp").unwrap();
+    let report = store.recover().unwrap();
+    assert!(report.events.contains(&RecoveryEvent::RemovedStrayTemp {
+        path: format!("{THUMBNAILS_DIR}/{temp_name}"),
+    }));
+    assert!(!thumbnails_dir.join(temp_name).exists());
+
+    fs::write(thumbnails_dir.join("orphan.png"), b"orphan").unwrap();
+    fs::write(thumbnails_dir.join("other.png.tmp-2-def"), b"temp").unwrap();
+    let report = store.cleanup_cache(u64::MAX).unwrap();
+    assert_eq!(
+        report.removed_temp_files,
+        vec![format!("{THUMBNAILS_DIR}/other.png.tmp-2-def")]
+    );
+    assert_eq!(
+        report.removed_orphan_thumbnails,
+        vec![format!("{THUMBNAILS_DIR}/orphan.png")]
+    );
+    assert!(report.removed_oversized_thumbnails.is_empty());
+    assert!(store.get_design_thumbnail(first.id).unwrap().is_some());
+    assert!(store.get_design_thumbnail(second.id).unwrap().is_some());
+
+    let report = store.cleanup_cache(0).unwrap();
+    assert_eq!(report.removed_oversized_thumbnails.len(), 2);
+    assert!(report.bytes_freed > 0);
+    assert!(
+        store
+            .catalog()
+            .get_design(first.id)
+            .unwrap()
+            .unwrap()
+            .thumbnail
+            .is_none()
+    );
+    assert!(
+        store
+            .catalog()
+            .get_design(second.id)
+            .unwrap()
+            .unwrap()
+            .thumbnail
+            .is_none()
+    );
+    assert_eq!(store.get_design_thumbnail(first.id).unwrap(), None);
+    assert!(store.cleanup_cache(u64::MAX).unwrap().is_clean());
+}
+
+#[test]
+fn published_library_metadata_updates_and_cascades_with_design() {
+    let dir = tempdir().unwrap();
+    let store = open_store(dir.path());
+    let project = store.catalog().create_project("P", json!({})).unwrap();
+    let design = create_design(&store, project.id, "Library");
+
+    let published = store
+        .publish_library(
+            design.id,
+            "UI Kit",
+            "1.0.0",
+            vec![PublishedComponent {
+                id: String::from("button"),
+                name: String::from("Button"),
+            }],
+        )
+        .unwrap();
+    assert_eq!(published.design_id, design.id);
+    assert_eq!(published.version, "1.0.0");
+    assert_eq!(published.components.len(), 1);
+    assert_eq!(
+        store.get_published_library(published.id).unwrap(),
+        Some(published.clone())
+    );
+    assert_eq!(
+        store.published_library_for_design(design.id).unwrap(),
+        Some(published.clone())
+    );
+
+    let updated = store
+        .publish_library(
+            design.id,
+            "UI Kit",
+            "1.1.0",
+            vec![
+                PublishedComponent {
+                    id: String::from("button"),
+                    name: String::from("Button"),
+                },
+                PublishedComponent {
+                    id: String::from("input"),
+                    name: String::from("Input"),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(updated.id, published.id);
+    assert_eq!(updated.published_at, published.published_at);
+    assert_eq!(updated.version, "1.1.0");
+    assert_eq!(updated.components.len(), 2);
+    assert_eq!(store.list_published_libraries().unwrap().len(), 1);
+
+    assert!(matches!(
+        store.publish_library(design.id, "UI Kit", "", vec![]),
+        Err(StoreError::InvalidInput {
+            kind: "version",
+            ..
+        })
+    ));
+    assert!(matches!(
+        store.publish_library(
+            design.id,
+            "UI Kit",
+            "1.0.0",
+            vec![PublishedComponent {
+                id: String::new(),
+                name: String::from("Bad"),
+            }],
+        ),
+        Err(StoreError::InvalidInput {
+            kind: "component id",
+            ..
+        })
+    ));
+    assert!(matches!(
+        store.publish_library(Uuid::nil(), "Kit", "1.0.0", vec![]),
+        Err(StoreError::DesignNotFound(_))
+    ));
+
+    store.unpublish_library(published.id).unwrap();
+    assert!(store.get_published_library(published.id).unwrap().is_none());
+    assert!(matches!(
+        store.unpublish_library(published.id),
+        Err(StoreError::LibraryNotFound(_))
+    ));
+
+    let republished = store
+        .publish_library(design.id, "UI Kit", "2.0.0", vec![])
+        .unwrap();
+    store.delete_design(design.id).unwrap();
+    assert!(
+        store
+            .published_library_for_design(design.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get_published_library(republished.id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.list_published_libraries().unwrap().is_empty());
+}

@@ -252,6 +252,17 @@ bun run tauri dev     # Desktop app (requires Rust)
 
 [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, quality gates, pull requests, and commits. [AGENTS.md](AGENTS.md) maps the repository and links the guide inside each package. Desktop builds need [Rust](https://rustup.rs/) and the [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/); run `bun run tauri build`.
 
+### Rust + Slint rewrite
+
+An experimental native rewrite lives in [`crates/`](crates/README.md) under GPL-3.0-only: a Slint desktop shell, Rust graph/editor/layout/text/render/IO/store crates, headless CLI, MCP server, loopback IPC transport, and ACP client. Run it with:
+
+```sh
+cargo run -p open-pencil-app --bin open-pencil-desktop
+cargo run -p open-pencil-cli -- --help
+```
+
+See the [rewrite workspace](crates/README.md), [desktop README](crates/open-pencil-app/README.md), [user guide](crates/open-pencil-app/docs/user-guide.md), and [migration notes](crates/open-pencil-app/docs/migration.md). Draft packaging lives in [`packaging/rust`](packaging/rust/README.md). The Vue/Tauri app remains the default release while parity work continues (`TODO.md`).
+
 ### Tech stack
 
 | Layer         | Tech                                                                              |
