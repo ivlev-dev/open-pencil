@@ -9,7 +9,6 @@
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     clippy::needless_pass_by_value,
-    clippy::type_complexity,
     clippy::collapsible_if,
     reason = "PSD coordinates and sample values are validated, clamped, or narrowed after bounds checks"
 )]

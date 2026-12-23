@@ -1157,4 +1157,89 @@ mod tests {
         assert_eq!(placed.width, Some(4.0));
         assert_eq!(placed.transform.len(), 8);
     }
+
+    #[test]
+    fn preserves_pixel_layer_masks_through_roundtrip() {
+        let mut layer = raster_layer("Masked", 2.0, 2.0, rgba(4, 4, [200, 40, 20, 255]));
+        let mut mask_data = Vec::with_capacity(4 * 4 * 4);
+        for _ in 0..16 {
+            mask_data.extend_from_slice(&[128, 128, 128, 255]);
+        }
+        layer.additional_info.mask = Some(ag_psd::psd::LayerMaskData {
+            top: Some(2.0),
+            left: Some(2.0),
+            bottom: Some(6.0),
+            right: Some(6.0),
+            default_color: Some(0.0),
+            disabled: Some(false),
+            user_mask_density: Some(1.0),
+            image_data: Some(PixelData {
+                width: 4,
+                height: 4,
+                data: mask_data,
+            }),
+            ..Default::default()
+        });
+        let psd = Psd {
+            width: 12.0,
+            height: 12.0,
+            bits_per_channel: Some(8.0),
+            color_mode: Some(ColorMode::Rgb),
+            children: Some(vec![layer]),
+            image_data: Some(rgba(12, 12, [255, 255, 255, 255])),
+            ..Default::default()
+        };
+        let bytes = write_psd(
+            &psd,
+            &WriteOptions {
+                no_background: Some(true),
+                ..Default::default()
+            },
+        );
+        let document = read_document(&bytes).expect("masked PSD imports");
+        let masked = node_by_name(&document, "Masked");
+        let PaintKind::Image(image) = &masked.fills[0].kind else {
+            panic!("baked raster fill");
+        };
+        let png = document
+            .image(image.image_ref.as_str())
+            .expect("baked asset");
+        let (_, _, baked) = png_contents(png).expect("png");
+        assert!((i32::from(baked[3]) - 128).abs() <= 2);
+
+        let written = write_document_as(&document, DocumentFormat::Psd).expect("masked export");
+        let parsed = ag_psd::read_psd(
+            &written,
+            &ag_psd::psd::ReadOptions {
+                use_image_data: Some(true),
+                ..Default::default()
+            },
+        )
+        .expect("parses");
+        let layer = parsed
+            .children
+            .expect("layers")
+            .into_iter()
+            .find(|layer| layer.additional_info.name.as_deref() == Some("Masked"))
+            .expect("masked layer");
+        let raw = layer.image_data.as_ref().expect("unmasked pixels");
+        assert_eq!(raw.data[3], 255, "bitmap pixels stay unmasked");
+        let mask = layer.additional_info.mask.expect("mask is re-emitted");
+        assert_eq!(mask.left, Some(2.0));
+        assert_eq!(mask.top, Some(2.0));
+        let mask_pixels = mask.image_data.as_ref().expect("mask pixels");
+        assert_eq!((mask_pixels.width, mask_pixels.height), (4, 4));
+        assert!((i32::from(mask_pixels.data[0]) - 128).abs() <= 2);
+
+        let reread = read_document(&written).expect("masked PSD reimports");
+        let masked = node_by_name(&reread, "Masked");
+        let PaintKind::Image(image) = &masked.fills[0].kind else {
+            panic!("reimported raster fill");
+        };
+        let png = reread
+            .image(image.image_ref.as_str())
+            .expect("reimported asset");
+        let (_, _, baked) = png_contents(png).expect("png");
+        assert!((i32::from(baked[3]) - 128).abs() <= 2);
+    }
 }

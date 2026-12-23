@@ -403,10 +403,17 @@ fn build_layer(
         });
     }
 
+    let preserved_mask =
+        preserved_mask_for_export(document, node, meta, left, top, options, limits)?;
     let mut image_data: Option<PixelData> = None;
     let mut editable_leaf = false;
+    if let Some((pixels, mask)) = preserved_mask {
+        image_data = Some(pixels);
+        additional.mask = Some(mask);
+        editable_leaf = true;
+    }
     let is_adjustment = additional.adjustment.is_some();
-    if options.preserve_editability && !is_adjustment {
+    if options.preserve_editability && !is_adjustment && !editable_leaf {
         match node.kind {
             NodeKind::Text => {
                 if let Some(mut text) = convert::text_to_psd(
@@ -645,6 +652,74 @@ fn rasterize_node(
         };
     }
     Ok(pixels)
+}
+
+fn preserved_mask_for_export(
+    document: &Document,
+    node: &Node,
+    meta: Option<&open_pencil_graph::DataValue>,
+    left: f64,
+    top: f64,
+    options: &PsdExportOptions,
+    limits: &IoLimits,
+) -> Result<Option<(PixelData, psd::LayerMaskData)>, IoError> {
+    if (options.scale - 1.0).abs() > f32::EPSILON {
+        return Ok(None);
+    }
+    let Some(meta) = meta else {
+        return Ok(None);
+    };
+    let (Some(raw_ref), Some(mask_ref), Some(baked_ref)) = (
+        convert::meta_str(meta, "mask_raw_ref"),
+        convert::meta_str(meta, "mask_ref"),
+        convert::meta_str(meta, "mask_baked_ref"),
+    ) else {
+        return Ok(None);
+    };
+    let unchanged = node.fills.iter().any(|paint| match &paint.kind {
+        PaintKind::Image(image) => image.image_ref.as_str() == baked_ref,
+        _ => false,
+    });
+    if !unchanged {
+        return Ok(None);
+    }
+    let Some(raw_bytes) = document.image(raw_ref) else {
+        return Ok(None);
+    };
+    let Some(mask_bytes) = document.image(mask_ref) else {
+        return Ok(None);
+    };
+    let (raw_width, raw_height, raw_pixels) = assets::decode_png(raw_bytes, limits)?;
+    let (mask_width, mask_height, mask_pixels) = assets::decode_png(mask_bytes, limits)?;
+    let rel_left = meta_number(meta, "mask_rel_left").unwrap_or(0.0);
+    let rel_top = meta_number(meta, "mask_rel_top").unwrap_or(0.0);
+    let mask_rect_width = meta_number(meta, "mask_width").unwrap_or(f64::from(mask_width));
+    let mask_rect_height = meta_number(meta, "mask_height").unwrap_or(f64::from(mask_height));
+    let default_color = meta_number(meta, "mask_default").unwrap_or(0.0);
+    let density = meta_number(meta, "mask_density").unwrap_or(1.0);
+    let mask_left = left + rel_left;
+    let mask_top = top + rel_top;
+    let mask = psd::LayerMaskData {
+        top: Some(mask_top),
+        left: Some(mask_left),
+        bottom: Some(mask_top + mask_rect_height),
+        right: Some(mask_left + mask_rect_width),
+        default_color: Some(default_color),
+        disabled: Some(false),
+        user_mask_density: Some(density),
+        image_data: Some(PixelData {
+            width: mask_width,
+            height: mask_height,
+            data: mask_pixels,
+        }),
+        ..Default::default()
+    };
+    let pixels = PixelData {
+        width: raw_width,
+        height: raw_height,
+        data: raw_pixels,
+    };
+    Ok(Some((pixels, mask)))
 }
 
 fn direct_image_pixels(

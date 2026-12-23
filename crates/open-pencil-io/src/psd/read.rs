@@ -149,19 +149,20 @@ fn read_with_ag_psd(bytes: &[u8], header: Header, limits: &IoLimits) -> Result<D
     validate_layer_tree(&root_layers, 1, limits, &mut layer_count)?;
     let mut pixel_layers = Vec::new();
     collect_pixel_layers(&root_layers, &mut pixel_layers);
-    let prepared: Vec<Result<Option<(String, Vec<u8>, u32, u32)>, IoError>> = pixel_layers
+    let prepared: Vec<Result<Option<EncodedLayerPixels>, IoError>> = pixel_layers
         .par_iter()
         .map(|layer| decode_layer_pixels_encoded(layer, limits))
         .collect();
     let mut state = BuildState::new(limits);
-    let mut pixel_keys: HashMap<usize, (SmolStr, u32, u32)> =
-        HashMap::with_capacity(pixel_layers.len());
+    let mut pixel_keys: HashMap<usize, PreparedPixels> = HashMap::with_capacity(pixel_layers.len());
     for (layer, prepared) in pixel_layers.iter().zip(prepared) {
-        if let Some((key, png, width, height)) = prepared? {
-            let pixels = u64::from(width) * u64::from(height);
-            let key = SmolStr::new(key.as_str());
-            state.add_prepared_asset(key.clone(), png, pixels)?;
-            pixel_keys.insert(*layer as *const Layer as usize, (key, width, height));
+        if let Some(encoded) = prepared? {
+            let pixels = u64::from(encoded.prepared.width) * u64::from(encoded.prepared.height);
+            state.add_prepared_asset(encoded.prepared.key.clone(), encoded.png, pixels)?;
+            for (extra_key, extra_png) in encoded.extras {
+                state.add_prepared_asset(extra_key, extra_png, 0)?;
+            }
+            pixel_keys.insert(*layer as *const Layer as usize, encoded.prepared);
         }
     }
     let mut children = build_ag_layers(&root_layers, &mut state, &pixel_keys)?;
@@ -429,7 +430,7 @@ struct BuiltDocument {
 fn build_ag_layers(
     layers: &[Layer],
     state: &mut BuildState<'_>,
-    pixel_keys: &HashMap<usize, (SmolStr, u32, u32)>,
+    pixel_keys: &HashMap<usize, PreparedPixels>,
 ) -> Result<Vec<BuiltLayer>, IoError> {
     let mut output = Vec::with_capacity(layers.len());
     for layer in layers {
@@ -457,7 +458,7 @@ fn layer_bounds(layer: &Layer) -> Result<Bounds, IoError> {
 fn build_ag_layer(
     layer: &Layer,
     state: &mut BuildState<'_>,
-    pixel_keys: &HashMap<usize, (SmolStr, u32, u32)>,
+    pixel_keys: &HashMap<usize, PreparedPixels>,
 ) -> Result<BuiltLayer, IoError> {
     let info = &layer.additional_info;
     let name = info.name.clone().unwrap_or_else(|| String::from("Layer"));
@@ -672,7 +673,23 @@ fn build_ag_layer(
     let strokes: Vec<Stroke> = effect_strokes;
     let mut pixel_layer: Option<(SmolStr, u32, u32)> = pixel_keys
         .get(&(layer as *const Layer as usize))
-        .map(|(key, width, height)| (key.clone(), *width, *height));
+        .map(|prepared| (prepared.key.clone(), prepared.width, prepared.height));
+    if let Some(prepared) = pixel_keys.get(&(layer as *const Layer as usize))
+        && let Some(mask) = &prepared.mask
+    {
+        meta.push(("mask_raw_ref", DataValue::String(mask.raw_key.to_string())));
+        meta.push(("mask_ref", DataValue::String(mask.mask_key.to_string())));
+        meta.push((
+            "mask_baked_ref",
+            DataValue::String(mask.baked_key.to_string()),
+        ));
+        meta.push(("mask_rel_left", DataValue::Number(mask.rel_left)));
+        meta.push(("mask_rel_top", DataValue::Number(mask.rel_top)));
+        meta.push(("mask_width", DataValue::Number(mask.width)));
+        meta.push(("mask_height", DataValue::Number(mask.height)));
+        meta.push(("mask_default", DataValue::Number(mask.default_color)));
+        meta.push(("mask_density", DataValue::Number(mask.density)));
+    }
     if pixel_layer.is_none()
         && let Some((width, height, rgba)) = decode_layer_rgba(layer, state.limits)?
     {
@@ -911,18 +928,99 @@ fn collect_pixel_layers<'a>(layers: &'a [Layer], output: &mut Vec<&'a Layer>) {
     }
 }
 
+#[derive(Debug, Clone)]
+struct PreservedMask {
+    raw_key: SmolStr,
+    mask_key: SmolStr,
+    baked_key: SmolStr,
+    rel_left: f64,
+    rel_top: f64,
+    width: f64,
+    height: f64,
+    default_color: f64,
+    density: f64,
+}
+
+#[derive(Debug, Clone)]
+struct PreparedPixels {
+    key: SmolStr,
+    width: u32,
+    height: u32,
+    mask: Option<PreservedMask>,
+}
+
+struct EncodedLayerPixels {
+    prepared: PreparedPixels,
+    png: Vec<u8>,
+    extras: Vec<(SmolStr, Vec<u8>)>,
+}
+
 fn decode_layer_pixels_encoded(
     layer: &Layer,
     limits: &IoLimits,
-) -> Result<Option<(String, Vec<u8>, u32, u32)>, IoError> {
-    let Some((width, height, pixels)) = decode_layer_rgba(layer, limits)? else {
+) -> Result<Option<EncodedLayerPixels>, IoError> {
+    let Some((width, height, raw)) = decode_layer_raw_rgba(layer, limits)? else {
         return Ok(None);
     };
-    let (key, png) = assets::encode_png(width, height, &pixels)?;
-    Ok(Some((key, png, width, height)))
+    if let Some(mask) = layer.additional_info.mask.as_ref()
+        && !mask.disabled.unwrap_or(false)
+        && let Some(mask_pixels) = decode_mask_pixels(layer, mask, limits)?
+    {
+        let mut baked = PixelData {
+            width,
+            height,
+            data: raw.clone(),
+        };
+        apply_mask(layer, mask, &mask_pixels, &mut baked);
+        let (baked_key, baked_png) = assets::encode_png(width, height, &baked.data)?;
+        let (raw_key, raw_png) = assets::encode_png(width, height, &raw)?;
+        let (mask_key, mask_png) =
+            assets::encode_png(mask_pixels.width, mask_pixels.height, &mask_pixels.data)?;
+        let layer_left = layer.left.unwrap_or(0.0);
+        let layer_top = layer.top.unwrap_or(0.0);
+        let mask_left = mask.left.unwrap_or(layer_left);
+        let mask_top = mask.top.unwrap_or(layer_top);
+        let mask_right = mask.right.unwrap_or(mask_left);
+        let mask_bottom = mask.bottom.unwrap_or(mask_top);
+        let mask_info = PreservedMask {
+            raw_key: SmolStr::new(raw_key.as_str()),
+            mask_key: SmolStr::new(mask_key.as_str()),
+            baked_key: SmolStr::new(baked_key.as_str()),
+            rel_left: mask_left - layer_left,
+            rel_top: mask_top - layer_top,
+            width: mask_right - mask_left,
+            height: mask_bottom - mask_top,
+            default_color: mask.default_color.unwrap_or(0.0),
+            density: mask.user_mask_density.unwrap_or(1.0),
+        };
+        return Ok(Some(EncodedLayerPixels {
+            prepared: PreparedPixels {
+                key: SmolStr::new(baked_key.as_str()),
+                width,
+                height,
+                mask: Some(mask_info),
+            },
+            png: baked_png,
+            extras: vec![
+                (SmolStr::new(raw_key.as_str()), raw_png),
+                (SmolStr::new(mask_key.as_str()), mask_png),
+            ],
+        }));
+    }
+    let (key, png) = assets::encode_png(width, height, &raw)?;
+    Ok(Some(EncodedLayerPixels {
+        prepared: PreparedPixels {
+            key: SmolStr::new(key.as_str()),
+            width,
+            height,
+            mask: None,
+        },
+        png,
+        extras: Vec::new(),
+    }))
 }
 
-fn decode_layer_rgba(
+fn decode_layer_raw_rgba(
     layer: &Layer,
     limits: &IoLimits,
 ) -> Result<Option<(u32, u32, Vec<u8>)>, IoError> {
@@ -938,7 +1036,7 @@ fn decode_layer_rgba(
             });
         }
     }
-    let Some(mut pixels) = get_layer_image_data(layer).map_err(ag_error)? else {
+    let Some(pixels) = get_layer_image_data(layer).map_err(ag_error)? else {
         return Ok(None);
     };
     if pixels.width == 0 || pixels.height == 0 {
@@ -952,32 +1050,57 @@ fn decode_layer_rgba(
             actual: count,
         });
     }
+    Ok(Some((pixels.width, pixels.height, pixels.data)))
+}
+
+fn decode_mask_pixels(
+    layer: &Layer,
+    mask: &psd::LayerMaskData,
+    limits: &IoLimits,
+) -> Result<Option<PixelData>, IoError> {
+    let mask_width = (mask.right.unwrap_or(0.0) - mask.left.unwrap_or(0.0)).max(0.0);
+    let mask_height = (mask.bottom.unwrap_or(0.0) - mask.top.unwrap_or(0.0)).max(0.0);
+    if mask_width.is_finite() && mask_height.is_finite() {
+        let mask_pixels_count = mask_width.ceil() as u64 * mask_height.ceil() as u64;
+        if mask_pixels_count > limits.max_psd_pixels {
+            return Err(IoError::LimitExceeded {
+                kind: "psd mask pixels",
+                limit: limits.max_psd_pixels,
+                actual: mask_pixels_count,
+            });
+        }
+    }
+    let Some(mask_pixels) = get_layer_mask_image_data(layer).map_err(ag_error)? else {
+        return Ok(None);
+    };
+    let mask_count = u64::from(mask_pixels.width) * u64::from(mask_pixels.height);
+    if mask_count > limits.max_psd_pixels {
+        return Err(IoError::LimitExceeded {
+            kind: "psd mask pixels",
+            limit: limits.max_psd_pixels,
+            actual: mask_count,
+        });
+    }
+    Ok(Some(mask_pixels))
+}
+
+fn decode_layer_rgba(
+    layer: &Layer,
+    limits: &IoLimits,
+) -> Result<Option<(u32, u32, Vec<u8>)>, IoError> {
+    let Some((width, height, data)) = decode_layer_raw_rgba(layer, limits)? else {
+        return Ok(None);
+    };
+    let mut pixels = PixelData {
+        width,
+        height,
+        data,
+    };
     if let Some(mask) = layer.additional_info.mask.as_ref()
         && !mask.disabled.unwrap_or(false)
+        && let Some(mask_pixels) = decode_mask_pixels(layer, mask, limits)?
     {
-        let mask_width = (mask.right.unwrap_or(0.0) - mask.left.unwrap_or(0.0)).max(0.0);
-        let mask_height = (mask.bottom.unwrap_or(0.0) - mask.top.unwrap_or(0.0)).max(0.0);
-        if mask_width.is_finite() && mask_height.is_finite() {
-            let mask_pixels_count = mask_width.ceil() as u64 * mask_height.ceil() as u64;
-            if mask_pixels_count > limits.max_psd_pixels {
-                return Err(IoError::LimitExceeded {
-                    kind: "psd mask pixels",
-                    limit: limits.max_psd_pixels,
-                    actual: mask_pixels_count,
-                });
-            }
-        }
-        if let Some(mask_pixels) = get_layer_mask_image_data(layer).map_err(ag_error)? {
-            let mask_count = u64::from(mask_pixels.width) * u64::from(mask_pixels.height);
-            if mask_count > limits.max_psd_pixels {
-                return Err(IoError::LimitExceeded {
-                    kind: "psd mask pixels",
-                    limit: limits.max_psd_pixels,
-                    actual: mask_count,
-                });
-            }
-            apply_mask(layer, mask, &mask_pixels, &mut pixels);
-        }
+        apply_mask(layer, mask, &mask_pixels, &mut pixels);
     }
     Ok(Some((pixels.width, pixels.height, pixels.data)))
 }
