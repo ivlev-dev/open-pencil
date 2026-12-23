@@ -181,7 +181,7 @@ pub fn apply_layout_tool() -> ToolDef {
 
 fn apply_layout(context: &mut ToolContext, arguments: &Value) -> Result<Value, ToolError> {
     let args: ApplyLayoutArgs = parse_args("apply_layout", arguments)?;
-    let limits = context.limits().clone();
+    let max_nodes = context.limits().max_tree_nodes;
     let node = match &args.node_id {
         Some(raw) => parse_node_id(context.document(), raw)?,
         None => context.selection().last().copied().ok_or_else(|| {
@@ -284,7 +284,6 @@ fn apply_layout(context: &mut ToolContext, arguments: &Value) -> Result<Value, T
     }
     let available_width = args.available_width;
     let available_height = args.available_height;
-    let max_nodes = limits.max_tree_nodes;
     let result = context.transact("Apply layout", |transaction| {
         if layout != existing_layout {
             transaction.set_layout(node, layout)?;

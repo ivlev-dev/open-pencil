@@ -26,6 +26,17 @@ pub(crate) fn clip_chars(value: &str, max_chars: usize) -> String {
     }
 }
 
+fn clip_chars_owned(value: String, max_chars: usize) -> String {
+    if value.len() <= max_chars {
+        return value;
+    }
+    if value.chars().count() <= max_chars {
+        value
+    } else {
+        value.chars().take(max_chars).collect()
+    }
+}
+
 fn required_str<'a>(object: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
     object
         .get(key)
@@ -37,37 +48,62 @@ fn optional_str(object: &Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn field_object<'a>(
-    object: &'a Map<String, Value>,
-    key: &str,
-) -> Result<&'a Map<String, Value>, String> {
-    object
-        .get(key)
-        .and_then(Value::as_object)
-        .ok_or_else(|| format!("missing object field `{key}`"))
+fn take_required_string(object: &mut Map<String, Value>, key: &str) -> Result<String, String> {
+    match object.remove(key) {
+        Some(Value::String(value)) => Ok(value),
+        _ => Err(format!("missing string field `{key}`")),
+    }
+}
+
+fn take_optional_string(object: &mut Map<String, Value>, key: &str) -> Option<String> {
+    match object.remove(key) {
+        Some(Value::String(value)) => Some(value),
+        _ => None,
+    }
+}
+
+fn take_optional_clipped(object: &mut Map<String, Value>, key: &str, max: usize) -> Option<String> {
+    take_optional_string(object, key).map(|value| clip_chars_owned(value, max))
+}
+
+fn take_object(object: &mut Map<String, Value>, key: &str) -> Result<Map<String, Value>, String> {
+    match object.remove(key) {
+        Some(Value::Object(value)) => Ok(value),
+        _ => Err(format!("missing object field `{key}`")),
+    }
+}
+
+pub(crate) struct ToolUpdateMeta {
+    pub(crate) name: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) status: Option<String>,
 }
 
 /// Parses `session/update` notification params into a session id and normalized update.
-pub(crate) fn parse_session_notification(params: &Value) -> Result<(String, AcpUpdate), String> {
-    let object = params
-        .as_object()
-        .ok_or_else(|| "session/update params must be an object".to_owned())?;
-    let session_id = required_str(object, "sessionId")?;
+pub(crate) fn parse_session_notification(
+    params: Value,
+) -> Result<(String, AcpUpdate, Option<ToolUpdateMeta>), String> {
+    let Value::Object(mut object) = params else {
+        return Err("session/update params must be an object".to_owned());
+    };
+    let session_id = take_required_string(&mut object, "sessionId")?;
     if session_id.is_empty() || session_id.len() > 256 {
         return Err("invalid sessionId".to_owned());
     }
-    let update = field_object(object, "update")?;
-    let parsed = parse_update(update)?;
-    Ok((session_id.to_owned(), parsed))
+    let update = take_object(&mut object, "update")?;
+    let (parsed, meta) = parse_update(update)?;
+    Ok((session_id, parsed, meta))
 }
 
-fn parse_update(update: &Map<String, Value>) -> Result<AcpUpdate, String> {
-    let kind = required_str(update, "sessionUpdate")?;
-    match kind {
+fn parse_update(
+    mut update: Map<String, Value>,
+) -> Result<(AcpUpdate, Option<ToolUpdateMeta>), String> {
+    let kind = take_required_string(&mut update, "sessionUpdate")?;
+    match kind.as_str() {
         "user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk" => {
-            let content = field_object(update, "content").map(parse_content_block)?;
-            let message_id = optional_str(update, "messageId").map(|id| clip_chars(&id, 128));
-            Ok(match kind {
+            let content = take_object(&mut update, "content").map(parse_content_block_owned)?;
+            let message_id = take_optional_clipped(&mut update, "messageId", 128);
+            let update = match kind.as_str() {
                 "user_message_chunk" => AcpUpdate::UserMessageChunk {
                     message_id,
                     content,
@@ -80,34 +116,38 @@ fn parse_update(update: &Map<String, Value>) -> Result<AcpUpdate, String> {
                     message_id,
                     content,
                 },
-            })
+            };
+            Ok((update, None))
         }
-        "tool_call" => Ok(AcpUpdate::ToolCall {
-            tool_call: parse_tool_call_info(update)?,
-        }),
-        "tool_call_update" => Ok(AcpUpdate::ToolCallUpdate {
-            tool_call: parse_tool_call_info(update)?,
-        }),
+        "tool_call" => {
+            let tool_call = parse_tool_call_info(&update)?;
+            let meta = take_tool_update_meta(&mut update);
+            Ok((AcpUpdate::ToolCall { tool_call }, Some(meta)))
+        }
+        "tool_call_update" => {
+            let tool_call = parse_tool_call_info(&update)?;
+            let meta = take_tool_update_meta(&mut update);
+            Ok((AcpUpdate::ToolCallUpdate { tool_call }, Some(meta)))
+        }
         "plan" => {
-            let entries = update
-                .get("entries")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "plan entries must be an array".to_owned())?;
+            let Some(Value::Array(entries)) = update.remove("entries") else {
+                return Err("plan entries must be an array".to_owned());
+            };
             if entries.len() > MAX_PLAN_ENTRIES {
                 return Err("plan has too many entries".to_owned());
             }
             let mut parsed = Vec::with_capacity(entries.len());
             for entry in entries {
-                let entry = entry
-                    .as_object()
-                    .ok_or_else(|| "plan entry must be an object".to_owned())?;
+                let Value::Object(mut entry) = entry else {
+                    return Err("plan entry must be an object".to_owned());
+                };
                 parsed.push(PlanEntryInfo {
-                    content: required_str(entry, "content")?.to_owned(),
-                    priority: optional_str(entry, "priority").map(|value| clip_chars(&value, 32)),
-                    status: optional_str(entry, "status").map(|value| clip_chars(&value, 32)),
+                    content: take_required_string(&mut entry, "content")?,
+                    priority: take_optional_clipped(&mut entry, "priority", 32),
+                    status: take_optional_clipped(&mut entry, "status", 32),
                 });
             }
-            Ok(AcpUpdate::Plan { entries: parsed })
+            Ok((AcpUpdate::Plan { entries: parsed }, None))
         }
         "usage_update" => {
             let used = update
@@ -118,83 +158,107 @@ fn parse_update(update: &Map<String, Value>) -> Result<AcpUpdate, String> {
                 .get("size")
                 .and_then(Value::as_u64)
                 .ok_or_else(|| "usage size must be a non-negative integer".to_owned())?;
-            let (cost_amount, cost_currency) = match update.get("cost") {
-                Some(Value::Object(cost)) => {
+            let (cost_amount, cost_currency) = match update.remove("cost") {
+                Some(Value::Object(mut cost)) => {
                     let amount = cost
                         .get("amount")
                         .and_then(Value::as_f64)
                         .filter(|value| value.is_finite());
-                    let currency = cost
-                        .get("currency")
-                        .and_then(Value::as_str)
-                        .map(|value| clip_chars(value, 16));
+                    let currency = take_optional_clipped(&mut cost, "currency", 16);
                     (amount, currency)
                 }
                 _ => (None, None),
             };
-            Ok(AcpUpdate::Usage {
-                used,
-                size,
-                cost_amount,
-                cost_currency,
-            })
+            Ok((
+                AcpUpdate::Usage {
+                    used,
+                    size,
+                    cost_amount,
+                    cost_currency,
+                },
+                None,
+            ))
         }
-        "current_mode_update" => Ok(AcpUpdate::CurrentModeUpdate {
-            mode_id: clip_chars(required_str(update, "currentModeId")?, 128),
-        }),
+        "current_mode_update" => Ok((
+            AcpUpdate::CurrentModeUpdate {
+                mode_id: clip_chars_owned(take_required_string(&mut update, "currentModeId")?, 128),
+            },
+            None,
+        )),
         "config_option_update" => {
-            let options = update
-                .get("configOptions")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "configOptions must be an array".to_owned())?;
-            Ok(AcpUpdate::ConfigOptionUpdate {
-                config_options: parse_config_options(options)?,
-            })
+            let Some(Value::Array(options)) = update.remove("configOptions") else {
+                return Err("configOptions must be an array".to_owned());
+            };
+            Ok((
+                AcpUpdate::ConfigOptionUpdate {
+                    config_options: parse_config_options(&options)?,
+                },
+                None,
+            ))
         }
-        "session_info_update" => Ok(AcpUpdate::SessionInfoUpdate {
-            title: optional_str(update, "title").map(|title| clip_chars(&title, 512)),
-        }),
+        "session_info_update" => Ok((
+            AcpUpdate::SessionInfoUpdate {
+                title: take_optional_clipped(&mut update, "title", 512),
+            },
+            None,
+        )),
         "available_commands_update" => {
-            let commands = update
-                .get("availableCommands")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "availableCommands must be an array".to_owned())?;
+            let Some(Value::Array(commands)) = update.remove("availableCommands") else {
+                return Err("availableCommands must be an array".to_owned());
+            };
             if commands.len() > MAX_AVAILABLE_COMMANDS {
                 return Err("too many available commands".to_owned());
             }
             let mut parsed = Vec::with_capacity(commands.len());
             for command in commands {
-                let command = command
-                    .as_object()
-                    .ok_or_else(|| "command must be an object".to_owned())?;
+                let Value::Object(mut command) = command else {
+                    return Err("command must be an object".to_owned());
+                };
                 parsed.push(AvailableCommandInfo {
-                    name: clip_chars(required_str(command, "name")?, 128),
-                    description: clip_chars(required_str(command, "description")?, 1024),
+                    name: clip_chars_owned(take_required_string(&mut command, "name")?, 128),
+                    description: clip_chars_owned(
+                        take_required_string(&mut command, "description")?,
+                        1024,
+                    ),
                 });
             }
-            Ok(AcpUpdate::AvailableCommands { commands: parsed })
+            Ok((AcpUpdate::AvailableCommands { commands: parsed }, None))
         }
         "subagent_update" => {
-            let session_id = clip_chars(required_str(update, "sessionId")?, 256);
-            let title = optional_str(update, "title").map(|value| clip_chars(&value, 512));
-            let description =
-                optional_str(update, "description").map(|value| clip_chars(&value, 2048));
-            let status = update
-                .get("state")
-                .and_then(Value::as_object)
-                .and_then(|state| state.get("status"))
-                .and_then(Value::as_str)
-                .map(|value| clip_chars(value, 32));
-            Ok(AcpUpdate::SubagentUpdate {
-                session_id,
-                title,
-                description,
-                status,
-            })
+            let session_id = clip_chars_owned(take_required_string(&mut update, "sessionId")?, 256);
+            let title = take_optional_clipped(&mut update, "title", 512);
+            let description = take_optional_clipped(&mut update, "description", 2048);
+            let status = match update.remove("state") {
+                Some(Value::Object(mut state)) => take_optional_clipped(&mut state, "status", 32),
+                _ => None,
+            };
+            Ok((
+                AcpUpdate::SubagentUpdate {
+                    session_id,
+                    title,
+                    description,
+                    status,
+                },
+                None,
+            ))
         }
-        other => Ok(AcpUpdate::Unknown {
-            kind: clip_chars(other, 64),
-        }),
+        _ => Ok((
+            AcpUpdate::Unknown {
+                kind: clip_chars_owned(kind, 64),
+            },
+            None,
+        )),
+    }
+}
+
+fn take_tool_update_meta(update: &mut Map<String, Value>) -> ToolUpdateMeta {
+    let name = take_optional_string(update, "name").filter(|value| !value.is_empty());
+    let title = take_optional_string(update, "title").filter(|value| !value.is_empty());
+    let status = take_optional_string(update, "status");
+    ToolUpdateMeta {
+        name,
+        title,
+        status,
     }
 }
 
@@ -249,6 +313,41 @@ fn parse_content_block(object: &Map<String, Value>) -> ChunkContent {
             ChunkContent::Resource {
                 uri: optional_str(resource, "uri").map(|value| clip_chars(&value, 2048)),
                 text: optional_str(resource, "text"),
+            }
+        }
+        other => ChunkContent::Other {
+            kind: clip_chars(other, 64),
+        },
+    }
+}
+
+fn parse_content_block_owned(mut object: Map<String, Value>) -> ChunkContent {
+    let kind = take_optional_string(&mut object, "type").unwrap_or_default();
+    match kind.as_str() {
+        "text" => ChunkContent::Text {
+            text: take_optional_string(&mut object, "text").unwrap_or_default(),
+        },
+        "image" => ChunkContent::Image {
+            data: take_optional_string(&mut object, "data").unwrap_or_default(),
+            mime_type: take_optional_string(&mut object, "mimeType").unwrap_or_default(),
+        },
+        "audio" => ChunkContent::Audio {
+            data: take_optional_string(&mut object, "data").unwrap_or_default(),
+            mime_type: take_optional_string(&mut object, "mimeType").unwrap_or_default(),
+        },
+        "resource_link" => ChunkContent::ResourceLink {
+            uri: take_optional_string(&mut object, "uri").unwrap_or_default(),
+            name: take_optional_clipped(&mut object, "name", 512),
+            mime_type: take_optional_clipped(&mut object, "mimeType", 128),
+        },
+        "resource" => {
+            let mut resource = match object.remove("resource") {
+                Some(Value::Object(resource)) => resource,
+                _ => object,
+            };
+            ChunkContent::Resource {
+                uri: take_optional_clipped(&mut resource, "uri", 2048),
+                text: take_optional_string(&mut resource, "text"),
             }
         }
         other => ChunkContent::Other {
@@ -358,9 +457,7 @@ fn bounded_json(value: Option<&Value>) -> Result<(Option<Value>, bool), String> 
     match value {
         None | Some(Value::Null) => Ok((None, false)),
         Some(value) => {
-            let encoded = serde_json::to_vec(value)
-                .map_err(|error| format!("could not measure tool JSON: {error}"))?;
-            if encoded.len() > TOOL_JSON_LIMIT {
+            if crate::jsonrpc::json_exceeds_limit(value, TOOL_JSON_LIMIT) {
                 Ok((None, true))
             } else {
                 Ok((Some(value.clone()), false))

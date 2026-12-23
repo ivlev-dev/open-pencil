@@ -39,7 +39,7 @@ pub fn apply_layout_in_transaction(
     available_height: Option<f32>,
     max_nodes: usize,
 ) -> Result<LayoutApplyResult, ToolError> {
-    let (root_layout_id, mut tree, mapping) = {
+    let (root_layout_id, mut tree, by_layout) = {
         let document = transaction.document();
         let root_node = document
             .get(root)
@@ -53,7 +53,7 @@ pub fn apply_layout_in_transaction(
         let mut builder = TreeBuilder {
             document,
             nodes: Vec::new(),
-            mapping: Vec::new(),
+            mapping: HashMap::new(),
             visited: HashSet::new(),
             max_depth: 512,
             max_nodes,
@@ -79,7 +79,6 @@ pub fn apply_layout_in_transaction(
     let root_layout = result
         .root_layout()
         .ok_or_else(|| ToolError::InvalidInput("layout produced no root geometry".to_owned()))?;
-    let by_layout: HashMap<LayoutNodeId, NodeId> = mapping.iter().copied().collect();
     let mut updates: Vec<(NodeId, Transform)> = Vec::new();
     for (layout_id, layout) in result.iter() {
         let Some(node_id) = by_layout.get(&layout_id).copied() else {
@@ -130,7 +129,7 @@ fn encode_node_id(id: NodeId) -> LayoutNodeId {
 struct TreeBuilder<'a> {
     document: &'a Document,
     nodes: Vec<LayoutNode>,
-    mapping: Vec<(LayoutNodeId, NodeId)>,
+    mapping: HashMap<LayoutNodeId, NodeId>,
     visited: HashSet<NodeId>,
     max_depth: usize,
     max_nodes: usize,
@@ -154,11 +153,10 @@ impl TreeBuilder<'_> {
         if !self.visited.insert(node_id) {
             return Ok(None);
         }
-        let node = self
-            .document
+        let document = self.document;
+        let node = document
             .get(node_id)
-            .ok_or_else(|| ToolError::NodeNotFound(node_id.to_string()))?
-            .clone();
+            .ok_or_else(|| ToolError::NodeNotFound(node_id.to_string()))?;
         let layout_id = encode_node_id(node_id);
         let is_root = node_id == self.root;
         let auto_layout_container = node.layout.mode != open_pencil_graph::LayoutMode::None
@@ -171,15 +169,15 @@ impl TreeBuilder<'_> {
                 }
             }
         }
-        let style = style_for_node(&node);
-        let text = text_content(&node);
+        let style = style_for_node(node);
+        let text = text_content(node);
         self.nodes.push(LayoutNode {
             id: layout_id,
             style,
             children,
             text,
         });
-        self.mapping.push((layout_id, node_id));
+        self.mapping.insert(layout_id, node_id);
         Ok(Some(layout_id))
     }
 }

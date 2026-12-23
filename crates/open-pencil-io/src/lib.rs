@@ -1,8 +1,8 @@
 //! Document formats, import, and export for OpenPencil.
 //!
 //! Supports the `.fig`, `.jam`, and `.deck` archive family over `open-pencil-graph::Document`
-//! and the `open-pencil-fig` Kiwi/archive codec, plus SVG import and export. Every other format
-//! is recognized by extension or magic and rejected with [`IoError::UnsupportedFormat`].
+//! and the `open-pencil-fig` Kiwi/archive codec, plus SVG and PSD/PSB import and export. Every
+//! other format is recognized by extension or magic and rejected with [`IoError::UnsupportedFormat`].
 //!
 //! The public surface is built around [`IORegistry`] plus free functions for the common cases:
 //!
@@ -20,6 +20,7 @@ mod error;
 mod fig;
 mod format;
 mod limits;
+mod psd;
 mod svg;
 
 use std::io::Read;
@@ -32,6 +33,9 @@ use open_pencil_graph::Document;
 pub use error::{IOError, IoError};
 pub use format::{DocumentFormat, FigFormat};
 pub use limits::IoLimits;
+pub use psd::{
+    PsdCompression, PsdExportOptions, PsdPageSelector, export_psd, export_psd_with_limits,
+};
 pub use svg::{
     SVG_FILL_RULE_PLUGIN_KEY, SVG_PATH_PLUGIN_KEY, SvgExportOptions, SvgPageSelector, export_svg,
     export_svg_with_limits,
@@ -132,6 +136,9 @@ pub fn write_document_as_with_limits(
     if format == DocumentFormat::Svg {
         let markup = svg::export_svg_with_limits(document, &SvgExportOptions::default(), limits)?;
         return Ok(markup.into_bytes());
+    }
+    if format == DocumentFormat::Psd {
+        return psd::export_psd_with_limits(document, &PsdExportOptions::default(), limits);
     }
     let archive = document_to_fig_archive_with_limits(document, Some(format), limits)?;
     fig::write_archive_bytes(&archive, limits)
@@ -294,6 +301,9 @@ fn read_archive_bytes(
 ) -> Result<Document, IoError> {
     if format == DocumentFormat::Svg {
         return svg::read_svg(bytes, limits);
+    }
+    if format == DocumentFormat::Psd {
+        return psd::read_psd(bytes, limits);
     }
     let archive = FigArchive::read(bytes)?;
     fig::fig_archive_to_document(&archive, limits)

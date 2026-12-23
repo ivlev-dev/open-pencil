@@ -157,6 +157,9 @@ impl Transaction<'_> {
         }
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
+            if node.fills == fills {
+                return Ok(());
+            }
             let before = std::mem::replace(&mut node.fills, fills);
             let after = node.fills.clone();
             (before, after)
@@ -174,6 +177,9 @@ impl Transaction<'_> {
         }
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
+            if node.strokes == strokes {
+                return Ok(());
+            }
             let before = std::mem::replace(&mut node.strokes, strokes);
             let after = node.strokes.clone();
             (before, after)
@@ -191,6 +197,9 @@ impl Transaction<'_> {
         }
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
+            if node.effects == effects {
+                return Ok(());
+            }
             let before = std::mem::replace(&mut node.effects, effects);
             let after = node.effects.clone();
             (before, after)
@@ -213,6 +222,9 @@ impl Transaction<'_> {
                 kind,
                 operation: "text",
             });
+        }
+        if self.node(id)?.text.as_deref() == Some(&text) {
+            return Ok(());
         }
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
@@ -240,7 +252,23 @@ impl Transaction<'_> {
         }
         let mut payload = self.node(id)?.text.as_deref().cloned().unwrap_or_default();
         payload.content = content.into();
-        self.set_text(id, payload)
+        if !payload.is_valid() {
+            return Err(DocumentError::InvalidValue {
+                field: "text",
+                reason: "font size and weight must be valid".to_owned(),
+            });
+        }
+        if self.node(id)?.text.as_deref() == Some(&payload) {
+            return Ok(());
+        }
+        let (before, after) = {
+            let node = self.doc.node_mut(id)?;
+            let before = node.text.take();
+            node.text = Some(Box::new(payload));
+            let after = node.text.clone();
+            (before, after)
+        };
+        self.record_field(id, NodeField::Text(before), NodeField::Text(after))
     }
 
     /// Sets auto layout parameters.
@@ -346,6 +374,9 @@ impl Transaction<'_> {
     pub fn set_plugin_data(&mut self, id: NodeId, data: PluginData) -> Result<(), DocumentError> {
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
+            if node.plugin_data == data {
+                return Ok(());
+            }
             let before = std::mem::replace(&mut node.plugin_data, data);
             let after = node.plugin_data.clone();
             (before, after)
@@ -410,6 +441,14 @@ impl Transaction<'_> {
     ) -> Result<(), DocumentError> {
         let (before, after) = {
             let node = self.doc.node_mut(id)?;
+            let same = match (&node.source, &source) {
+                (Some(current), Some(next)) => current.as_ref() == next,
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return Ok(());
+            }
             let before = node.source.take();
             node.source = source.map(Box::new);
             let after = node.source.clone();

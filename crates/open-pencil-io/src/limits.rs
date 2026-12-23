@@ -45,6 +45,12 @@ pub struct IoLimits {
     pub max_svg_depth: usize,
     /// Maximum attributes accepted on one SVG element.
     pub max_svg_attributes: usize,
+    /// Maximum number of PSD/PSB layers and groups.
+    pub max_psd_layers: usize,
+    /// Maximum PSD/PSB layer nesting depth.
+    pub max_psd_depth: usize,
+    /// Maximum pixel count of one PSD/PSB document or layer bitmap.
+    pub max_psd_pixels: u64,
 }
 
 impl Default for IoLimits {
@@ -69,6 +75,9 @@ impl Default for IoLimits {
             max_svg_elements: 50_000,
             max_svg_depth: 128,
             max_svg_attributes: 128,
+            max_psd_layers: 100_000,
+            max_psd_depth: 64,
+            max_psd_pixels: 1 << 28,
         }
     }
 }

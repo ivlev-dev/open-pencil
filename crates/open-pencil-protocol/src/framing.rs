@@ -37,7 +37,7 @@ pub fn read_ndjson_line<R: BufRead>(
     reader: &mut R,
     max_bytes: usize,
 ) -> Result<Option<String>, FramingError> {
-    let mut buffer = Vec::new();
+    let mut buffer = Vec::with_capacity(max_bytes.min(256));
     let mut too_large = false;
     loop {
         let available = reader
@@ -101,9 +101,12 @@ pub fn write_ndjson_line<W: Write, T: Serialize>(
     writer: &mut W,
     value: &T,
 ) -> Result<usize, FramingError> {
-    let line = encode_ndjson_line(value)?;
+    let mut line = Vec::with_capacity(128);
+    serde_json::to_writer(&mut line, value)
+        .map_err(|error| FramingError::Serialize(error.to_string()))?;
+    line.push(b'\n');
     writer
-        .write_all(line.as_bytes())
+        .write_all(&line)
         .map_err(|error| FramingError::Io(error.to_string()))?;
     writer
         .flush()

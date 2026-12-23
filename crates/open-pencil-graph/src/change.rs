@@ -298,7 +298,7 @@ impl ChangeSet {
     /// This is the input for index and render cache invalidation in later layers.
     #[must_use]
     pub fn affected_nodes(&self) -> Vec<NodeId> {
-        let mut nodes = Vec::new();
+        let mut nodes = Vec::with_capacity(self.changes.len().saturating_mul(2));
         for change in &self.changes {
             match change {
                 Change::Created { node, parent, .. } => {

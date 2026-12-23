@@ -281,13 +281,11 @@ pub fn editor_render_viewport(
 /// Converts an RGBA raster into a Slint image.
 #[must_use]
 pub fn image_from_raster(image: &RgbaImage) -> Image {
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(image.width(), image.height());
-    let target = buffer.make_mut_bytes();
-    let source = image.pixels();
-    let len = target.len().min(source.len());
-    if let (Some(target), Some(source)) = (target.get_mut(..len), source.get(..len)) {
-        target.copy_from_slice(source);
-    }
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+        image.pixels(),
+        image.width(),
+        image.height(),
+    );
     Image::from_rgba8(buffer)
 }
 

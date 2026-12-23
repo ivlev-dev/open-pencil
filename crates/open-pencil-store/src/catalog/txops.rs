@@ -104,7 +104,7 @@ pub(crate) fn updated_index_key(updated_at: UnixMillis, design_id: Uuid) -> Vec<
     key
 }
 
-pub(crate) fn decode_name_key(key: &[u8]) -> Option<(String, Uuid)> {
+pub(crate) fn decode_name_key(key: &[u8]) -> Option<(&str, Uuid)> {
     if key.len() <= ID_LEN + 1 {
         return None;
     }
@@ -112,12 +112,12 @@ pub(crate) fn decode_name_key(key: &[u8]) -> Option<(String, Uuid)> {
     if key[separator] != 0 {
         return None;
     }
-    let name = str::from_utf8(&key[..separator]).ok()?.to_owned();
+    let name = str::from_utf8(&key[..separator]).ok()?;
     let id = Uuid::from_slice(&key[separator + 1..]).ok()?;
     Some((name, id))
 }
 
-pub(crate) fn decode_design_project_key(key: &[u8]) -> Option<(Uuid, String, Uuid)> {
+pub(crate) fn decode_design_project_key(key: &[u8]) -> Option<(Uuid, &str, Uuid)> {
     if key.len() <= ID_LEN + 1 + ID_LEN {
         return None;
     }
@@ -126,7 +126,7 @@ pub(crate) fn decode_design_project_key(key: &[u8]) -> Option<(Uuid, String, Uui
         return None;
     }
     let project_id = Uuid::from_slice(&key[..ID_LEN]).ok()?;
-    let name = str::from_utf8(&key[ID_LEN..separator]).ok()?.to_owned();
+    let name = str::from_utf8(&key[ID_LEN..separator]).ok()?;
     let design_id = Uuid::from_slice(&key[separator + 1..]).ok()?;
     Some((project_id, name, design_id))
 }
@@ -145,13 +145,10 @@ fn unique_uuid(
     tx: &WriteTransaction,
     table: TableDefinition<&[u8], &[u8]>,
 ) -> Result<Uuid, StoreError> {
+    let open = tx.open_table(table)?;
     for _ in 0..8 {
         let id = random_uuid()?;
-        let exists = {
-            let open = tx.open_table(table)?;
-            open.get(id.as_bytes().as_slice())?.is_some()
-        };
-        if !exists {
+        if open.get(id.as_bytes().as_slice())?.is_none() {
             return Ok(id);
         }
     }
@@ -165,26 +162,22 @@ pub(crate) fn read_project(
     tx: &WriteTransaction,
     id: ProjectId,
 ) -> Result<Option<Project>, StoreError> {
-    let raw = {
-        let table = tx.open_table(PROJECTS_TABLE)?;
-        table
-            .get(id.as_bytes().as_slice())?
-            .map(|value| value.value().to_vec())
-    };
-    raw.map(|bytes| decode("projects", &bytes)).transpose()
+    let table = tx.open_table(PROJECTS_TABLE)?;
+    match table.get(id.as_bytes().as_slice())? {
+        Some(value) => decode("projects", value.value()).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub(crate) fn read_design(
     tx: &WriteTransaction,
     id: DesignId,
 ) -> Result<Option<Design>, StoreError> {
-    let raw = {
-        let table = tx.open_table(DESIGNS_TABLE)?;
-        table
-            .get(id.as_bytes().as_slice())?
-            .map(|value| value.value().to_vec())
-    };
-    raw.map(|bytes| decode("designs", &bytes)).transpose()
+    let table = tx.open_table(DESIGNS_TABLE)?;
+    match table.get(id.as_bytes().as_slice())? {
+        Some(value) => decode("designs", value.value()).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn insert_project_index(tx: &WriteTransaction, project: &Project) -> Result<(), StoreError> {
@@ -238,6 +231,70 @@ fn remove_design_indexes(tx: &WriteTransaction, design: &Design) -> Result<(), S
         let mut table = tx.open_table(DESIGNS_BY_UPDATED_TABLE)?;
         table.remove(updated_key.as_slice())?;
     }
+    Ok(())
+}
+
+fn update_design_indexes(
+    tx: &WriteTransaction,
+    old: &Design,
+    new: &Design,
+) -> Result<(), StoreError> {
+    let name_changed = old.name != new.name;
+    let project_changed = old.project_id != new.project_id || name_changed;
+    let updated_changed = old.updated_at != new.updated_at;
+    let old_name = normalize_name(&old.name);
+    if project_changed {
+        let key = design_project_key(old.project_id, &old_name, old.id);
+        let mut table = tx.open_table(DESIGNS_BY_PROJECT_TABLE)?;
+        table.remove(key.as_slice())?;
+    }
+    if name_changed {
+        let key = name_index_key(&old_name, old.id);
+        let mut table = tx.open_table(DESIGNS_BY_NAME_TABLE)?;
+        table.remove(key.as_slice())?;
+    }
+    if updated_changed {
+        let key = updated_index_key(old.updated_at, old.id);
+        let mut table = tx.open_table(DESIGNS_BY_UPDATED_TABLE)?;
+        table.remove(key.as_slice())?;
+    }
+    let new_name = if name_changed {
+        normalize_name(&new.name)
+    } else {
+        old_name
+    };
+    if project_changed {
+        let key = design_project_key(new.project_id, &new_name, new.id);
+        let mut table = tx.open_table(DESIGNS_BY_PROJECT_TABLE)?;
+        table.insert(key.as_slice(), EMPTY)?;
+    }
+    if name_changed {
+        let key = name_index_key(&new_name, new.id);
+        let mut table = tx.open_table(DESIGNS_BY_NAME_TABLE)?;
+        table.insert(key.as_slice(), EMPTY)?;
+    }
+    if updated_changed {
+        let key = updated_index_key(new.updated_at, new.id);
+        let mut table = tx.open_table(DESIGNS_BY_UPDATED_TABLE)?;
+        table.insert(key.as_slice(), EMPTY)?;
+    }
+    Ok(())
+}
+
+fn replace_updated_index(
+    tx: &WriteTransaction,
+    design_id: DesignId,
+    old_updated_at: UnixMillis,
+    new_updated_at: UnixMillis,
+) -> Result<(), StoreError> {
+    if old_updated_at == new_updated_at {
+        return Ok(());
+    }
+    let old_key = updated_index_key(old_updated_at, design_id);
+    let new_key = updated_index_key(new_updated_at, design_id);
+    let mut table = tx.open_table(DESIGNS_BY_UPDATED_TABLE)?;
+    table.remove(old_key.as_slice())?;
+    table.insert(new_key.as_slice(), EMPTY)?;
     Ok(())
 }
 
@@ -371,12 +428,12 @@ pub(crate) fn rename_design(
     new_name: &str,
 ) -> Result<Design, StoreError> {
     let new_name = validate_name(new_name)?;
-    let mut design = read_design(tx, id)?.ok_or(StoreError::DesignNotFound(id))?;
-    remove_design_indexes(tx, &design)?;
+    let old = read_design(tx, id)?.ok_or(StoreError::DesignNotFound(id))?;
+    let mut design = old.clone();
     design.name = new_name;
     design.updated_at = now_millis();
     write_design(tx, &design)?;
-    insert_design_indexes(tx, &design)?;
+    update_design_indexes(tx, &old, &design)?;
     Ok(design)
 }
 
@@ -388,14 +445,14 @@ pub(crate) fn move_design(
     if read_project(tx, target_project_id)?.is_none() {
         return Err(StoreError::ProjectNotFound(target_project_id));
     }
-    let mut design = read_design(tx, id)?.ok_or(StoreError::DesignNotFound(id))?;
-    remove_design_indexes(tx, &design)?;
+    let old = read_design(tx, id)?.ok_or(StoreError::DesignNotFound(id))?;
+    let mut design = old.clone();
     design.project_id = target_project_id;
     design.file_path =
         DocumentFiles::design_relative_path(target_project_id, design.id, design.kind);
     design.updated_at = now_millis();
     write_design(tx, &design)?;
-    insert_design_indexes(tx, &design)?;
+    update_design_indexes(tx, &old, &design)?;
     Ok(design)
 }
 
@@ -434,79 +491,45 @@ fn decode_be_u64(value: &[u8]) -> Option<u64> {
     Some(u64::from_be_bytes(bytes))
 }
 
-pub(crate) fn read_meta_u64(tx: &WriteTransaction, key: &str) -> Result<Option<u64>, StoreError> {
-    let raw = {
-        let meta = tx.open_table(META_TABLE)?;
-        meta.get(key)?.map(|value| value.value().to_vec())
-    };
-    match raw {
-        None => Ok(None),
-        Some(bytes) => decode_be_u64(&bytes)
-            .map(Some)
-            .ok_or_else(|| StoreError::corrupt("meta", format!("{key} is not a u64"))),
-    }
-}
-
-fn write_meta_u64(tx: &WriteTransaction, key: &str, value: u64) -> Result<(), StoreError> {
-    let bytes = value.to_be_bytes();
-    let mut meta = tx.open_table(META_TABLE)?;
-    meta.insert(key, bytes.as_slice())?;
-    Ok(())
-}
-
 fn remove_recent_for_design(tx: &WriteTransaction, design_id: DesignId) -> Result<(), StoreError> {
-    let seq = {
-        let ids = tx.open_table(RECENT_IDS_TABLE)?;
-        match ids.get(design_id.as_bytes().as_slice())? {
-            Some(value) => decode_be_u64(value.value())
-                .ok_or_else(|| StoreError::corrupt("recents_by_design", "malformed sequence"))?,
-            None => return Ok(()),
-        }
+    let mut ids = tx.open_table(RECENT_IDS_TABLE)?;
+    let seq = match ids.get(design_id.as_bytes().as_slice())? {
+        Some(value) => decode_be_u64(value.value())
+            .ok_or_else(|| StoreError::corrupt("recents_by_design", "malformed sequence"))?,
+        None => return Ok(()),
     };
     let seq_bytes = seq.to_be_bytes();
     {
         let mut recents = tx.open_table(RECENTS_TABLE)?;
         recents.remove(seq_bytes.as_slice())?;
     }
-    let mut ids = tx.open_table(RECENT_IDS_TABLE)?;
     ids.remove(design_id.as_bytes().as_slice())?;
     Ok(())
 }
 
 fn trim_recents(tx: &WriteTransaction) -> Result<(), StoreError> {
     let limit = u64::try_from(MAX_RECENTS).unwrap_or(u64::MAX);
-    loop {
-        let oldest = {
-            let recents = tx.open_table(RECENTS_TABLE)?;
-            if recents.len()? <= limit {
-                None
-            } else {
-                match recents.first()? {
-                    Some((key, value)) => {
-                        let seq = decode_be_u64(key.value()).ok_or_else(|| {
-                            StoreError::corrupt("recents", "malformed sequence key")
-                        })?;
-                        let design_id = Uuid::from_slice(value.value()).map_err(|_| {
-                            StoreError::corrupt("recents", "malformed design identifier")
-                        })?;
-                        Some((seq, design_id))
-                    }
-                    None => None,
-                }
+    let mut recents = tx.open_table(RECENTS_TABLE)?;
+    if recents.len()? <= limit {
+        return Ok(());
+    }
+    let mut ids = tx.open_table(RECENT_IDS_TABLE)?;
+    while recents.len()? > limit {
+        let oldest = match recents.first()? {
+            Some((key, value)) => {
+                let seq = decode_be_u64(key.value())
+                    .ok_or_else(|| StoreError::corrupt("recents", "malformed sequence key"))?;
+                let design_id = Uuid::from_slice(value.value())
+                    .map_err(|_| StoreError::corrupt("recents", "malformed design identifier"))?;
+                Some((seq, design_id))
             }
+            None => None,
         };
         let Some((seq, design_id)) = oldest else {
             break;
         };
-        let seq_bytes = seq.to_be_bytes();
-        {
-            let mut recents = tx.open_table(RECENTS_TABLE)?;
-            recents.remove(seq_bytes.as_slice())?;
-        }
-        {
-            let mut ids = tx.open_table(RECENT_IDS_TABLE)?;
-            ids.remove(design_id.as_bytes().as_slice())?;
-        }
+        recents.remove(seq.to_be_bytes().as_slice())?;
+        ids.remove(design_id.as_bytes().as_slice())?;
     }
     Ok(())
 }
@@ -518,10 +541,18 @@ pub(crate) fn touch_design(tx: &WriteTransaction, id: DesignId) -> Result<Design
     write_design(tx, &design)?;
 
     remove_recent_for_design(tx, id)?;
-    let seq = read_meta_u64(tx, RECENTS_SEQ_KEY)?
-        .unwrap_or(0)
-        .saturating_add(1);
-    write_meta_u64(tx, RECENTS_SEQ_KEY, seq)?;
+    let seq = {
+        let mut meta = tx.open_table(META_TABLE)?;
+        let current = match meta.get(RECENTS_SEQ_KEY)? {
+            Some(value) => decode_be_u64(value.value()).ok_or_else(|| {
+                StoreError::corrupt("meta", format!("{RECENTS_SEQ_KEY} is not a u64"))
+            })?,
+            None => 0,
+        };
+        let seq = current.saturating_add(1);
+        meta.insert(RECENTS_SEQ_KEY, seq.to_be_bytes().as_slice())?;
+        seq
+    };
     let seq_bytes = seq.to_be_bytes();
     {
         let mut recents = tx.open_table(RECENTS_TABLE)?;
@@ -544,14 +575,14 @@ pub(crate) fn record_saved_metadata(
     saved_at: UnixMillis,
 ) -> Result<Design, StoreError> {
     let mut design = read_design(tx, id)?.ok_or(StoreError::DesignNotFound(id))?;
-    remove_design_indexes(tx, &design)?;
+    let old_updated_at = design.updated_at;
     design.content_hash = Some(content_hash);
     design.size = size;
     design.file_mtime = Some(modified_at);
     design.updated_at = saved_at;
     design.version = design.version.saturating_add(1);
     write_design(tx, &design)?;
-    insert_design_indexes(tx, &design)?;
+    replace_updated_index(tx, id, old_updated_at, saved_at)?;
     Ok(design)
 }
 
@@ -564,14 +595,14 @@ pub(crate) fn finish_pending_write(
     if let Some(mut design) = read_design(tx, pending.design_id)?
         && design.file_path == pending.final_path
     {
-        remove_design_indexes(tx, &design)?;
+        let old_updated_at = design.updated_at;
         design.content_hash = Some(pending.new_hash.clone());
         design.size = pending.new_size;
         design.file_mtime = Some(actual_mtime);
         design.updated_at = pending.started_at;
         design.version = design.version.saturating_add(1);
         write_design(tx, &design)?;
-        insert_design_indexes(tx, &design)?;
+        replace_updated_index(tx, pending.design_id, old_updated_at, pending.started_at)?;
         finalized = true;
     }
     let mut table = tx.open_table(PENDING_WRITES_TABLE)?;

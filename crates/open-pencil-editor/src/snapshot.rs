@@ -1,8 +1,17 @@
 //! Editor snapshot capture and restoration.
 
-use open_pencil_graph::Document;
+use std::collections::HashSet;
 
-use crate::{Editor, EditorError, EditorSnapshot};
+use open_pencil_graph::Document;
+use serde::Serialize;
+
+use crate::{Editor, EditorError, EditorSnapshot, EditorState};
+
+#[derive(Serialize)]
+struct EditorSnapshotRef<'a> {
+    document: &'a Document,
+    state: &'a EditorState,
+}
 
 impl Editor {
     // ----- snapshots -------------------------------------------------------
@@ -31,19 +40,18 @@ impl Editor {
                 state.current_page = document.default_page();
             }
         }
-        let mut seen = Vec::new();
+        let mut seen = HashSet::with_capacity(state.selection.len());
         for id in &state.selection {
             if !document.contains(*id) || document.is_page(*id) {
                 return Err(EditorError::InvalidSnapshot(format!(
                     "selection contains invalid node {id}"
                 )));
             }
-            if seen.contains(id) {
+            if !seen.insert(*id) {
                 return Err(EditorError::InvalidSnapshot(format!(
                     "selection contains duplicate node {id}"
                 )));
             }
-            seen.push(*id);
         }
         state.document_version = document.revision();
         Ok(Self::from_parts(document, state))
@@ -51,7 +59,11 @@ impl Editor {
 
     /// Serializes an editor snapshot to JSON.
     pub fn to_json(&self) -> Result<String, EditorError> {
-        serde_json::to_string(&self.snapshot()).map_err(|error| EditorError::Serialization {
+        let snapshot = EditorSnapshotRef {
+            document: self.document(),
+            state: self.state(),
+        };
+        serde_json::to_string(&snapshot).map_err(|error| EditorError::Serialization {
             format: "json",
             message: error.to_string(),
         })
@@ -69,7 +81,11 @@ impl Editor {
 
     /// Serializes an editor snapshot to postcard bytes.
     pub fn to_postcard(&self) -> Result<Vec<u8>, EditorError> {
-        postcard::to_allocvec(&self.snapshot()).map_err(|error| EditorError::Serialization {
+        let snapshot = EditorSnapshotRef {
+            document: self.document(),
+            state: self.state(),
+        };
+        postcard::to_allocvec(&snapshot).map_err(|error| EditorError::Serialization {
             format: "postcard",
             message: error.to_string(),
         })

@@ -1,5 +1,7 @@
 //! Property-editing commands that mutate node appearance and content with undo history.
 
+use std::sync::Arc;
+
 use open_pencil_graph::{Color, CornerRadii, DocumentError, NodeId, Paint, Stroke};
 
 use crate::{Editor, EditorError};
@@ -221,7 +223,7 @@ impl Editor {
         &mut self,
         content: impl Into<String>,
     ) -> Result<(), EditorError> {
-        let content = content.into();
+        let content: Arc<str> = Arc::from(content.into());
         let ids = self.selected_top_ids();
         if ids.is_empty() {
             return Ok(());
@@ -229,7 +231,7 @@ impl Editor {
         self.with_tx("Set text", None, |tx| {
             for id in &ids {
                 if tx.document().contains(*id) {
-                    tx.set_text_content(*id, content.clone())?;
+                    tx.set_text_content(*id, Arc::clone(&content))?;
                 }
             }
             Ok(((), None))
@@ -296,8 +298,7 @@ impl Editor {
     }
 
     pub(crate) fn selected_top_ids(&self) -> Vec<NodeId> {
-        let selected = self.state().selection.to_vec();
-        self.top_level_ids(&selected)
+        self.top_level_ids(&self.state().selection)
     }
 }
 

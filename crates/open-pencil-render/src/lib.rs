@@ -31,15 +31,15 @@
 //! # Current scope and known limits
 //!
 //! The CPU backend covers solid/linear/radial fills, corner radii, rotation, opacity, clipping,
-//! strokes (cap/join/width/dash), polygon/star/line/ellipse/vector-bounds geometry, and
-//! solid/gradient text with glyph outlines from `skrifa`. The GPU backend renders rounded
-//! rectangles, ellipses, lines, solid/linear/radial paints, basic strokes, scissor clips, and
-//! glyph-atlas text; polygon/star/vector paths are deferred to a future Vello/path pass and are
-//! skipped on the GPU. Both backends currently use the sRGB fast path ([`ColorSpace::Srgb`]) and
-//! source-over blending only. Group/frame opacity multiplies into children instead of isolating an
-//! offscreen layer, rotated clips are approximated by their axis-aligned bounds, image paints draw
-//! a placeholder until image assets are wired, and effects (blur/shadow/glass), non-normal blend
-//! modes, masks, P3/linear color management, and `SkSL` shaders remain extension points.
+//! strokes (cap/join/width/dash), polygon/star/line/ellipse/vector-bounds geometry, image paints
+//! with fill/fit/crop/tile placement, and solid/gradient text with glyph outlines from `skrifa`.
+//! The GPU backend renders rounded rectangles, ellipses, lines, solid/linear/radial/image paints,
+//! basic strokes, scissor clips, and glyph-atlas text; polygon/star/vector paths are deferred to a
+//! future Vello/path pass and are skipped on the GPU. Both backends currently use the sRGB fast
+//! path ([`ColorSpace::Srgb`]) and source-over blending only. Group/frame opacity multiplies into
+//! children instead of isolating an offscreen layer, rotated clips are approximated by their
+//! axis-aligned bounds, and effects (blur/shadow/glass), non-normal blend modes, masks, P3/linear
+//! color management, and `SkSL` shaders remain extension points.
 #![forbid(unsafe_code)]
 
 mod builder;
@@ -59,7 +59,10 @@ pub use builder::{
     SceneBuilder, paint_spec_from_paint,
 };
 pub use color::ColorSpace;
-pub use cpu::{CpuRenderer, render_cpu, render_cpu_with_engine, render_scene_cpu};
+pub use cpu::{
+    CpuRenderer, render_cpu, render_cpu_with_engine, render_node_cpu, render_node_cpu_with_engine,
+    render_scene_cpu,
+};
 pub use error::RenderError;
 pub use geometry::{Affine2D, DeviceClip, Viewport, intersect_rects, transformed_bounds};
 pub use glyph::{

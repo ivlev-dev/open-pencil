@@ -117,13 +117,13 @@ fn render_png(context: &mut ToolContext, arguments: &Value) -> Result<Value, Too
     let base64 = STANDARD.encode(&rendered.png);
     let mut value = render_metadata_json(&rendered, page, node, scale);
     if let Some(object) = value.as_object_mut() {
-        object.insert(
-            "image".to_owned(),
-            json!({
-                "mime_type": "image/png",
-                "base64": base64,
-            }),
+        let mut image = serde_json::Map::with_capacity(2);
+        image.insert(
+            "mime_type".to_owned(),
+            Value::String("image/png".to_owned()),
         );
+        image.insert("base64".to_owned(), Value::String(base64));
+        object.insert("image".to_owned(), Value::Object(image));
     }
     Ok(value)
 }

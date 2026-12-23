@@ -278,6 +278,29 @@ fn registers_font_files_and_metadata_override() {
 }
 
 #[test]
+fn registers_font_file_from_disk() {
+    let path =
+        std::env::temp_dir().join(format!("open-pencil-text-{}-font.ttf", std::process::id()));
+    std::fs::write(&path, INTER).unwrap();
+    let mut engine = TextEngine::new_without_system_fonts();
+    let families = engine.register_font_file(&path, None).unwrap();
+    let empty_path =
+        std::env::temp_dir().join(format!("open-pencil-text-{}-empty.ttf", std::process::id()));
+    std::fs::write(&empty_path, []).unwrap();
+    let empty = engine.register_font_file(&empty_path, None);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&empty_path);
+    assert!(matches!(empty, Err(TextError::NoFontsInData)));
+    let family = families
+        .iter()
+        .find(|family| !family.name.is_empty())
+        .map(|family| family.name.clone())
+        .unwrap();
+    let style = TextStyle::default().with_family(family);
+    assert!(engine.layout("Disk font", &style, None).unwrap().width > 0.0);
+}
+
+#[test]
 fn rejects_invalid_styles_and_widths() {
     let (mut engine, family) = inter_engine();
     let style = TextStyle::default().with_family(family);
@@ -324,6 +347,49 @@ fn caches_layouts_per_style_text_and_width() {
     assert_eq!(engine.cache_stats().entries, 1);
     engine.clear_cache();
     assert_eq!(engine.cache_stats().entries, 0);
+}
+
+#[test]
+fn cache_evicts_least_recently_used_layout() {
+    let (mut engine, family) = inter_engine();
+    let style = TextStyle::default().with_family(family).with_size(18.0);
+    engine.set_cache_limits(2, 8 * 1024 * 1024);
+    let alpha = engine.layout("alpha", &style, None).unwrap();
+    let beta = engine.layout("beta", &style, None).unwrap();
+    let alpha_hit = engine.layout("alpha", &style, None).unwrap();
+    assert!(Arc::ptr_eq(&alpha, &alpha_hit));
+    let gamma = engine.layout("gamma", &style, None).unwrap();
+    assert_eq!(engine.cache_stats().entries, 2);
+    let beta_again = engine.layout("beta", &style, None).unwrap();
+    assert!(!Arc::ptr_eq(&beta, &beta_again));
+    assert_eq!(engine.cache_stats().misses, 4);
+    let gamma_again = engine.layout("gamma", &style, None).unwrap();
+    assert!(Arc::ptr_eq(&gamma, &gamma_again));
+    assert_eq!(engine.cache_stats().hits, 2);
+}
+
+#[test]
+fn cache_keys_distinguish_features_variations_and_fallbacks() {
+    let mut engine = TextEngine::new_without_system_fonts();
+    let families = engine.register_font_bytes(INTER_VARIABLE, None).unwrap();
+    let family = families[0].name.clone();
+    let base = TextStyle::default().with_family(family).with_size(24.0);
+    let plain = engine.layout("Hello", &base, None).unwrap();
+    let plain_hit = engine.layout("Hello", &base, None).unwrap();
+    assert!(Arc::ptr_eq(&plain, &plain_hit));
+    let featured_style = base
+        .clone()
+        .with_features(vec![FontFeatureSetting::new("liga", 0).unwrap()])
+        .with_variations(vec![FontVariationSetting::new("wght", 700.0).unwrap()]);
+    let featured = engine.layout("Hello", &featured_style, None).unwrap();
+    let featured_hit = engine.layout("Hello", &featured_style, None).unwrap();
+    assert!(!Arc::ptr_eq(&plain, &featured));
+    assert!(Arc::ptr_eq(&featured, &featured_hit));
+    let fallback_style = base.clone().with_fallbacks(["Missing Font"]);
+    let fallback = engine.layout("Hello", &fallback_style, None).unwrap();
+    assert!(!Arc::ptr_eq(&plain, &fallback));
+    assert_eq!(engine.cache_stats().hits, 2);
+    assert_eq!(engine.cache_stats().misses, 3);
 }
 
 #[test]

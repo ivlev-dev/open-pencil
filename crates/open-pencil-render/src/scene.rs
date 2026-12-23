@@ -13,6 +13,7 @@ use open_pencil_graph::{
 
 use crate::color::ColorSpace;
 use crate::geometry::{Affine2D, Viewport};
+use crate::image::RgbaImage;
 
 /// Key identifying a font face stored in a [`FrameScene`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -46,7 +47,7 @@ pub enum PaintSpec {
         /// Radius in logical pixels.
         radius: f32,
     },
-    /// An image paint placeholder (decoded image assets are not wired yet).
+    /// An image paint referencing a decoded asset in [`FrameScene::images`].
     Image {
         /// Content reference from the document.
         reference: String,
@@ -97,7 +98,7 @@ pub struct StrokeStyle {
 }
 
 /// A shape geometry in node-local coordinates `0..width` by `0..height`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
     /// A rounded rectangle with per-corner radii.
     RoundedRect {
@@ -246,6 +247,8 @@ pub struct FrameScene {
     pub ops: Vec<DrawOp>,
     /// Font blobs referenced by [`TextDraw`] runs.
     pub fonts: HashMap<FontKey, Arc<[u8]>>,
+    /// Decoded image assets referenced by image paints, keyed by content reference.
+    pub images: HashMap<String, Arc<RgbaImage>>,
 }
 
 impl FrameScene {
@@ -258,6 +261,7 @@ impl FrameScene {
             color_space: ColorSpace::Srgb,
             ops: Vec::new(),
             fonts: HashMap::new(),
+            images: HashMap::new(),
         }
     }
 

@@ -26,11 +26,11 @@ pub enum Command {
     Info(InfoArgs),
     /// Print the layer tree of a document.
     Tree(TreeArgs),
-    /// Export a document as PNG, SVG, FIG, JAM, or DECK.
+    /// Export a document as PNG, SVG, FIG, JAM, DECK, or PSD.
     Export(ExportArgs),
     /// Render a document page or node to PNG.
     Render(RenderArgs),
-    /// Convert between FIG, JAM, DECK, and SVG documents.
+    /// Convert between FIG, JAM, DECK, SVG, and PSD documents.
     Convert(ConvertArgs),
     /// List available headless tools.
     Tools(ToolsArgs),
@@ -75,6 +75,10 @@ pub enum DocumentFormatArg {
     Deck,
     /// SVG document.
     Svg,
+    /// Adobe Photoshop document.
+    Psd,
+    /// Adobe Photoshop large document.
+    Psb,
 }
 
 /// Output formats for `export`.
@@ -90,6 +94,10 @@ pub enum ExportFormatArg {
     Deck,
     /// SVG document.
     Svg,
+    /// Adobe Photoshop document.
+    Psd,
+    /// Adobe Photoshop large document.
+    Psb,
 }
 
 /// Arguments for `export`.

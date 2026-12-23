@@ -1,5 +1,7 @@
 //! The editor facade over the document graph.
 
+use std::collections::HashSet;
+
 use open_pencil_graph::{
     ChangeSet, DEFAULT_HISTORY_LIMIT, Document, DocumentError, DocumentKind, History, NodeId,
     Point, Rect, Size, Transaction,
@@ -53,6 +55,18 @@ impl Editor {
             listeners: Vec::new(),
             next_listener_id: 1,
         })
+    }
+
+    pub fn from_validated_document(document: Document) -> Self {
+        let current_page = document.default_page();
+        let state = EditorState::new(current_page, document.revision());
+        Self {
+            document,
+            state,
+            history: History::with_limit(DEFAULT_HISTORY_LIMIT),
+            listeners: Vec::new(),
+            next_listener_id: 1,
+        }
     }
 
     /// Returns the underlying document for reading.
@@ -213,22 +227,19 @@ impl Editor {
     /// Selects all top-level nodes on the current page.
     pub fn select_all(&mut self) -> Result<(), EditorError> {
         let page = self.current_page()?;
-        let children = self
-            .document
-            .children(page)
-            .map(<[NodeId]>::to_vec)
-            .unwrap_or_default();
-        let sanitized = self.sanitize_selection(children);
+        let sanitized = match self.document.children(page) {
+            Some(children) => self.sanitize_selection(children.iter().copied()),
+            None => Vec::new(),
+        };
         self.apply_selection(sanitized, false);
         Ok(())
     }
 
     /// Replaces the selection with the direct children of the selected containers.
     pub fn select_children(&mut self) {
-        let ids = self.state.selection.clone();
         let mut next = Vec::new();
-        for id in ids {
-            if let Some(children) = self.document.children(id) {
+        for id in &self.state.selection {
+            if let Some(children) = self.document.children(*id) {
                 next.extend_from_slice(children);
             }
         }
@@ -238,10 +249,9 @@ impl Editor {
 
     /// Replaces the selection with the parents of the selected nodes, excluding page roots.
     pub fn select_parent(&mut self) {
-        let ids = self.state.selection.clone();
         let mut next = Vec::new();
-        for id in ids {
-            if let Some(parent) = self.document.parent(id)
+        for id in &self.state.selection {
+            if let Some(parent) = self.document.parent(*id)
                 && !self.document.is_page(parent)
             {
                 next.push(parent);
@@ -253,10 +263,9 @@ impl Editor {
 
     /// Replaces the selection with all siblings of the selected nodes.
     pub fn select_siblings(&mut self) {
-        let ids = self.state.selection.clone();
         let mut next = Vec::new();
-        for id in ids {
-            if let Some(parent) = self.document.parent(id)
+        for id in &self.state.selection {
+            if let Some(parent) = self.document.parent(*id)
                 && let Some(children) = self.document.children(parent)
             {
                 next.extend_from_slice(children);
@@ -366,7 +375,7 @@ impl Editor {
         padding: f32,
     ) -> Result<(), EditorError> {
         Self::validate_fit_args(viewport_size, padding)?;
-        let ids = self.sanitize_selection(self.state.selection.clone());
+        let ids = self.sanitize_selection(self.state.selection.iter().copied());
         if ids.is_empty() {
             return Err(EditorError::EmptySelection);
         }
@@ -389,6 +398,9 @@ impl Editor {
 
     /// Undoes the latest history step and restores selection and page context.
     pub fn undo(&mut self) -> Result<bool, EditorError> {
+        if !self.history.can_undo() {
+            return Ok(false);
+        }
         let before = self.context();
         let Some(context) = self.history.undo(&mut self.document)? else {
             return Ok(false);
@@ -400,6 +412,9 @@ impl Editor {
 
     /// Redoes the next history step and restores selection and page context.
     pub fn redo(&mut self) -> Result<bool, EditorError> {
+        if !self.history.can_redo() {
+            return Ok(false);
+        }
         let before = self.context();
         let Some(context) = self.history.redo(&mut self.document)? else {
             return Ok(false);
@@ -430,8 +445,9 @@ impl Editor {
 
     pub(crate) fn sanitize_selection(&self, ids: impl IntoIterator<Item = NodeId>) -> Vec<NodeId> {
         let mut result = Vec::new();
+        let mut seen = HashSet::new();
         for id in ids {
-            if self.document.contains(id) && !self.document.is_page(id) && !result.contains(&id) {
+            if self.document.contains(id) && !self.document.is_page(id) && seen.insert(id) {
                 result.push(id);
             }
         }
@@ -440,17 +456,31 @@ impl Editor {
 
     /// Returns selected nodes that are live, non-page, and not descendants of another selected node.
     pub(crate) fn top_level_ids(&self, ids: &[NodeId]) -> Vec<NodeId> {
-        let live: Vec<NodeId> = ids
-            .iter()
-            .copied()
-            .filter(|id| self.document.contains(*id) && !self.document.is_page(*id))
-            .collect();
-        let mut result = Vec::new();
+        let mut live = Vec::with_capacity(ids.len());
+        let mut live_set = HashSet::with_capacity(ids.len());
+        for id in ids {
+            if self.document.contains(*id) && !self.document.is_page(*id) && live_set.insert(*id) {
+                live.push(*id);
+            }
+        }
+        let limit = self.document.node_count();
+        let mut result = Vec::with_capacity(live.len());
         for id in &live {
-            let covered = live
-                .iter()
-                .any(|other| *other != *id && self.document.is_ancestor(*other, *id));
-            if !covered && !result.contains(id) {
+            let mut covered = false;
+            let mut current = self.document.parent(*id);
+            let mut steps = 0;
+            while let Some(parent) = current {
+                if live_set.contains(&parent) {
+                    covered = true;
+                    break;
+                }
+                if steps >= limit {
+                    break;
+                }
+                steps += 1;
+                current = self.document.parent(parent);
+            }
+            if !covered {
                 result.push(*id);
             }
         }
@@ -474,7 +504,8 @@ impl Editor {
     }
 
     pub(crate) fn apply_selection(&mut self, selection: Vec<NodeId>, update_page: bool) {
-        let before = self.context();
+        let previous_page = self.state.current_page;
+        let selection_changed = self.state.selection != selection;
         self.state.selection = selection;
         if update_page
             && let Some(page) = self
@@ -485,12 +516,22 @@ impl Editor {
         {
             self.state.current_page = Some(page);
         }
-        if before.selection == self.state.selection
-            && before.current_page == self.state.current_page
-        {
+        let page_changed = previous_page != self.state.current_page;
+        if !selection_changed && !page_changed {
             return;
         }
-        self.notify(&before, false);
+        self.state.document_version = self.document.revision();
+        self.state.version = self.state.version.saturating_add(1);
+        let mut events = Vec::with_capacity(2);
+        if selection_changed {
+            events.push(EditorEvent::SelectionChanged {
+                selection: self.state.selection.clone(),
+            });
+        }
+        if page_changed && let Some(page) = self.state.current_page {
+            events.push(EditorEvent::PageChanged { page });
+        }
+        self.emit(&events);
     }
 
     pub(crate) fn notify(&mut self, before: &SelectionContext, doc_changed: bool) {

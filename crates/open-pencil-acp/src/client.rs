@@ -16,7 +16,7 @@ use agent_client_protocol::v1::schema::{
     ElicitationFormCapabilities, FileSystemCapabilities, Implementation, InitializeRequest,
     RequestPermissionOutcome, RequestPermissionResponse, SelectedPermissionOutcome,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::io::AsyncRead;
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -30,8 +30,8 @@ use crate::event::{AcpEvent, AcpUpdate, AuditEvent, AuditKind};
 use crate::framing::{LineError, LineReader};
 use crate::jsonrpc::{
     INVALID_PARAMS, INVALID_REQUEST, JsonRpcId, MAX_JSON_DEPTH, METHOD_NOT_FOUND, RpcMessage,
-    error_line, notification_line, parse_json_strict, parse_rpc_message, request_line,
-    success_line,
+    error_line, json_exceeds_limit, notification_line, parse_json_strict, parse_rpc_message,
+    request_line, success_line,
 };
 use crate::policy::{
     McpServerConfig, OwnToolPolicy, has_validated_own_server, opencode_tool_identity,
@@ -1362,7 +1362,7 @@ impl Actor {
                 self.handle_request(id, &method, params).await;
             }
             Ok(RpcMessage::Notification { method, params }) => {
-                self.handle_notification(&method, &params).await;
+                self.handle_notification(&method, params).await;
             }
             Ok(RpcMessage::Response { id, result }) => {
                 self.handle_response(id, Ok(result)).await;
@@ -1389,7 +1389,7 @@ impl Actor {
         }
     }
 
-    async fn handle_notification(&mut self, method: &str, params: &Value) {
+    async fn handle_notification(&mut self, method: &str, params: Value) {
         match method {
             "session/update" => self.handle_session_update(params).await,
             "$/cancel_request" => {
@@ -1596,7 +1596,7 @@ async fn reader_task(
     loop {
         match lines.next_line().await {
             Ok(Some(line)) => {
-                let event = match parse_json_strict(&line, MAX_JSON_DEPTH) {
+                let event = match parse_json_strict(line, MAX_JSON_DEPTH) {
                     Ok(value) => InternalEvent::Message(value),
                     Err(error) => InternalEvent::Malformed(error.0),
                 };

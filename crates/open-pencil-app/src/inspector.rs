@@ -1,8 +1,11 @@
 //! Pure inspector value helpers: parse/format colors and numbers, summarize a node's paint and
 //! typography, and build updated graph values for editor commands.
 
+use std::fmt;
+
 use open_pencil_graph::{
-    Color, GradientStop, Node, Paint, PaintKind, Point, Stroke, TextAlign, TextPayload,
+    Color, GradientStop, Node, Paint, PaintKind, Point, Stroke, StrokeAlign, StrokeCap, StrokeJoin,
+    TextAlign, TextPayload,
 };
 
 use crate::error::AppError;
@@ -79,18 +82,28 @@ pub struct TextSummary {
     pub line_height: String,
 }
 
-/// Formats a finite number with at most two decimal places.
-#[must_use]
-pub fn format_number(value: f32) -> String {
+fn write_number(value: f32, out: &mut dyn fmt::Write) -> fmt::Result {
     if !value.is_finite() {
-        return "0".to_owned();
+        return out.write_str("0");
     }
     let rounded = (value * 100.0).round() / 100.0;
     if (rounded - rounded.round()).abs() < 1e-4 {
-        format!("{rounded:.0}")
+        write!(out, "{rounded:.0}")
     } else {
-        format!("{rounded}")
+        write!(out, "{rounded}")
     }
+}
+
+/// Formats a finite number with at most two decimal places.
+#[must_use]
+pub fn format_number(value: f32) -> String {
+    let mut out = String::with_capacity(16);
+    let _ = write_number(value, &mut out);
+    out
+}
+
+pub(crate) fn format_number_shared(value: f32) -> slint::SharedString {
+    crate::model::shared_fmt(|out| write_number(value, out))
 }
 
 #[expect(
@@ -105,15 +118,34 @@ fn channel_u8(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+fn write_color_hex(color: Color, out: &mut dyn fmt::Write) -> fmt::Result {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let channels = [
+        channel_u8(color.r),
+        channel_u8(color.g),
+        channel_u8(color.b),
+    ];
+    let mut bytes = [b'#'; 7];
+    for (index, channel) in channels.into_iter().enumerate() {
+        bytes[1 + index * 2] = DIGITS[usize::from(channel >> 4)];
+        bytes[2 + index * 2] = DIGITS[usize::from(channel & 0x0f)];
+    }
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Err(fmt::Error);
+    };
+    out.write_str(text)
+}
+
 /// Formats an sRGB color as uppercase `#RRGGBB`.
 #[must_use]
 pub fn color_hex(color: Color) -> String {
-    format!(
-        "#{:02X}{:02X}{:02X}",
-        channel_u8(color.r),
-        channel_u8(color.g),
-        channel_u8(color.b)
-    )
+    let mut out = String::with_capacity(7);
+    let _ = write_color_hex(color, &mut out);
+    out
+}
+
+pub(crate) fn color_hex_shared(color: Color) -> slint::SharedString {
+    crate::model::shared_fmt(|out| write_color_hex(color, out))
 }
 
 /// Converts a graph color to a Slint color for swatches.
@@ -256,22 +288,39 @@ pub fn set_stroke_enabled(node: &Node, enabled: bool) -> Vec<Stroke> {
 /// opacity from the existing stroke when present.
 #[must_use]
 pub fn updated_stroke(existing: Option<&Stroke>, color: Color, weight: f32) -> Stroke {
-    let mut stroke = existing
-        .cloned()
-        .unwrap_or_else(|| Stroke::solid(default_stroke_color(), DEFAULT_STROKE_WIDTH));
-    let opacity = if stroke.paint.opacity.is_finite() {
-        stroke.paint.opacity.clamp(0.0, 1.0)
-    } else {
-        1.0
+    let (opacity, align, cap, join, dash_pattern) = match existing {
+        Some(stroke) => (
+            if stroke.paint.opacity.is_finite() {
+                stroke.paint.opacity.clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            stroke.align,
+            stroke.cap,
+            stroke.join,
+            stroke.dash_pattern.clone(),
+        ),
+        None => (
+            1.0,
+            StrokeAlign::Center,
+            StrokeCap::Butt,
+            StrokeJoin::Miter,
+            Vec::new(),
+        ),
     };
-    stroke.paint = Paint {
-        kind: PaintKind::Solid(color),
-        opacity,
+    Stroke {
+        paint: Paint {
+            kind: PaintKind::Solid(color),
+            opacity,
+            visible: true,
+        },
+        weight,
+        align,
+        cap,
+        join,
+        dash_pattern,
         visible: true,
-    };
-    stroke.weight = weight;
-    stroke.visible = true;
-    stroke
+    }
 }
 
 /// Returns the current fill mode of the primary fill.
@@ -368,15 +417,7 @@ fn gradient_stops(paint: &Paint) -> Option<Vec<GradientStop>> {
     }
 }
 
-/// Returns the default gradient stops used when converting a node's fill to a gradient.
-fn default_stops(node: &Node) -> Vec<GradientStop> {
-    let base = solid_fill_color(node)
-        .or_else(|| {
-            primary_fill(node)
-                .and_then(first_gradient_stop)
-                .map(|stop| stop.color)
-        })
-        .unwrap_or_else(default_fill_color);
+fn default_stops_from(base: Color) -> Vec<GradientStop> {
     let second = if base == Color::WHITE {
         Color::BLACK
     } else {
@@ -397,16 +438,31 @@ fn default_stops(node: &Node) -> Vec<GradientStop> {
 /// Summarizes the primary fill including gradient controls for the inspector.
 #[must_use]
 pub fn summarize_fill(node: &Node) -> FillSummary {
-    let mode = fill_mode(node);
     let primary = primary_fill(node);
+    let mode = match primary.map(|paint| &paint.kind) {
+        Some(PaintKind::LinearGradient { .. }) => FillMode::Linear,
+        Some(PaintKind::RadialGradient { .. }) => FillMode::Radial,
+        Some(PaintKind::Solid(_) | PaintKind::Image(_)) | None => FillMode::Solid,
+    };
     let (width, height) = node_size(node);
-    let solid_hex = solid_fill_color(node).map_or_else(String::new, color_hex);
-    let swatch = solid_fill_color(node)
-        .or_else(|| primary.and_then(first_gradient_stop).map(|stop| stop.color))
+    let solid_color = match primary.map(|paint| &paint.kind) {
+        Some(PaintKind::Solid(color)) => Some(*color),
+        _ => None,
+    };
+    let first_stop = primary.and_then(first_gradient_stop);
+    let swatch = solid_color
+        .or_else(|| first_stop.map(|stop| stop.color))
         .unwrap_or(Color::TRANSPARENT);
-    let stops = primary
-        .and_then(gradient_stops)
-        .unwrap_or_else(|| default_stops(node));
+    let stops = match primary.and_then(gradient_stops) {
+        Some(stops) => stops,
+        None => {
+            let base = solid_color
+                .or_else(|| first_stop.map(|stop| stop.color))
+                .unwrap_or_else(default_fill_color);
+            default_stops_from(base)
+        }
+    };
+    let solid_hex = solid_color.map_or_else(String::new, color_hex);
     let (angle, center_x_percent, center_y_percent, radius) = match primary.map(|paint| &paint.kind)
     {
         Some(PaintKind::LinearGradient { from, to, .. }) => {
@@ -460,26 +516,31 @@ pub fn convert_fill_mode(node: &Node, mode: FillMode) -> Paint {
     let opacity = primary.map_or(1.0, |paint| paint.opacity);
     let visible = primary.is_none_or(|paint| paint.visible);
     let (width, height) = node_size(node);
-    let solid_color = solid_fill_color(node)
-        .or_else(|| primary.and_then(first_gradient_stop).map(|stop| stop.color));
-    let stops = primary
-        .and_then(gradient_stops)
-        .unwrap_or_else(|| default_stops(node));
+    let solid_color = match primary.map(|paint| &paint.kind) {
+        Some(PaintKind::Solid(color)) => Some(*color),
+        _ => None,
+    };
+    let gradient_base =
+        solid_color.or_else(|| primary.and_then(first_gradient_stop).map(|stop| stop.color));
     let kind = match mode {
-        FillMode::Solid => PaintKind::Solid(solid_color.unwrap_or_else(|| {
-            stops
-                .first()
-                .map_or_else(default_fill_color, |stop| stop.color)
-        })),
+        FillMode::Solid => PaintKind::Solid(gradient_base.unwrap_or_else(default_fill_color)),
         FillMode::Linear => {
+            let stops = primary.and_then(gradient_stops).unwrap_or_else(|| {
+                default_stops_from(gradient_base.unwrap_or_else(default_fill_color))
+            });
             let (from, to) = linear_points(width, height, 0.0);
             PaintKind::LinearGradient { stops, from, to }
         }
-        FillMode::Radial => PaintKind::RadialGradient {
-            stops,
-            center: Point::new(width * 0.5, height * 0.5),
-            radius: (width.max(height) * 0.5).max(1.0),
-        },
+        FillMode::Radial => {
+            let stops = primary.and_then(gradient_stops).unwrap_or_else(|| {
+                default_stops_from(gradient_base.unwrap_or_else(default_fill_color))
+            });
+            PaintKind::RadialGradient {
+                stops,
+                center: Point::new(width * 0.5, height * 0.5),
+                radius: (width.max(height) * 0.5).max(1.0),
+            }
+        }
     };
     Paint {
         kind,
@@ -581,12 +642,11 @@ pub fn update_linear_angle(node: &Node, degrees: f32) -> Result<Paint, AppError>
     }
     let mut paint = gradient_paint_mut(node, "Angle applies to linear gradient fills.")?;
     let (width, height) = node_size(node);
-    let PaintKind::LinearGradient { stops, .. } = &paint.kind else {
+    let PaintKind::LinearGradient { stops, .. } = paint.kind else {
         return Err(AppError::Message(
             "Angle applies to linear gradient fills.".to_owned(),
         ));
     };
-    let stops = stops.clone();
     let (from, to) = linear_points(width, height, degrees);
     paint.kind = PaintKind::LinearGradient { stops, from, to };
     Ok(paint)
@@ -609,13 +669,11 @@ pub fn update_radial_center(
     }
     let mut paint = gradient_paint_mut(node, "Center applies to radial gradient fills.")?;
     let (width, height) = node_size(node);
-    let PaintKind::RadialGradient { stops, radius, .. } = &paint.kind else {
+    let PaintKind::RadialGradient { stops, radius, .. } = paint.kind else {
         return Err(AppError::Message(
             "Center applies to radial gradient fills.".to_owned(),
         ));
     };
-    let stops = stops.clone();
-    let radius = *radius;
     paint.kind = PaintKind::RadialGradient {
         stops,
         center: Point::new(width * x_percent / 100.0, height * y_percent / 100.0),
@@ -632,13 +690,11 @@ pub fn update_radial_radius(node: &Node, radius: f32) -> Result<Paint, AppError>
         ));
     }
     let mut paint = gradient_paint_mut(node, "Radius applies to radial gradient fills.")?;
-    let PaintKind::RadialGradient { stops, center, .. } = &paint.kind else {
+    let PaintKind::RadialGradient { stops, center, .. } = paint.kind else {
         return Err(AppError::Message(
             "Radius applies to radial gradient fills.".to_owned(),
         ));
     };
-    let stops = stops.clone();
-    let center = *center;
     paint.kind = PaintKind::RadialGradient {
         stops,
         center,
@@ -658,15 +714,31 @@ pub const fn text_align_label(align: TextAlign) -> &'static str {
     }
 }
 
+fn write_line_height(line_height: Option<f32>, out: &mut dyn fmt::Write) -> fmt::Result {
+    match line_height {
+        Some(value) if value.is_finite() && value > 0.0 => {
+            write_number(value, out)?;
+            out.write_str(" px")
+        }
+        _ => out.write_str("Auto"),
+    }
+}
+
 /// Human-readable label for an optional line height.
 #[must_use]
 pub fn line_height_label(line_height: Option<f32>) -> String {
-    match line_height {
-        Some(value) if value.is_finite() && value > 0.0 => {
-            format!("{} px", format_number(value))
-        }
-        _ => "Auto".to_owned(),
-    }
+    let Some(value) = line_height.filter(|value| value.is_finite() && *value > 0.0) else {
+        return "Auto".to_owned();
+    };
+    let number = format_number(value);
+    let mut out = String::with_capacity(number.len() + 3);
+    out.push_str(&number);
+    out.push_str(" px");
+    out
+}
+
+pub(crate) fn line_height_shared(line_height: Option<f32>) -> slint::SharedString {
+    crate::model::shared_fmt(|out| write_line_height(line_height, out))
 }
 
 /// Summarizes a text payload for the inspector.
@@ -720,6 +792,15 @@ mod tests {
         assert!(parse_hex_color("#12345", "Fill").is_err());
         assert_eq!(format_number(3.0), "3");
         assert_eq!(format_number(1.23456), "1.23");
+        assert_eq!(format_number_shared(3.0).as_str(), "3");
+        assert_eq!(format_number_shared(1.23456).as_str(), "1.23");
+        assert_eq!(format_number_shared(f32::NAN).as_str(), "0");
+        assert_eq!(color_hex_shared(color).as_str(), "#FF8800");
+        assert_eq!(
+            line_height_shared(Some(24.0)).as_str(),
+            line_height_label(Some(24.0))
+        );
+        assert_eq!(line_height_shared(None).as_str(), "Auto");
     }
 
     fn color_hex_parse(value: &str) -> Color {

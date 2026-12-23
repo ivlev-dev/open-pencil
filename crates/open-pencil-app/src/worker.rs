@@ -142,10 +142,7 @@ fn worker_main(
         };
         match core.apply(command) {
             Ok(snapshot) => {
-                let updated = BackendEvent::Updated {
-                    snapshot: snapshot.clone(),
-                };
-                ignore_send(events.send(updated));
+                ignore_send(events.send(BackendEvent::Updated { snapshot }));
                 if let Some(design_id) = opened {
                     let is_new = core.design_is_new(design_id).unwrap_or(false);
                     let result = core

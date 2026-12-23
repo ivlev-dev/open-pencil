@@ -22,40 +22,29 @@ fn decode_uuid(value: &[u8], table: &'static str) -> Result<Uuid, StoreError> {
 }
 
 fn read_project_in(read: &ReadTransaction, id: ProjectId) -> Result<Option<Project>, StoreError> {
-    let raw = {
-        let table = read.open_table(PROJECTS_TABLE)?;
-        table
-            .get(id.as_bytes().as_slice())?
-            .map(|value| value.value().to_vec())
-    };
-    raw.map(|bytes| txops::decode("projects", &bytes))
-        .transpose()
+    let table = read.open_table(PROJECTS_TABLE)?;
+    match table.get(id.as_bytes().as_slice())? {
+        Some(value) => txops::decode("projects", value.value()).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn read_design_in(read: &ReadTransaction, id: DesignId) -> Result<Option<Design>, StoreError> {
-    let raw = {
-        let table = read.open_table(DESIGNS_TABLE)?;
-        table
-            .get(id.as_bytes().as_slice())?
-            .map(|value| value.value().to_vec())
-    };
-    raw.map(|bytes| txops::decode("designs", &bytes))
-        .transpose()
+    let table = read.open_table(DESIGNS_TABLE)?;
+    match table.get(id.as_bytes().as_slice())? {
+        Some(value) => txops::decode("designs", value.value()).map(Some),
+        None => Ok(None),
+    }
 }
 
 fn all_projects(read: &ReadTransaction) -> Result<Vec<Project>, StoreError> {
-    let raw: Vec<Vec<u8>> = {
-        let table = read.open_table(PROJECTS_TABLE)?;
-        let mut items = Vec::new();
-        for entry in table.iter()? {
-            let (_, value) = entry?;
-            items.push(value.value().to_vec());
-        }
-        items
-    };
-    raw.iter()
-        .map(|bytes| txops::decode("projects", bytes))
-        .collect()
+    let table = read.open_table(PROJECTS_TABLE)?;
+    let mut projects = Vec::new();
+    for entry in table.iter()? {
+        let (_, value) = entry?;
+        projects.push(txops::decode("projects", value.value())?);
+    }
+    Ok(projects)
 }
 
 fn project_ids_from_names_index(
@@ -120,13 +109,12 @@ impl Catalog {
             }
             ProjectSort::CreatedAt => {
                 let mut projects = all_projects(&read)?;
-                projects.sort_by(|a, b| {
-                    a.created_at
-                        .cmp(&b.created_at)
-                        .then_with(|| {
-                            txops::normalize_name(&a.name).cmp(&txops::normalize_name(&b.name))
-                        })
-                        .then_with(|| a.id.cmp(&b.id))
+                projects.sort_by_cached_key(|project| {
+                    (
+                        project.created_at,
+                        txops::normalize_name(&project.name),
+                        project.id,
+                    )
                 });
                 if descending {
                     projects.reverse();
@@ -135,13 +123,12 @@ impl Catalog {
             }
             ProjectSort::UpdatedAt => {
                 let mut projects = all_projects(&read)?;
-                projects.sort_by(|a, b| {
-                    a.updated_at
-                        .cmp(&b.updated_at)
-                        .then_with(|| {
-                            txops::normalize_name(&a.name).cmp(&txops::normalize_name(&b.name))
-                        })
-                        .then_with(|| a.id.cmp(&b.id))
+                projects.sort_by_cached_key(|project| {
+                    (
+                        project.updated_at,
+                        txops::normalize_name(&project.name),
+                        project.id,
+                    )
                 });
                 if descending {
                     projects.reverse();
@@ -165,7 +152,7 @@ impl Catalog {
                 let (key, _) = entry?;
                 let (name_lower, id) = txops::decode_name_key(key.value())
                     .ok_or_else(|| StoreError::corrupt("project_names", "malformed key"))?;
-                if name_lower.contains(&needle) {
+                if name_lower.contains(needle.as_str()) {
                     ids.push(id);
                 }
             }
@@ -255,7 +242,7 @@ impl Catalog {
                 let (key, _) = entry?;
                 let (name_lower, id) = txops::decode_name_key(key.value())
                     .ok_or_else(|| StoreError::corrupt("designs_by_name", "malformed key"))?;
-                if name_lower.contains(needle) {
+                if name_lower.contains(needle.as_str()) {
                     ids.push(id);
                 }
             }
@@ -322,27 +309,17 @@ impl Catalog {
             {
                 continue;
             }
-            if let Some(needle) = &needle
-                && !txops::normalize_name(&design.name).contains(needle)
-            {
-                continue;
-            }
             designs.push(design);
         }
 
         match query.sort {
-            DesignSort::Name => designs.sort_by(|a, b| {
-                txops::normalize_name(&a.name)
-                    .cmp(&txops::normalize_name(&b.name))
-                    .then_with(|| a.id.cmp(&b.id))
-            }),
-            DesignSort::CreatedAt => designs.sort_by(|a, b| {
-                a.created_at
-                    .cmp(&b.created_at)
-                    .then_with(|| {
-                        txops::normalize_name(&a.name).cmp(&txops::normalize_name(&b.name))
-                    })
-                    .then_with(|| a.id.cmp(&b.id))
+            DesignSort::Name => {}
+            DesignSort::CreatedAt => designs.sort_by_cached_key(|design| {
+                (
+                    design.created_at,
+                    txops::normalize_name(&design.name),
+                    design.id,
+                )
             }),
             DesignSort::UpdatedAt => designs.sort_by(|a, b| {
                 a.updated_at
@@ -392,13 +369,10 @@ impl Catalog {
     pub fn get_setting(&self, key: &str) -> Result<Option<Value>, StoreError> {
         txops::validate_setting_key(key)?;
         let read = self.database.begin_read()?;
-        let raw = {
-            let table = read.open_table(SETTINGS_TABLE)?;
-            table.get(key)?.map(|value| value.value().to_owned())
-        };
-        match raw {
+        let table = read.open_table(SETTINGS_TABLE)?;
+        match table.get(key)? {
             None => Ok(None),
-            Some(text) => serde_json::from_str(&text)
+            Some(value) => serde_json::from_str(value.value())
                 .map(Some)
                 .map_err(|err| StoreError::corrupt("settings", err.to_string())),
         }
@@ -407,18 +381,12 @@ impl Catalog {
     /// Lists all settings as a sorted map.
     pub fn list_settings(&self) -> Result<BTreeMap<String, Value>, StoreError> {
         let read = self.database.begin_read()?;
-        let raw: Vec<(String, String)> = {
-            let table = read.open_table(SETTINGS_TABLE)?;
-            let mut items = Vec::new();
-            for entry in table.iter()? {
-                let (key, value) = entry?;
-                items.push((key.value().to_owned(), value.value().to_owned()));
-            }
-            items
-        };
+        let table = read.open_table(SETTINGS_TABLE)?;
         let mut settings = BTreeMap::new();
-        for (key, text) in raw {
-            let value: Value = serde_json::from_str(&text)
+        for entry in table.iter()? {
+            let (key, value) = entry?;
+            let key = key.value().to_owned();
+            let value = serde_json::from_str(value.value())
                 .map_err(|err| StoreError::corrupt("settings", err.to_string()))?;
             settings.insert(key, value);
         }
@@ -427,18 +395,13 @@ impl Catalog {
 
     pub(crate) fn pending_writes(&self) -> Result<Vec<PendingWrite>, StoreError> {
         let read = self.database.begin_read()?;
-        let raw: Vec<Vec<u8>> = {
-            let table = read.open_table(PENDING_WRITES_TABLE)?;
-            let mut items = Vec::new();
-            for entry in table.iter()? {
-                let (_, value) = entry?;
-                items.push(value.value().to_vec());
-            }
-            items
-        };
-        raw.iter()
-            .map(|bytes| txops::decode("pending_writes", bytes))
-            .collect()
+        let table = read.open_table(PENDING_WRITES_TABLE)?;
+        let mut pending = Vec::new();
+        for entry in table.iter()? {
+            let (_, value) = entry?;
+            pending.push(txops::decode("pending_writes", value.value())?);
+        }
+        Ok(pending)
     }
 
     pub(crate) fn pending_write(
@@ -446,13 +409,10 @@ impl Catalog {
         design_id: DesignId,
     ) -> Result<Option<PendingWrite>, StoreError> {
         let read = self.database.begin_read()?;
-        let raw = {
-            let table = read.open_table(PENDING_WRITES_TABLE)?;
-            table
-                .get(design_id.as_bytes().as_slice())?
-                .map(|value| value.value().to_vec())
-        };
-        raw.map(|bytes| txops::decode("pending_writes", &bytes))
-            .transpose()
+        let table = read.open_table(PENDING_WRITES_TABLE)?;
+        match table.get(design_id.as_bytes().as_slice())? {
+            Some(value) => txops::decode("pending_writes", value.value()).map(Some),
+            None => Ok(None),
+        }
     }
 }

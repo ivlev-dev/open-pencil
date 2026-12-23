@@ -2,7 +2,7 @@
 
 use open_pencil_graph::{Color, Document, Node, NodeId, NodeKind};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Number, Value};
 
 use crate::ToolError;
 
@@ -179,23 +179,21 @@ pub fn parse_page_ref(document: &Document, raw: &str) -> Result<NodeId, ToolErro
     {
         return Ok(id);
     }
-    let matches: Vec<NodeId> = document
-        .pages()
-        .iter()
-        .copied()
-        .filter(|page| {
-            document
-                .get(*page)
-                .is_some_and(|node| node.name.as_str() == text)
-        })
-        .collect();
-    match matches.as_slice() {
-        [single] => Ok(*single),
-        [] => Err(ToolError::PageNotFound(text.to_owned())),
-        _ => Err(ToolError::InvalidInput(format!(
-            "page name is ambiguous: {text}"
-        ))),
+    let mut found: Option<NodeId> = None;
+    for page in document.pages() {
+        if document
+            .get(*page)
+            .is_some_and(|node| node.name.as_str() == text)
+        {
+            if found.is_some() {
+                return Err(ToolError::InvalidInput(format!(
+                    "page name is ambiguous: {text}"
+                )));
+            }
+            found = Some(*page);
+        }
     }
+    found.ok_or_else(|| ToolError::PageNotFound(text.to_owned()))
 }
 
 /// Resolves an optional page reference, falling back to the context page.
@@ -292,89 +290,130 @@ pub fn format_color(color: Color) -> String {
     )
 }
 
+fn serialized<T: serde::Serialize>(value: &T) -> Result<Value, ToolError> {
+    serde_json::to_value(value).map_err(|error| ToolError::Serialization(error.to_string()))
+}
+
+fn number_f32(value: f32) -> Value {
+    Number::from_f64(f64::from(value)).map_or(Value::Null, Value::Number)
+}
+
+fn optional_node_id(id: Option<NodeId>) -> Value {
+    id.map_or(Value::Null, |id| Value::String(format_node_id(id)))
+}
+
 /// Converts a node into a detailed JSON object.
 pub fn node_to_json(document: &Document, node: &Node) -> Result<Value, ToolError> {
-    let transform = serde_json::to_value(node.transform)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
-    let corner_radius = serde_json::to_value(node.corner_radius)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
-    let fills = serde_json::to_value(&node.fills)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
-    let strokes = serde_json::to_value(&node.strokes)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
-    let effects = serde_json::to_value(&node.effects)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
+    let transform = serialized(&node.transform)?;
+    let corner_radius = serialized(&node.corner_radius)?;
+    let fills = serialized(&node.fills)?;
+    let strokes = serialized(&node.strokes)?;
+    let effects = serialized(&node.effects)?;
     let text = match node.text.as_deref() {
-        Some(payload) => serde_json::to_value(payload)
-            .map_err(|error| ToolError::Serialization(error.to_string()))?,
+        Some(payload) => serialized(payload)?,
         None => Value::Null,
     };
-    let layout = serde_json::to_value(node.layout)
-        .map_err(|error| ToolError::Serialization(error.to_string()))?;
-    let absolute = document.absolute_transform(node.id);
-    let absolute_bounds = absolute.map(|transform| {
-        json!({
-            "x": transform.x,
-            "y": transform.y,
-            "width": transform.width,
-            "height": transform.height,
-            "rotation": transform.rotation,
-        })
-    });
-    let parent = node.parent.map(format_node_id);
-    let children: Vec<String> = node.children.iter().map(|id| format_node_id(*id)).collect();
-    let source = node.source.as_deref().map(|source| {
-        json!({
-            "format": source.format,
-            "external_id": source.external_id,
-            "has_raw": source.raw.is_some(),
-        })
-    });
-    Ok(json!({
-        "id": format_node_id(node.id),
-        "index": node.id.index(),
-        "generation": node.id.generation(),
-        "kind": node.kind,
-        "name": node.name,
-        "parent": parent,
-        "children": children,
-        "visible": node.visible,
-        "locked": node.locked,
-        "transform": transform,
-        "absolute_bounds": absolute_bounds,
-        "opacity": node.opacity,
-        "blend_mode": node.blend_mode,
-        "corner_radius": corner_radius,
-        "fills": fills,
-        "strokes": strokes,
-        "effects": effects,
-        "text": text,
-        "layout": layout,
-        "clip_content": node.clip_content,
-        "component_id": node.component_id.map(format_node_id),
-        "component_set_id": node.component_set_id.map(format_node_id),
-        "source": source,
-        "plugin_data_count": node.plugin_data.len(),
-        "is_page": document.is_page(node.id),
-    }))
+    let layout = serialized(&node.layout)?;
+    let absolute_bounds = match document.absolute_transform(node.id) {
+        Some(transform) => {
+            let mut bounds = Map::with_capacity(5);
+            bounds.insert("x".to_owned(), number_f32(transform.x));
+            bounds.insert("y".to_owned(), number_f32(transform.y));
+            bounds.insert("width".to_owned(), number_f32(transform.width));
+            bounds.insert("height".to_owned(), number_f32(transform.height));
+            bounds.insert("rotation".to_owned(), number_f32(transform.rotation));
+            Value::Object(bounds)
+        }
+        None => Value::Null,
+    };
+    let children = Value::Array(
+        node.children
+            .iter()
+            .map(|id| Value::String(format_node_id(*id)))
+            .collect(),
+    );
+    let source = match node.source.as_deref() {
+        Some(source) => {
+            let mut value = Map::with_capacity(3);
+            value.insert(
+                "format".to_owned(),
+                Value::String(source.format.to_string()),
+            );
+            value.insert(
+                "external_id".to_owned(),
+                source
+                    .external_id
+                    .as_ref()
+                    .map_or(Value::Null, |id| Value::String(id.to_string())),
+            );
+            value.insert("has_raw".to_owned(), Value::Bool(source.raw.is_some()));
+            Value::Object(value)
+        }
+        None => Value::Null,
+    };
+    let mut object = Map::with_capacity(25);
+    object.insert("id".to_owned(), Value::String(format_node_id(node.id)));
+    object.insert("index".to_owned(), Value::from(u64::from(node.id.index())));
+    object.insert(
+        "generation".to_owned(),
+        Value::from(u64::from(node.id.generation())),
+    );
+    object.insert("kind".to_owned(), serialized(&node.kind)?);
+    object.insert("name".to_owned(), Value::String(node.name.to_string()));
+    object.insert("parent".to_owned(), optional_node_id(node.parent));
+    object.insert("children".to_owned(), children);
+    object.insert("visible".to_owned(), Value::Bool(node.visible));
+    object.insert("locked".to_owned(), Value::Bool(node.locked));
+    object.insert("transform".to_owned(), transform);
+    object.insert("absolute_bounds".to_owned(), absolute_bounds);
+    object.insert("opacity".to_owned(), number_f32(node.opacity));
+    object.insert("blend_mode".to_owned(), serialized(&node.blend_mode)?);
+    object.insert("corner_radius".to_owned(), corner_radius);
+    object.insert("fills".to_owned(), fills);
+    object.insert("strokes".to_owned(), strokes);
+    object.insert("effects".to_owned(), effects);
+    object.insert("text".to_owned(), text);
+    object.insert("layout".to_owned(), layout);
+    object.insert("clip_content".to_owned(), Value::Bool(node.clip_content));
+    object.insert(
+        "component_id".to_owned(),
+        optional_node_id(node.component_id),
+    );
+    object.insert(
+        "component_set_id".to_owned(),
+        optional_node_id(node.component_set_id),
+    );
+    object.insert("source".to_owned(), source);
+    object.insert(
+        "plugin_data_count".to_owned(),
+        Value::from(u64::try_from(node.plugin_data.len()).unwrap_or(u64::MAX)),
+    );
+    object.insert("is_page".to_owned(), Value::Bool(document.is_page(node.id)));
+    Ok(Value::Object(object))
 }
 
 /// Converts a node into a compact JSON summary used by tree and search results.
 #[must_use]
 pub fn node_summary(node: &Node) -> Value {
-    json!({
-        "id": format_node_id(node.id),
-        "kind": node.kind,
-        "name": node.name,
-        "parent": node.parent.map(format_node_id),
-        "visible": node.visible,
-        "locked": node.locked,
-        "x": node.transform.x,
-        "y": node.transform.y,
-        "width": node.transform.width,
-        "height": node.transform.height,
-        "child_count": node.children.len(),
-    })
+    let mut object = Map::with_capacity(11);
+    object.insert("id".to_owned(), Value::String(format_node_id(node.id)));
+    object.insert(
+        "kind".to_owned(),
+        serde_json::to_value(node.kind).unwrap_or(Value::Null),
+    );
+    object.insert("name".to_owned(), Value::String(node.name.to_string()));
+    object.insert("parent".to_owned(), optional_node_id(node.parent));
+    object.insert("visible".to_owned(), Value::Bool(node.visible));
+    object.insert("locked".to_owned(), Value::Bool(node.locked));
+    object.insert("x".to_owned(), number_f32(node.transform.x));
+    object.insert("y".to_owned(), number_f32(node.transform.y));
+    object.insert("width".to_owned(), number_f32(node.transform.width));
+    object.insert("height".to_owned(), number_f32(node.transform.height));
+    object.insert(
+        "child_count".to_owned(),
+        Value::from(u64::try_from(node.children.len()).unwrap_or(u64::MAX)),
+    );
+    Value::Object(object)
 }
 
 /// Validates a client-provided name or text length.

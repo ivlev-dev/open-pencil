@@ -465,6 +465,35 @@ fn serve_handles_full_session_and_writes_only_protocol_lines() {
 }
 
 #[test]
+fn cached_tools_list_matches_registry_and_preserves_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let mut server = server_with_root(root.path());
+    initialize(&mut server);
+    let request = json!({"jsonrpc": "2.0", "id": "id\"with\\escapes", "method": "tools/list"});
+    let text = request.to_string();
+    let first = server.handle_message(&text).unwrap();
+    let second = server.handle_message(&text).unwrap();
+    assert_eq!(first, second);
+    let parsed: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(parsed["id"], "id\"with\\escapes");
+    let tools = parsed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), server.registry().len());
+    let names: Vec<&str> = tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        server
+            .registry()
+            .tools()
+            .iter()
+            .map(|def| def.info.name)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn startup_document_and_root_errors() {
     let fixture = fixture_path("slots.fig");
     let root = fixture.parent().unwrap();

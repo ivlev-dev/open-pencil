@@ -23,6 +23,8 @@ pub enum DocumentFormat {
     Drawio,
     /// SVG image (`.svg`).
     Svg,
+    /// Adobe Photoshop document (`.psd` or `.psb`).
+    Psd,
     /// PDF document (`.pdf`), reserved for a later stage.
     Pdf,
     /// `PowerPoint` presentation (`.pptx`), reserved for a later stage.
@@ -62,6 +64,7 @@ impl DocumentFormat {
             "sketch" => Self::Sketch,
             "drawio" | "dio" => Self::Drawio,
             "svg" => Self::Svg,
+            "psd" | "psb" => Self::Psd,
             "pdf" => Self::Pdf,
             "pptx" => Self::Pptx,
             "lottie" => Self::Lottie,
@@ -83,6 +86,7 @@ impl DocumentFormat {
             Self::Sketch => "sketch",
             Self::Drawio => "drawio",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Lottie => "lottie",
@@ -137,7 +141,10 @@ impl DocumentFormat {
     /// Whether this stage can read and write the format.
     #[must_use]
     pub const fn is_supported(self) -> bool {
-        matches!(self, Self::Fig | Self::Jam | Self::Deck | Self::Svg)
+        matches!(
+            self,
+            Self::Fig | Self::Jam | Self::Deck | Self::Svg | Self::Psd
+        )
     }
 
     /// Detects the format from magic bytes: a bare `fig-kiwi`/`fig-jam.`/`fig-deck` canvas header,
@@ -169,6 +176,13 @@ impl DocumentFormat {
             return Self::Unknown;
         }
         let head = bytes.get(..bytes.len().min(4096)).unwrap_or(bytes);
+        if bytes.starts_with(b"8BPS")
+            && bytes
+                .get(4..6)
+                .is_some_and(|version| matches!(version, [0, 1] | [0, 2]))
+        {
+            return Self::Psd;
+        }
         if bytes.starts_with(b"%PDF-") {
             return Self::Pdf;
         }
@@ -201,6 +215,7 @@ impl fmt::Display for DocumentFormat {
             Self::Sketch => "sketch",
             Self::Drawio => "drawio",
             Self::Svg => "svg",
+            Self::Psd => "psd",
             Self::Pdf => "pdf",
             Self::Pptx => "pptx",
             Self::Lottie => "lottie",

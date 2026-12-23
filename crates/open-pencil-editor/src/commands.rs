@@ -1,6 +1,6 @@
 //! High-level editor commands that mutate the document and record history.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use open_pencil_graph::{Document, DocumentError, NodeId, NodeKind, Rect, TextPayload, Transform};
 use smol_str::SmolStr;
@@ -36,8 +36,7 @@ impl Editor {
 
     /// Deletes every top-level selected node and its subtree.
     pub fn delete_selection(&mut self) -> Result<usize, EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(0);
         }
@@ -68,8 +67,7 @@ impl Editor {
                 reason: "duplicate offset must be finite".to_owned(),
             });
         }
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -133,8 +131,7 @@ impl Editor {
                 reason: "movement delta must be finite".to_owned(),
             });
         }
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(());
         }
@@ -156,8 +153,7 @@ impl Editor {
                 reason: "target position must be finite".to_owned(),
             });
         }
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         let Some(first) = ids.first().copied() else {
             return Ok(());
         };
@@ -185,8 +181,7 @@ impl Editor {
                 reason: "size must be finite and non-negative".to_owned(),
             });
         }
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(());
         }
@@ -210,8 +205,7 @@ impl Editor {
 
     /// Sets visibility of every top-level selected node.
     pub fn set_selection_visible(&mut self, visible: bool) -> Result<(), EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(());
         }
@@ -235,8 +229,7 @@ impl Editor {
 
     /// Sets lock state of every top-level selected node.
     pub fn set_selection_locked(&mut self, locked: bool) -> Result<(), EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(());
         }
@@ -309,8 +302,7 @@ impl Editor {
 
     /// Groups the top-level selection into a new group placed at its common ancestor.
     pub fn group_selection(&mut self) -> Result<Option<NodeId>, EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         if ids.is_empty() {
             return Ok(None);
         }
@@ -330,13 +322,21 @@ impl Editor {
                         })?;
                     }
                 }
-                let ranks: HashMap<NodeId, usize> = doc
-                    .subtree_preorder(common)
-                    .enumerate()
-                    .map(|(rank, id)| (id, rank))
-                    .collect();
-                let mut ordered = ids.clone();
-                ordered.sort_by_key(|id| ranks.get(id).copied().unwrap_or(usize::MAX));
+                let wanted: HashSet<NodeId> = ids.iter().copied().collect();
+                let mut ordered = Vec::with_capacity(ids.len());
+                let mut seen = HashSet::with_capacity(ids.len());
+                for id in doc.subtree_preorder(common) {
+                    if wanted.contains(&id) && seen.insert(id) {
+                        ordered.push(id);
+                    }
+                }
+                if ordered.len() < ids.len() {
+                    for id in &ids {
+                        if seen.insert(*id) {
+                            ordered.push(*id);
+                        }
+                    }
+                }
                 let parent_transform = doc
                     .absolute_transform(common)
                     .ok_or(EditorError::Document(DocumentError::NodeNotFound(common)))?;
@@ -384,8 +384,7 @@ impl Editor {
 
     /// Ungroups every selected group, moving its children to its parent.
     pub fn ungroup_selection(&mut self) -> Result<Vec<NodeId>, EditorError> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         let groups: Vec<NodeId> = ids
             .into_iter()
             .filter(|id| {
@@ -443,8 +442,7 @@ impl Editor {
     }
 
     fn selection_positions(&self) -> Vec<(NodeId, usize, NodeId)> {
-        let selected = self.state().selection.to_vec();
-        let ids = self.top_level_ids(&selected);
+        let ids = self.top_level_ids(&self.state().selection);
         let mut positions = Vec::new();
         for id in ids {
             let Some(parent) = self.document().parent(id) else {

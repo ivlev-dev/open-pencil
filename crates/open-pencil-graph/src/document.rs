@@ -1,8 +1,9 @@
 //! The document graph: arena storage, pages, queries, validation, and snapshots.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeSeq};
 use smol_str::SmolStr;
 
 use crate::{
@@ -35,6 +36,9 @@ pub struct DocumentSnapshot {
     pub pages: Vec<NodeId>,
     /// Arena slots preserving node identifiers and generations.
     pub slots: Vec<SlotSnapshot>,
+    /// Encoded image assets referenced by image paints, keyed by content identifier.
+    #[serde(default)]
+    pub images: BTreeMap<SmolStr, Arc<[u8]>>,
     /// Revision counter at the time of the snapshot.
     pub revision: u64,
     /// Variable collections keyed by identifier.
@@ -64,6 +68,7 @@ pub struct Document {
     pub(crate) name: SmolStr,
     pub(crate) pages: Vec<NodeId>,
     pub(crate) arena: NodeArena,
+    pub(crate) images: BTreeMap<SmolStr, Arc<[u8]>>,
     pub(crate) revision: u64,
     pub(crate) variable_collections: BTreeMap<VariableCollectionId, VariableCollection>,
     pub(crate) variables: BTreeMap<VariableId, Variable>,
@@ -71,6 +76,75 @@ pub struct Document {
     pub(crate) next_variable_id: u64,
     pub(crate) next_collection_id: u64,
     pub(crate) next_mode_id: u64,
+}
+
+#[derive(Serialize)]
+struct SlotSnapshotRef<'a> {
+    generation: u32,
+    node: Option<&'a Node>,
+}
+
+struct SnapshotSlots<'a> {
+    slots: &'a [Slot],
+}
+
+impl Serialize for SnapshotSlots<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut sequence = serializer.serialize_seq(Some(self.slots.len()))?;
+        for slot in self.slots {
+            sequence.serialize_element(&SlotSnapshotRef {
+                generation: slot.generation,
+                node: slot.node.as_ref(),
+            })?;
+        }
+        sequence.end()
+    }
+}
+
+#[derive(Serialize)]
+struct SnapshotRef<'a> {
+    schema_version: u32,
+    kind: DocumentKind,
+    name: &'a SmolStr,
+    pages: &'a [NodeId],
+    slots: SnapshotSlots<'a>,
+    images: &'a BTreeMap<SmolStr, Arc<[u8]>>,
+    revision: u64,
+    variable_collections: &'a BTreeMap<VariableCollectionId, VariableCollection>,
+    variables: &'a BTreeMap<VariableId, Variable>,
+    active_modes: &'a BTreeMap<VariableCollectionId, ModeId>,
+    next_variable_id: u64,
+    next_collection_id: u64,
+    next_mode_id: u64,
+}
+
+impl Serialize for Document {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        SnapshotRef {
+            schema_version: SNAPSHOT_SCHEMA_VERSION,
+            kind: self.kind,
+            name: &self.name,
+            pages: &self.pages,
+            slots: SnapshotSlots {
+                slots: &self.arena.slots,
+            },
+            images: &self.images,
+            revision: self.revision,
+            variable_collections: &self.variable_collections,
+            variables: &self.variables,
+            active_modes: &self.active_modes,
+            next_variable_id: self.next_variable_id,
+            next_collection_id: self.next_collection_id,
+            next_mode_id: self.next_mode_id,
+        }
+        .serialize(serializer)
+    }
 }
 
 /// Iterator over a subtree in pre-order (includes the root).
@@ -111,6 +185,7 @@ impl Document {
             name: name.into(),
             pages: vec![page_id],
             arena,
+            images: BTreeMap::new(),
             revision: 0,
             variable_collections: BTreeMap::new(),
             variables: BTreeMap::new(),
@@ -170,7 +245,6 @@ impl Document {
     #[must_use]
     pub fn page_of(&self, id: NodeId) -> Option<NodeId> {
         let mut current = id;
-        self.arena.get(current)?;
         loop {
             let node = self.arena.get(current)?;
             match node.parent {
@@ -407,6 +481,29 @@ impl Document {
         Ok(())
     }
 
+    /// Returns an encoded image asset referenced by an image paint.
+    #[must_use]
+    pub fn image(&self, key: &str) -> Option<&[u8]> {
+        self.images.get(key).map(AsRef::as_ref)
+    }
+
+    /// Iterates over all embedded image assets.
+    pub fn images(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.images
+            .iter()
+            .map(|(key, bytes)| (key.as_str(), bytes.as_ref()))
+    }
+
+    /// Inserts an encoded image asset, returning whether it replaced an existing entry.
+    pub fn insert_image(&mut self, key: impl Into<SmolStr>, bytes: impl Into<Arc<[u8]>>) -> bool {
+        self.images.insert(key.into(), bytes.into()).is_some()
+    }
+
+    /// Removes an encoded image asset.
+    pub fn remove_image(&mut self, key: &str) -> Option<Arc<[u8]>> {
+        self.images.remove(key)
+    }
+
     /// Captures a serializable snapshot preserving identifiers and arena generations.
     #[must_use]
     pub fn snapshot(&self) -> DocumentSnapshot {
@@ -425,6 +522,7 @@ impl Document {
             name: self.name.clone(),
             pages: self.pages.clone(),
             slots,
+            images: self.images.clone(),
             revision: self.revision,
             variable_collections: self.variable_collections.clone(),
             variables: self.variables.clone(),
@@ -477,6 +575,7 @@ impl Document {
             name: snapshot.name,
             pages: snapshot.pages,
             arena,
+            images: snapshot.images,
             revision: snapshot.revision,
             variable_collections: snapshot.variable_collections,
             variables: snapshot.variables,
@@ -492,7 +591,7 @@ impl Document {
 
     /// Serializes a snapshot to JSON.
     pub fn to_json(&self) -> Result<String, DocumentError> {
-        serde_json::to_string(&self.snapshot()).map_err(|error| DocumentError::Serialization {
+        serde_json::to_string(self).map_err(|error| DocumentError::Serialization {
             format: "json",
             message: error.to_string(),
         })
@@ -510,7 +609,7 @@ impl Document {
 
     /// Serializes a snapshot to postcard bytes.
     pub fn to_postcard(&self) -> Result<Vec<u8>, DocumentError> {
-        postcard::to_allocvec(&self.snapshot()).map_err(|error| DocumentError::Serialization {
+        postcard::to_allocvec(self).map_err(|error| DocumentError::Serialization {
             format: "postcard",
             message: error.to_string(),
         })

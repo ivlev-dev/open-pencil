@@ -89,25 +89,22 @@ impl Transaction<'_> {
         &mut self,
         id: &VariableCollectionId,
     ) -> Result<(), DocumentError> {
-        let collection = self
-            .doc
-            .variable_collections
-            .get(id)
-            .cloned()
-            .ok_or_else(|| DocumentError::VariableCollectionNotFound(id.clone()))?;
-        let removed_variables: Vec<Variable> = self
+        if !self.doc.variable_collections.contains_key(id) {
+            return Err(DocumentError::VariableCollectionNotFound(id.clone()));
+        }
+        let removed_variable_ids: Vec<VariableId> = self
             .doc
             .variables
             .values()
             .filter(|variable| variable.collection_id == *id)
-            .cloned()
-            .collect();
-        let removed_ids: BTreeSet<VariableId> = removed_variables
-            .iter()
             .map(|variable| variable.id.clone())
             .collect();
-        for variable in &removed_variables {
-            self.doc.variables.remove(&variable.id);
+        let removed_ids: BTreeSet<VariableId> = removed_variable_ids.iter().cloned().collect();
+        let mut removed_variables = Vec::with_capacity(removed_variable_ids.len());
+        for variable_id in &removed_variable_ids {
+            if let Some(variable) = self.doc.variables.remove(variable_id) {
+                removed_variables.push(variable);
+            }
         }
         for variable_id in &removed_ids {
             self.remove_variable_bindings(variable_id)?;
@@ -124,9 +121,11 @@ impl Transaction<'_> {
                 .get(node_id)
                 .map(|node| node.variable_modes.clone())
                 .unwrap_or_default();
-            let mut after = before.clone();
-            after.remove(id);
-            self.doc.node_mut(node_id)?.variable_modes = after.clone();
+            let after = {
+                let node = self.doc.node_mut(node_id)?;
+                node.variable_modes.remove(id);
+                node.variable_modes.clone()
+            };
             self.record_raw_field(
                 node_id,
                 NodeField::VariableModes(before),
@@ -135,13 +134,16 @@ impl Transaction<'_> {
         }
         if self.doc.active_modes.contains_key(id) {
             let before = self.doc.active_modes.clone();
-            let mut after = before.clone();
-            after.remove(id);
-            self.doc.active_modes = after.clone();
+            self.doc.active_modes.remove(id);
+            let after = self.doc.active_modes.clone();
             self.changes
                 .push(Change::ActiveModesChanged { before, after });
         }
-        self.doc.variable_collections.remove(id);
+        let collection = self
+            .doc
+            .variable_collections
+            .remove(id)
+            .ok_or_else(|| DocumentError::VariableCollectionNotFound(id.clone()))?;
         self.changes.push(Change::VariableCollectionDeleted {
             collection: Box::new(collection),
             variables: removed_variables,
@@ -343,18 +345,16 @@ impl Transaction<'_> {
         variable_type: VariableType,
     ) -> Result<VariableId, DocumentError> {
         let name = non_empty_name(name, "name")?;
-        let collection = self
+        let default_mode = self
             .doc
             .variable_collections
             .get(collection_id)
-            .cloned()
-            .ok_or_else(|| DocumentError::VariableCollectionNotFound(collection_id.clone()))?;
+            .ok_or_else(|| DocumentError::VariableCollectionNotFound(collection_id.clone()))?
+            .default_mode
+            .clone();
         let id = VariableId::new(next_token(&mut self.doc.next_variable_id, "v"));
         let mut values_by_mode = BTreeMap::new();
-        values_by_mode.insert(
-            collection.default_mode.clone(),
-            variable_type.default_value(),
-        );
+        values_by_mode.insert(default_mode, variable_type.default_value());
         let variable = Variable {
             id: id.clone(),
             collection_id: collection_id.clone(),
@@ -377,10 +377,8 @@ impl Transaction<'_> {
         let variable = self
             .doc
             .variables
-            .get(id)
-            .cloned()
+            .remove(id)
             .ok_or_else(|| DocumentError::VariableNotFound(id.clone()))?;
-        self.doc.variables.remove(id);
         self.remove_variable_bindings(id)?;
         self.changes.push(Change::VariableDeleted {
             variable: Box::new(variable),
@@ -404,9 +402,15 @@ impl Transaction<'_> {
         if before.name == name {
             return Ok(());
         }
-        let mut after = before.clone();
-        after.name = name;
-        self.doc.variables.insert(id.clone(), after.clone());
+        let after = {
+            let variable = self
+                .doc
+                .variables
+                .get_mut(id)
+                .ok_or_else(|| DocumentError::VariableNotFound(id.clone()))?;
+            variable.name = name;
+            variable.clone()
+        };
         self.changes.push(Change::VariableUpdated {
             before: Box::new(before),
             after: Box::new(after),
@@ -430,9 +434,15 @@ impl Transaction<'_> {
         if before.description == description {
             return Ok(());
         }
-        let mut after = before.clone();
-        after.description = description;
-        self.doc.variables.insert(id.clone(), after.clone());
+        let after = {
+            let variable = self
+                .doc
+                .variables
+                .get_mut(id)
+                .ok_or_else(|| DocumentError::VariableNotFound(id.clone()))?;
+            variable.description = description;
+            variable.clone()
+        };
         self.changes.push(Change::VariableUpdated {
             before: Box::new(before),
             after: Box::new(after),
@@ -457,7 +467,6 @@ impl Transaction<'_> {
             .doc
             .variable_collections
             .get(&before.collection_id)
-            .cloned()
             .ok_or_else(|| {
                 DocumentError::VariableCollectionNotFound(before.collection_id.clone())
             })?;
@@ -482,9 +491,15 @@ impl Transaction<'_> {
         if before.values_by_mode.get(mode) == Some(&value) {
             return Ok(());
         }
-        let mut after = before.clone();
-        after.values_by_mode.insert(mode.clone(), value);
-        self.doc.variables.insert(id.clone(), after.clone());
+        let after = {
+            let variable = self
+                .doc
+                .variables
+                .get_mut(id)
+                .ok_or_else(|| DocumentError::VariableNotFound(id.clone()))?;
+            variable.values_by_mode.insert(mode.clone(), value);
+            variable.clone()
+        };
         self.changes.push(Change::VariableUpdated {
             before: Box::new(before),
             after: Box::new(after),
@@ -526,7 +541,6 @@ impl Transaction<'_> {
             .doc
             .variables
             .get(variable)
-            .cloned()
             .ok_or_else(|| DocumentError::VariableNotFound(variable.clone()))?;
         if let Some(expected) = binding_key_type(&key)
             && target.variable_type != expected
@@ -543,9 +557,11 @@ impl Transaction<'_> {
         if before.get(&key) == Some(variable) {
             return Ok(());
         }
-        let mut after = before.clone();
-        after.insert(key, variable.clone());
-        self.doc.node_mut(node)?.bound_variables = after.clone();
+        let after = {
+            let target = self.doc.node_mut(node)?;
+            target.bound_variables.insert(key, variable.clone());
+            target.bound_variables.clone()
+        };
         self.record_field(
             node,
             NodeField::BoundVariables(before),
@@ -559,9 +575,11 @@ impl Transaction<'_> {
         if !before.contains_key(key) {
             return Ok(());
         }
-        let mut after = before.clone();
-        after.remove(key);
-        self.doc.node_mut(node)?.bound_variables = after.clone();
+        let after = {
+            let target = self.doc.node_mut(node)?;
+            target.bound_variables.remove(key);
+            target.bound_variables.clone()
+        };
         self.record_field(
             node,
             NodeField::BoundVariables(before),
@@ -600,11 +618,15 @@ impl Transaction<'_> {
         if before == variables {
             return Ok(());
         }
-        self.doc.node_mut(node)?.bound_variables = variables.clone();
+        let after = {
+            let target = self.doc.node_mut(node)?;
+            target.bound_variables = variables;
+            target.bound_variables.clone()
+        };
         self.record_field(
             node,
             NodeField::BoundVariables(before),
-            NodeField::BoundVariables(variables),
+            NodeField::BoundVariables(after),
         )
     }
 
@@ -619,7 +641,6 @@ impl Transaction<'_> {
             .doc
             .variable_collections
             .get(collection)
-            .cloned()
             .ok_or_else(|| DocumentError::VariableCollectionNotFound(collection.clone()))?;
         if let Some(mode) = mode
             && !collection_entry.contains_mode(mode)
@@ -630,19 +651,23 @@ impl Transaction<'_> {
             });
         }
         let before = self.node(node)?.variable_modes.clone();
-        let mut after = before.clone();
-        match mode {
-            Some(mode) => {
-                after.insert(collection.clone(), mode.clone());
+        let after = {
+            let target = self.doc.node_mut(node)?;
+            match mode {
+                Some(mode) => {
+                    target
+                        .variable_modes
+                        .insert(collection.clone(), mode.clone());
+                }
+                None => {
+                    target.variable_modes.remove(collection);
+                }
             }
-            None => {
-                after.remove(collection);
-            }
-        }
+            target.variable_modes.clone()
+        };
         if before == after {
             return Ok(());
         }
-        self.doc.node_mut(node)?.variable_modes = after.clone();
         self.record_field(
             node,
             NodeField::VariableModes(before),
@@ -660,7 +685,6 @@ impl Transaction<'_> {
             .doc
             .variable_collections
             .get(collection)
-            .cloned()
             .ok_or_else(|| DocumentError::VariableCollectionNotFound(collection.clone()))?;
         if let Some(mode) = mode
             && !collection_entry.contains_mode(mode)
@@ -671,19 +695,20 @@ impl Transaction<'_> {
             });
         }
         let before = self.doc.active_modes.clone();
-        let mut after = before.clone();
         match mode {
             Some(mode) => {
-                after.insert(collection.clone(), mode.clone());
+                self.doc
+                    .active_modes
+                    .insert(collection.clone(), mode.clone());
             }
             None => {
-                after.remove(collection);
+                self.doc.active_modes.remove(collection);
             }
         }
+        let after = self.doc.active_modes.clone();
         if before == after {
             return Ok(());
         }
-        self.doc.active_modes = after.clone();
         self.changes
             .push(Change::ActiveModesChanged { before, after });
         Ok(())
@@ -761,9 +786,11 @@ impl Transaction<'_> {
                 .ok_or(DocumentError::NodeNotFound(node_id))?
                 .bound_variables
                 .clone();
-            let mut after = before.clone();
-            after.retain(|_, bound| bound != variable);
-            self.doc.node_mut(node_id)?.bound_variables = after.clone();
+            let after = {
+                let node = self.doc.node_mut(node_id)?;
+                node.bound_variables.retain(|_, bound| bound != variable);
+                node.bound_variables.clone()
+            };
             self.record_raw_field(
                 node_id,
                 NodeField::BoundVariables(before),
@@ -777,28 +804,26 @@ impl Transaction<'_> {
 impl Document {
     /// Normalizes generated identifier counters after restoring a snapshot.
     pub(crate) fn normalize_variable_counters(&mut self) {
-        let max_suffix = |keys: Vec<&str>| -> u64 {
-            keys.into_iter()
-                .filter_map(|key| key.get(1..).and_then(|rest| rest.parse::<u64>().ok()))
+        fn max_suffix<'a>(keys: impl Iterator<Item = &'a str>) -> u64 {
+            keys.filter_map(|key| key.get(1..).and_then(|rest| rest.parse::<u64>().ok()))
                 .map(|value| value.saturating_add(1))
                 .max()
                 .unwrap_or(1)
-        };
-        let collection_keys: Vec<&str> = self
-            .variable_collections
-            .keys()
-            .map(VariableCollectionId::as_str)
-            .collect();
-        self.next_collection_id = self.next_collection_id.max(max_suffix(collection_keys));
-        let variable_keys: Vec<&str> = self.variables.keys().map(VariableId::as_str).collect();
-        self.next_variable_id = self.next_variable_id.max(max_suffix(variable_keys));
-        let mode_keys: Vec<&str> = self
-            .variable_collections
-            .values()
-            .flat_map(|collection| collection.modes.iter())
-            .map(|mode| mode.id.as_str())
-            .collect();
-        self.next_mode_id = self.next_mode_id.max(max_suffix(mode_keys));
+        }
+        self.next_collection_id = self.next_collection_id.max(max_suffix(
+            self.variable_collections
+                .keys()
+                .map(VariableCollectionId::as_str),
+        ));
+        self.next_variable_id = self
+            .next_variable_id
+            .max(max_suffix(self.variables.keys().map(VariableId::as_str)));
+        self.next_mode_id = self.next_mode_id.max(max_suffix(
+            self.variable_collections
+                .values()
+                .flat_map(|collection| collection.modes.iter())
+                .map(|mode| mode.id.as_str()),
+        ));
         if self.next_collection_id == 0 {
             self.next_collection_id = 1;
         }

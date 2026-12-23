@@ -5,6 +5,8 @@
 //! makes them directly usable by both `tiny-skia` paths and the GPU glyph atlas rasterizer.
 
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use open_pencil_text::FontResource;
@@ -126,12 +128,42 @@ impl GlyphPathKey {
             normalized_coords: normalized_coords.to_vec(),
         }
     }
+
+    fn matches(
+        &self,
+        font: FontKey,
+        glyph_id: u32,
+        size_bits: u32,
+        normalized_coords: &[i16],
+    ) -> bool {
+        self.font == font
+            && self.glyph_id == glyph_id
+            && self.size_bits == size_bits
+            && self.normalized_coords.as_slice() == normalized_coords
+    }
 }
 
-/// Per-frame cache of glyph outlines shared by all text draws.
+pub(crate) fn glyph_path_hash(
+    font: FontKey,
+    glyph_id: u32,
+    size_bits: u32,
+    normalized_coords: &[i16],
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    font.hash(&mut hasher);
+    glyph_id.hash(&mut hasher);
+    size_bits.hash(&mut hasher);
+    normalized_coords.hash(&mut hasher);
+    hasher.finish()
+}
+
+type GlyphCacheBuckets = HashMap<u64, Vec<(GlyphPathKey, Option<Arc<Path>>)>>;
+
+/// Cache of glyph outlines shared across text draws and frames.
 #[derive(Debug, Default)]
 pub struct GlyphPathCache {
-    entries: HashMap<GlyphPathKey, Option<Arc<Path>>>,
+    buckets: GlyphCacheBuckets,
+    len: usize,
 }
 
 impl GlyphPathCache {
@@ -150,8 +182,13 @@ impl GlyphPathCache {
         font_size: f32,
         normalized_coords: &[i16],
     ) -> Option<Arc<Path>> {
-        let key = GlyphPathKey::new(font, glyph_id, font_size, normalized_coords);
-        if let Some(cached) = self.entries.get(&key) {
+        let size_bits = font_size.to_bits();
+        let hash = glyph_path_hash(font, glyph_id, size_bits, normalized_coords);
+        if let Some(bucket) = self.buckets.get(&hash)
+            && let Some((_, cached)) = bucket
+                .iter()
+                .find(|(key, _)| key.matches(font, glyph_id, size_bits, normalized_coords))
+        {
             return cached.clone();
         }
         let path = fonts.get(&font).and_then(|bytes| {
@@ -163,20 +200,25 @@ impl GlyphPathCache {
                 normalized_coords,
             )
         });
-        self.entries.insert(key, path.clone());
+        let key = GlyphPathKey::new(font, glyph_id, font_size, normalized_coords);
+        self.buckets
+            .entry(hash)
+            .or_default()
+            .push((key, path.clone()));
+        self.len = self.len.saturating_add(1);
         path
     }
 
     /// Number of cached outline entries.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.len
     }
 
     /// Returns whether the cache is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len == 0
     }
 }
 
@@ -259,4 +301,43 @@ fn pixel_extent(value: f32) -> Option<u32> {
         return None;
     }
     Some(value as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INTER: &[u8] = include_bytes!("../../../packages/core/assets/Inter-SemiBold.ttf");
+
+    #[test]
+    fn caches_outlines_by_font_glyph_size_and_variation() {
+        let font = FontKey {
+            blob_id: 1,
+            index: 0,
+        };
+        let fonts = HashMap::from([(font, Arc::<[u8]>::from(INTER))]);
+        let glyph_id = FontRef::from_index(INTER, 0)
+            .ok()
+            .and_then(|font| font.charmap().map('H'))
+            .map(u32::from)
+            .expect("font maps H");
+        let mut cache = GlyphPathCache::new();
+        let first = cache
+            .get(&fonts, font, glyph_id, 32.0, &[])
+            .expect("outline for H");
+        let second = cache
+            .get(&fonts, font, glyph_id, 32.0, &[])
+            .expect("cached outline for H");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(cache.len(), 1);
+        let sized = cache
+            .get(&fonts, font, glyph_id, 24.0, &[])
+            .expect("outline at another size");
+        assert!(!Arc::ptr_eq(&first, &sized));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&fonts, font, u32::MAX, 32.0, &[]).is_none());
+        assert_eq!(cache.len(), 3);
+        assert!(cache.get(&fonts, font, u32::MAX, 32.0, &[]).is_none());
+        assert_eq!(cache.len(), 3);
+    }
 }

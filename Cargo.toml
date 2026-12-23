@@ -82,6 +82,8 @@ swash = "=0.2.11"
 lyon = "=1.0.19"
 tiny-skia = "=0.12.0"
 resvg = "=0.51.0"
+ag-psd = "=0.3.0"
+effectcraft-psd = "=0.9.2"
 # Taffy from open-pencil/taffy, matching the root `[patch]` revision so HTML import and auto layout
 # share one engine.
 taffy = { git = "https://github.com/open-pencil/taffy", rev = "15f262bc037c8d91ec6b6cebdb1a736e65d68389" }

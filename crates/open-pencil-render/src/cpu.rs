@@ -5,8 +5,11 @@
 
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 
-use open_pencil_graph::{Color, CornerRadii, Document, NodeId, Point, Rect, StrokeCap, StrokeJoin};
+use open_pencil_graph::{
+    Color, CornerRadii, Document, ImageScaleMode, NodeId, Point, Rect, StrokeCap, StrokeJoin,
+};
 use open_pencil_text::TextEngine;
 use tiny_skia as sk;
 
@@ -22,11 +25,27 @@ use crate::scene::{
 const CUBIC_KAPPA: f32 = 0.552_284_8;
 const MAX_POLYGON_SIDES: u32 = 1024;
 const MAX_STAR_POINTS: u32 = 256;
+const MAX_CACHED_MASKS: usize = 64;
 
-/// Reusable CPU renderer owning its text engine and scene builder.
+struct CachedImage {
+    source: Arc<RgbaImage>,
+    pixmap: sk::Pixmap,
+}
+
+#[derive(Default)]
+struct CpuRenderCaches {
+    glyphs: GlyphPathCache,
+    images: HashMap<String, CachedImage>,
+    masks: HashMap<DeviceClip, sk::Mask>,
+    mask_canvas: (u32, u32),
+}
+
+/// Reusable CPU renderer owning its text engine, scene builder, and frame caches.
 pub struct CpuRenderer {
     text_engine: TextEngine,
     scene_builder: SceneBuilder,
+    caches: CpuRenderCaches,
+    pixmap: Option<sk::Pixmap>,
 }
 
 impl Default for CpuRenderer {
@@ -42,6 +61,8 @@ impl CpuRenderer {
         Self {
             text_engine: TextEngine::new(),
             scene_builder: SceneBuilder::new(),
+            caches: CpuRenderCaches::default(),
+            pixmap: None,
         }
     }
 
@@ -52,6 +73,8 @@ impl CpuRenderer {
         Self {
             text_engine: TextEngine::new_without_system_fonts(),
             scene_builder: SceneBuilder::new(),
+            caches: CpuRenderCaches::default(),
+            pixmap: None,
         }
     }
 
@@ -61,6 +84,8 @@ impl CpuRenderer {
         Self {
             text_engine,
             scene_builder: SceneBuilder::new(),
+            caches: CpuRenderCaches::default(),
+            pixmap: None,
         }
     }
 
@@ -90,7 +115,7 @@ impl CpuRenderer {
 
     /// Renders a prepared scene to an RGBA8 image.
     pub fn render_scene(&mut self, scene: &FrameScene) -> Result<RgbaImage, RenderError> {
-        render_scene_cpu(scene)
+        render_scene_with_caches(scene, &mut self.caches, &mut self.pixmap)
     }
 
     /// Builds and renders a page in one call.
@@ -132,34 +157,113 @@ pub fn render_cpu_with_engine(
     render_scene_cpu(&scene)
 }
 
+/// Renders one node and its subtree on the CPU at its absolute document position.
+pub fn render_node_cpu(
+    document: &Document,
+    page: NodeId,
+    node: NodeId,
+    viewport: Viewport,
+    background: Color,
+) -> Result<RgbaImage, RenderError> {
+    let mut builder = SceneBuilder::new();
+    let mut text_engine = TextEngine::new();
+    let scene = builder.build_node(document, page, node, viewport, background, &mut text_engine)?;
+    render_scene_cpu(&scene)
+}
+
+/// Renders one node on the CPU using a caller-owned text engine.
+pub fn render_node_cpu_with_engine(
+    document: &Document,
+    page: NodeId,
+    node: NodeId,
+    viewport: Viewport,
+    background: Color,
+    text_engine: &mut TextEngine,
+) -> Result<RgbaImage, RenderError> {
+    let mut builder = SceneBuilder::new();
+    let scene = builder.build_node(document, page, node, viewport, background, text_engine)?;
+    render_scene_cpu(&scene)
+}
+
 /// Renders a prepared scene on the CPU.
 pub fn render_scene_cpu(scene: &FrameScene) -> Result<RgbaImage, RenderError> {
+    render_scene_with_caches(scene, &mut CpuRenderCaches::default(), &mut None)
+}
+
+fn render_scene_with_caches(
+    scene: &FrameScene,
+    caches: &mut CpuRenderCaches,
+    pixmap_slot: &mut Option<sk::Pixmap>,
+) -> Result<RgbaImage, RenderError> {
     let (width, height) = scene.viewport.pixel_size()?;
-    let mut pixmap = sk::Pixmap::new(width, height).ok_or(RenderError::InvalidImage {
-        width,
-        height,
-        reason: "could not allocate pixmap",
-    })?;
+    let mut pixmap = match pixmap_slot.take() {
+        Some(pixmap) if pixmap.width() == width && pixmap.height() == height => pixmap,
+        _ => sk::Pixmap::new(width, height).ok_or(RenderError::InvalidImage {
+            width,
+            height,
+            reason: "could not allocate pixmap",
+        })?,
+    };
     pixmap.fill(skia_color(scene.background, 1.0));
-    let mut masks = HashMap::new();
-    let mut glyphs = GlyphPathCache::new();
+    if caches.mask_canvas != (width, height) {
+        caches.masks.clear();
+        caches.mask_canvas = (width, height);
+    }
+    sync_premultiplied_images(&mut caches.images, &scene.images);
+    let CpuRenderCaches {
+        glyphs,
+        images,
+        masks,
+        ..
+    } = caches;
     for op in &scene.ops {
         match op {
-            DrawOp::Shape(draw) => draw_shape(&mut pixmap, scene, draw, &mut masks),
-            DrawOp::Text(draw) => draw_text(&mut pixmap, scene, draw, &mut masks, &mut glyphs),
+            DrawOp::Shape(draw) => {
+                draw_shape(&mut pixmap, scene, draw, width, height, masks, images);
+            }
+            DrawOp::Text(draw) => draw_text(
+                &mut pixmap,
+                scene,
+                draw,
+                width,
+                height,
+                masks,
+                glyphs,
+                images,
+            ),
         }
     }
-    let pixels = pixmap.take_demultiplied();
+    let pixels = demultiply_pixmap(&pixmap);
+    *pixmap_slot = Some(pixmap);
     RgbaImage::from_pixels(width, height, pixels)
+}
+
+fn demultiply_pixmap(pixmap: &sk::Pixmap) -> Vec<u8> {
+    let mut pixels = vec![0_u8; pixmap.data().len()];
+    for (target, pixel) in pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(pixmap.pixels())
+    {
+        let color = pixel.demultiply();
+        target[0] = color.red();
+        target[1] = color.green();
+        target[2] = color.blue();
+        target[3] = color.alpha();
+    }
+    pixels
 }
 
 fn draw_shape(
     pixmap: &mut sk::Pixmap,
     scene: &FrameScene,
     draw: &ShapeDraw,
+    canvas_width: u32,
+    canvas_height: u32,
     masks: &mut HashMap<DeviceClip, sk::Mask>,
+    images: &HashMap<String, CachedImage>,
 ) {
-    let (canvas_width, canvas_height) = scene.viewport.pixel_size().unwrap_or((0, 0));
     if canvas_width == 0 || canvas_height == 0 {
         return;
     }
@@ -178,11 +282,71 @@ fn draw_shape(
     let Some(path) = build_shape_path(&draw.shape) else {
         return;
     };
-    let Some(paint) = skia_paint(&draw.paint, draw.opacity, Point::ZERO) else {
-        return;
-    };
     let device = scene.viewport.device_matrix().concat(draw.transform);
     let transform = to_skia(device);
+    let bounds = shape_box(&draw.shape);
+    if let PaintSpec::Image {
+        reference,
+        scale_mode,
+    } = &draw.paint
+    {
+        let Some(image) = images.get(reference).map(|cached| &cached.pixmap) else {
+            return;
+        };
+        let Some((box_width, box_height)) = bounds else {
+            return;
+        };
+        let Some(layout) = image_layout(
+            image.width(),
+            image.height(),
+            *scale_mode,
+            box_width,
+            box_height,
+        ) else {
+            return;
+        };
+        let Some(paint) = skia_paint(
+            &draw.paint,
+            draw.opacity,
+            Point::ZERO,
+            images,
+            Some((box_width, box_height)),
+        ) else {
+            return;
+        };
+        if let Some(stroke) = &draw.stroke {
+            let Some(sk_stroke) = skia_stroke(stroke) else {
+                return;
+            };
+            pixmap.stroke_path(&path, &paint, &sk_stroke, transform, mask);
+            return;
+        }
+        if let Some(fit_rect) = layout.fit_rect {
+            let Some(mut fit_mask) = sk::Mask::new(canvas_width, canvas_height) else {
+                return;
+            };
+            fit_mask.fill_path(&path, sk::FillRule::Winding, true, transform);
+            if let Some(clip) = mask {
+                for (value, clip_value) in fit_mask.data_mut().iter_mut().zip(clip.data()) {
+                    *value = multiply_alpha(*value, *clip_value);
+                }
+            }
+            let rect_path = sk::PathBuilder::from_rect(fit_rect);
+            pixmap.fill_path(
+                &rect_path,
+                &paint,
+                sk::FillRule::Winding,
+                transform,
+                Some(&fit_mask),
+            );
+            return;
+        }
+        pixmap.fill_path(&path, &paint, sk::FillRule::Winding, transform, mask);
+        return;
+    }
+    let Some(paint) = skia_paint(&draw.paint, draw.opacity, Point::ZERO, images, bounds) else {
+        return;
+    };
     if let Some(stroke) = &draw.stroke {
         let Some(sk_stroke) = skia_stroke(stroke) else {
             return;
@@ -193,14 +357,155 @@ fn draw_shape(
     }
 }
 
+fn shape_box(shape: &Shape) -> Option<(f32, f32)> {
+    match shape {
+        Shape::RoundedRect { width, height, .. }
+        | Shape::Ellipse { width, height }
+        | Shape::Polygon { width, height, .. }
+        | Shape::Star { width, height, .. } => Some((*width, *height)),
+        Shape::Line { .. } => None,
+    }
+}
+
+fn sync_premultiplied_images(
+    cache: &mut HashMap<String, CachedImage>,
+    scene_images: &HashMap<String, Arc<RgbaImage>>,
+) {
+    cache.retain(|key, _| scene_images.contains_key(key));
+    for (key, image) in scene_images {
+        if cache
+            .get(key)
+            .is_some_and(|cached| Arc::ptr_eq(&cached.source, image))
+        {
+            continue;
+        }
+        if let Some(pixmap) = premultiply_image(image) {
+            cache.insert(
+                key.clone(),
+                CachedImage {
+                    source: Arc::clone(image),
+                    pixmap,
+                },
+            );
+        } else {
+            cache.remove(key);
+        }
+    }
+}
+
+fn premultiply_image(image: &RgbaImage) -> Option<sk::Pixmap> {
+    let size = sk::IntSize::from_wh(image.width(), image.height())?;
+    let mut pixels = vec![0_u8; image.pixels().len()];
+    for (target, chunk) in pixels
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(image.pixels().as_chunks::<4>().0)
+    {
+        let color = sk::ColorU8::from_rgba(chunk[0], chunk[1], chunk[2], chunk[3]).premultiply();
+        target[0] = color.red();
+        target[1] = color.green();
+        target[2] = color.blue();
+        target[3] = color.alpha();
+    }
+    sk::Pixmap::from_vec(pixels, size)
+}
+
+struct ImageLayout {
+    transform: sk::Transform,
+    spread: sk::SpreadMode,
+    fit_rect: Option<sk::Rect>,
+}
+
+fn image_layout(
+    image_width: u32,
+    image_height: u32,
+    scale_mode: ImageScaleMode,
+    box_width: f32,
+    box_height: f32,
+) -> Option<ImageLayout> {
+    if image_width == 0
+        || image_height == 0
+        || !box_width.is_finite()
+        || !box_height.is_finite()
+        || box_width <= 0.0
+        || box_height <= 0.0
+    {
+        return None;
+    }
+    let width = u32_to_f32(image_width);
+    let height = u32_to_f32(image_height);
+    let (scale_x, scale_y, offset_x, offset_y, spread, fit_rect) = match scale_mode {
+        ImageScaleMode::Fill => {
+            let scale = (box_width / width).max(box_height / height);
+            let draw_width = width * scale;
+            let draw_height = height * scale;
+            (
+                scale,
+                scale,
+                (box_width - draw_width) * 0.5,
+                (box_height - draw_height) * 0.5,
+                sk::SpreadMode::Pad,
+                None,
+            )
+        }
+        ImageScaleMode::Fit => {
+            let scale = (box_width / width).min(box_height / height);
+            let draw_width = width * scale;
+            let draw_height = height * scale;
+            let offset_x = (box_width - draw_width) * 0.5;
+            let offset_y = (box_height - draw_height) * 0.5;
+            let rect = sk::Rect::from_xywh(offset_x, offset_y, draw_width, draw_height)?;
+            (
+                scale,
+                scale,
+                offset_x,
+                offset_y,
+                sk::SpreadMode::Pad,
+                Some(rect),
+            )
+        }
+        ImageScaleMode::Crop => (
+            box_width / width,
+            box_height / height,
+            0.0,
+            0.0,
+            sk::SpreadMode::Pad,
+            None,
+        ),
+        ImageScaleMode::Tile => (1.0, 1.0, 0.0, 0.0, sk::SpreadMode::Repeat, None),
+    };
+    Some(ImageLayout {
+        transform: sk::Transform::from_row(scale_x, 0.0, 0.0, scale_y, offset_x, offset_y),
+        spread,
+        fit_rect,
+    })
+}
+
+fn multiply_alpha(left: u8, right: u8) -> u8 {
+    let product = u32::from(left) * u32::from(right) + 128;
+    let value = (product + (product >> 8)) >> 8;
+    u8::try_from(value).unwrap_or(u8::MAX)
+}
+
+fn u32_to_f32(value: u32) -> f32 {
+    f32::from(u16::try_from(value).unwrap_or(u16::MAX))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "text painting takes the pre-resolved per-frame canvas and caches"
+)]
 fn draw_text(
     pixmap: &mut sk::Pixmap,
     scene: &FrameScene,
     draw: &TextDraw,
+    canvas_width: u32,
+    canvas_height: u32,
     masks: &mut HashMap<DeviceClip, sk::Mask>,
     glyphs: &mut GlyphPathCache,
+    images: &HashMap<String, CachedImage>,
 ) {
-    let (canvas_width, canvas_height) = scene.viewport.pixel_size().unwrap_or((0, 0));
     if canvas_width == 0 || canvas_height == 0 {
         return;
     }
@@ -220,7 +525,9 @@ fn draw_text(
         return;
     }
     for run in &draw.runs {
-        draw_text_run(pixmap, scene, draw, run, base, opacity, mask, glyphs);
+        draw_text_run(
+            pixmap, scene, draw, run, base, opacity, mask, glyphs, images,
+        );
     }
 }
 
@@ -237,12 +544,24 @@ fn draw_text_run(
     opacity: f32,
     mask: Option<&sk::Mask>,
     glyphs: &mut GlyphPathCache,
+    images: &HashMap<String, CachedImage>,
 ) {
     let skew = run
         .synthetic_skew_degrees
         .filter(|degrees| degrees.is_finite())
         .map(|degrees| degrees.to_radians().tan())
         .filter(|value| value.is_finite());
+    let bold_stroke = run.synthetic_bold.then(|| sk::Stroke {
+        width: synthetic_bold_width(run.font_size),
+        line_cap: sk::LineCap::Round,
+        line_join: sk::LineJoin::Round,
+        ..sk::Stroke::default()
+    });
+    let solid_paint = if matches!(draw.paint, PaintSpec::Solid(_)) {
+        skia_paint(&draw.paint, opacity, Point::ZERO, images, None)
+    } else {
+        None
+    };
     for glyph in &run.glyphs {
         let Some(path) = glyphs.get(
             &scene.fonts,
@@ -253,28 +572,36 @@ fn draw_text_run(
         ) else {
             continue;
         };
-        if path.bounds().width() <= 0.0 && path.bounds().height() <= 0.0 {
+        let bounds = path.bounds();
+        if bounds.width() <= 0.0 && bounds.height() <= 0.0 {
             continue;
         }
         let mut transform = base.pre_concat(sk::Transform::from_translate(glyph.x, glyph.y));
         if let Some(k) = skew {
             transform = transform.pre_concat(sk::Transform::from_row(1.0, 0.0, -k, 1.0, 0.0, 0.0));
         }
-        let Some(paint) = skia_paint(&draw.paint, opacity, Point::new(glyph.x, glyph.y)) else {
-            continue;
+        let mut draw_glyph = |paint: &sk::Paint<'_>| {
+            pixmap.fill_path(&path, paint, sk::FillRule::Winding, transform, mask);
+            if let Some(stroke) = &bold_stroke {
+                pixmap.stroke_path(&path, paint, stroke, transform, mask);
+            }
         };
-        pixmap.fill_path(&path, &paint, sk::FillRule::Winding, transform, mask);
-        if run.synthetic_bold {
-            let stroke = sk::Stroke {
-                width: synthetic_bold_width(run.font_size),
-                line_cap: sk::LineCap::Round,
-                line_join: sk::LineJoin::Round,
-                ..sk::Stroke::default()
+        if let Some(paint) = &solid_paint {
+            draw_glyph(paint);
+        } else {
+            let Some(paint) = skia_paint(
+                &draw.paint,
+                opacity,
+                Point::new(glyph.x, glyph.y),
+                images,
+                None,
+            ) else {
+                continue;
             };
-            pixmap.stroke_path(&path, &paint, &stroke, transform, mask);
+            draw_glyph(&paint);
         }
     }
-    draw_text_decorations(pixmap, draw, run, base, opacity, mask);
+    draw_text_decorations(pixmap, draw, run, base, opacity, mask, images);
 }
 
 fn draw_text_decorations(
@@ -284,29 +611,29 @@ fn draw_text_decorations(
     base: sk::Transform,
     opacity: f32,
     mask: Option<&sk::Mask>,
+    images: &HashMap<String, CachedImage>,
 ) {
     if (!run.underline && !run.strikethrough) || run.advance <= 0.0 {
         return;
     }
-    let Some(paint) = skia_paint(&draw.paint, opacity, Point::ZERO) else {
+    let Some(paint) = skia_paint(&draw.paint, opacity, Point::ZERO, images, None) else {
         return;
     };
     let thickness = (run.font_size * 0.07).max(1.0);
-    let mut rectangles = Vec::with_capacity(2);
-    if run.underline {
-        let y = run.y + run.font_size * 0.12;
-        rectangles.push(Rect::new(run.x, y, run.advance, thickness));
-    }
-    if run.strikethrough {
-        let y = run.y - run.font_size * 0.3;
-        rectangles.push(Rect::new(run.x, y, run.advance, thickness));
-    }
-    for rect in rectangles {
+    let mut draw_rect = |rect: Rect| {
         let Some(sk_rect) = sk::Rect::from_xywh(rect.x, rect.y, rect.width, rect.height) else {
-            continue;
+            return;
         };
         let path = sk::PathBuilder::from_rect(sk_rect);
         pixmap.fill_path(&path, &paint, sk::FillRule::Winding, base, mask);
+    };
+    if run.underline {
+        let y = run.y + run.font_size * 0.12;
+        draw_rect(Rect::new(run.x, y, run.advance, thickness));
+    }
+    if run.strikethrough {
+        let y = run.y - run.font_size * 0.3;
+        draw_rect(Rect::new(run.x, y, run.advance, thickness));
     }
 }
 
@@ -357,11 +684,16 @@ fn clip_mask(
     if full {
         return Some(None);
     }
-    if let std::collections::hash_map::Entry::Vacant(entry) = masks.entry(device_clip) {
-        let mask = build_clip_mask(device_clip, width, height)?;
-        entry.insert(mask);
+    if masks.len() >= MAX_CACHED_MASKS && !masks.contains_key(&device_clip) {
+        masks.clear();
     }
-    masks.get(&device_clip).map(Some)
+    match masks.entry(device_clip) {
+        std::collections::hash_map::Entry::Occupied(entry) => Some(Some(entry.into_mut())),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let mask = build_clip_mask(device_clip, width, height)?;
+            Some(Some(entry.insert(mask)))
+        }
+    }
 }
 
 fn build_clip_mask(clip: DeviceClip, width: u32, height: u32) -> Option<sk::Mask> {
@@ -595,7 +927,13 @@ fn skia_color(color: Color, opacity: f32) -> sk::Color {
     sk::Color::from_rgba(color.r, color.g, color.b, alpha).unwrap_or(sk::Color::TRANSPARENT)
 }
 
-fn skia_paint(spec: &PaintSpec, opacity: f32, shift: Point) -> Option<sk::Paint<'static>> {
+fn skia_paint<'a>(
+    spec: &PaintSpec,
+    opacity: f32,
+    shift: Point,
+    images: &'a HashMap<String, CachedImage>,
+    bounds: Option<(f32, f32)>,
+) -> Option<sk::Paint<'a>> {
     if !opacity.is_finite() || opacity <= 0.0 {
         return None;
     }
@@ -604,7 +942,7 @@ fn skia_paint(spec: &PaintSpec, opacity: f32, shift: Point) -> Option<sk::Paint<
         anti_alias: true,
         ..sk::Paint::default()
     };
-    let shader = match spec {
+    let shader: sk::Shader<'a> = match spec {
         PaintSpec::Solid(color) => sk::Shader::SolidColor(skia_color(*color, opacity)),
         PaintSpec::LinearGradient { stops, from, to } => {
             let stops = skia_stops(stops, opacity);
@@ -641,8 +979,26 @@ fn skia_paint(spec: &PaintSpec, opacity: f32, shift: Point) -> Option<sk::Paint<
                 sk::Transform::identity(),
             )?
         }
-        PaintSpec::Image { .. } => {
-            sk::Shader::SolidColor(skia_color(Color::new(0.82, 0.82, 0.82, 1.0), opacity))
+        PaintSpec::Image {
+            reference,
+            scale_mode,
+        } => {
+            let image = images.get(reference).map(|cached| &cached.pixmap)?;
+            let (box_width, box_height) = bounds?;
+            let layout = image_layout(
+                image.width(),
+                image.height(),
+                *scale_mode,
+                box_width,
+                box_height,
+            )?;
+            sk::Pattern::new(
+                image.as_ref(),
+                layout.spread,
+                sk::FilterQuality::Bilinear,
+                opacity,
+                layout.transform,
+            )
         }
     };
     paint.shader = shader;

@@ -13,7 +13,7 @@ use open_pencil_acp::{QuestionId, QuestionRequest, QuestionResponse};
 use open_pencil_editor::{EditorError, Tool, Viewport};
 use open_pencil_graph::{Color, Document, Node, NodeId, NodeKind, Point, Rect, Size, TextPayload};
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, Store};
-use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::ai::{AiCommand, AiEvent, AiStatus, AiWorker, ChatTranscript};
 use crate::canvas::{
@@ -22,14 +22,12 @@ use crate::canvas::{
 };
 use crate::core::{Command, LibraryCore, graph_document_kind};
 use crate::error::AppError;
-use crate::inspector::{
-    self, FillMode, color_hex, color_to_slint, format_number, parse_hex_color, parse_weight,
-};
+use crate::inspector::{self, FillMode, color_to_slint, parse_hex_color, parse_weight};
 use crate::model::{self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode};
 use crate::questions::{PendingAnswer, QuestionQueue};
 use crate::session::{
-    ActiveEditor, LayerEntry, creation_kind_for_tool, node_kind_label, tool_cursor,
-    tool_from_index, tool_hint, tool_index,
+    ActiveEditor, creation_kind_for_tool, node_kind_label, tool_cursor, tool_from_index, tool_hint,
+    tool_index,
 };
 use crate::worker::{BackendEvent, StoreWorker};
 use crate::{
@@ -128,215 +126,359 @@ struct AiState {
 
 struct StrokeUi {
     enabled: bool,
-    color_hex: String,
+    color_hex: SharedString,
     color: slint::Color,
-    width: String,
+    width: SharedString,
 }
 
 struct FillUi {
     kind: UiFillKind,
-    solid_hex: String,
+    solid_hex: SharedString,
     solid_color: slint::Color,
-    stop1_color: String,
-    stop1_position: String,
+    stop1_color: SharedString,
+    stop1_position: SharedString,
     stop1_swatch: slint::Color,
-    stop2_color: String,
-    stop2_position: String,
+    stop2_color: SharedString,
+    stop2_position: SharedString,
     stop2_swatch: slint::Color,
     stop3_enabled: bool,
-    stop3_color: String,
-    stop3_position: String,
+    stop3_color: SharedString,
+    stop3_position: SharedString,
     stop3_swatch: slint::Color,
-    angle: String,
-    center_x: String,
-    center_y: String,
-    radius: String,
+    angle: SharedString,
+    center_x: SharedString,
+    center_y: SharedString,
+    radius: SharedString,
 }
 
 struct TextUi {
-    content: String,
-    size: String,
-    weight: String,
+    content: SharedString,
+    size: SharedString,
+    weight: SharedString,
     weight_int: i32,
-    family: String,
-    align: String,
-    line_height: String,
+    family: SharedString,
+    align: &'static str,
+    line_height: SharedString,
 }
 
 struct SelectionUi {
-    name: String,
-    kind_label: String,
-    x: String,
-    y: String,
-    w: String,
-    h: String,
-    opacity_label: String,
-    opacity_edit: String,
+    name: SharedString,
+    kind_label: &'static str,
+    x: SharedString,
+    y: SharedString,
+    w: SharedString,
+    h: SharedString,
+    opacity_label: SharedString,
+    opacity_edit: SharedString,
     fill: FillUi,
     stroke: StrokeUi,
     supports_radius: bool,
-    corner_radius_edit: String,
-    rotation_edit: String,
+    corner_radius_edit: SharedString,
+    rotation_edit: SharedString,
     text: Option<TextUi>,
     visible: bool,
     locked: bool,
 }
 
 struct EditorUi {
-    design_id: String,
-    name: String,
+    design_id: SharedString,
+    name: SharedString,
     kind: DesignKind,
-    project_name: String,
+    project_name: SharedString,
     layers: Vec<LayerItem>,
     pages: Vec<PageItem>,
     active_tool: i32,
-    tool_hint: String,
+    tool_hint: &'static str,
     cursor_mode: i32,
     viewport: Viewport,
     selection_overlay: Option<(f32, f32, f32, f32, f32)>,
     can_undo: bool,
     can_redo: bool,
     dirty: bool,
-    zoom_label: String,
-    page_label: String,
+    zoom_label: SharedString,
+    page_label: SharedString,
     selection: Option<SelectionUi>,
 }
 
-impl EditorUi {
+#[derive(PartialEq, Eq)]
+struct EditorUiKey {
+    design_id: DesignId,
+    revision: u64,
+    current_page: Option<NodeId>,
+    selection: Vec<NodeId>,
+}
+
+impl EditorUiKey {
     fn from_active(active: &ActiveEditor) -> Self {
+        let state = active.editor.state();
+        Self {
+            design_id: active.design_id,
+            revision: active.editor.document().revision(),
+            current_page: state.current_page,
+            selection: state.selection.clone(),
+        }
+    }
+}
+
+struct CachedLayer {
+    id: NodeId,
+    name: SharedString,
+    depth: usize,
+    kind: NodeKind,
+    selected: bool,
+    visible: bool,
+    locked: bool,
+    page: bool,
+}
+
+struct CachedPage {
+    id: NodeId,
+    name: SharedString,
+    active: bool,
+}
+
+struct EditorUiCache {
+    key: EditorUiKey,
+    layers: Vec<CachedLayer>,
+    pages: Vec<CachedPage>,
+}
+
+fn layers_match(active: &ActiveEditor, cached: &[CachedLayer]) -> bool {
+    let mut matches = true;
+    let mut index = 0;
+    active.for_each_layer(|row| {
+        if !matches {
+            return;
+        }
+        let Some(cached) = cached.get(index) else {
+            matches = false;
+            return;
+        };
+        if cached.id != row.id
+            || cached.name.as_str() != row.name
+            || cached.depth != row.depth
+            || cached.kind != row.kind
+            || cached.selected != row.selected
+            || cached.visible != row.visible
+            || cached.locked != row.locked
+            || cached.page != row.page
+        {
+            matches = false;
+            return;
+        }
+        index += 1;
+    });
+    matches && index == cached.len()
+}
+
+fn pages_match(active: &ActiveEditor, cached: &[CachedPage]) -> bool {
+    let mut matches = true;
+    let mut index = 0;
+    active.for_each_page(|row| {
+        if !matches {
+            return;
+        }
+        let Some(cached) = cached.get(index) else {
+            matches = false;
+            return;
+        };
+        if cached.id != row.id || cached.name.as_str() != row.name || cached.active != row.active {
+            matches = false;
+            return;
+        }
+        index += 1;
+    });
+    matches && index == cached.len()
+}
+
+fn build_layers(active: &ActiveEditor) -> (Vec<LayerItem>, Vec<CachedLayer>) {
+    let capacity = active.editor.document().node_count();
+    let mut items = Vec::with_capacity(capacity);
+    let mut cached = Vec::with_capacity(capacity);
+    active.for_each_layer(|row| {
+        let name = SharedString::from(row.name);
+        items.push(LayerItem {
+            id: model::shared_display(row.id),
+            name: name.clone(),
+            depth: i32::try_from(row.depth).unwrap_or(i32::MAX),
+            icon: kind_icon(row.kind),
+            selected: row.selected,
+            visible: row.visible,
+            locked: row.locked,
+            is_page: row.page,
+        });
+        cached.push(CachedLayer {
+            id: row.id,
+            name,
+            depth: row.depth,
+            kind: row.kind,
+            selected: row.selected,
+            visible: row.visible,
+            locked: row.locked,
+            page: row.page,
+        });
+    });
+    (items, cached)
+}
+
+fn build_pages(active: &ActiveEditor) -> (Vec<PageItem>, Vec<CachedPage>) {
+    let capacity = active.editor.document().pages().len();
+    let mut items = Vec::with_capacity(capacity);
+    let mut cached = Vec::with_capacity(capacity);
+    active.for_each_page(|row| {
+        let name = SharedString::from(row.name);
+        items.push(PageItem {
+            id: model::shared_display(row.id),
+            name: name.clone(),
+            active: row.active,
+        });
+        cached.push(CachedPage {
+            id: row.id,
+            name,
+            active: row.active,
+        });
+    });
+    (items, cached)
+}
+
+fn selection_overlay(active: &ActiveEditor) -> Option<(f32, f32, f32, f32, f32)> {
+    let state = active.editor.state();
+    let document = active.editor.document();
+    let selected = active.editor.primary_selection()?;
+    if document.page_of(selected) != state.current_page {
+        return None;
+    }
+    let transform = document.absolute_transform(selected)?;
+    let top_left = state
+        .viewport
+        .world_to_screen(Point::new(transform.x, transform.y));
+    Some((
+        top_left.x,
+        top_left.y,
+        transform.width * state.viewport.zoom,
+        transform.height * state.viewport.zoom,
+        transform.rotation,
+    ))
+}
+
+fn selection_ui(node: &Node) -> SelectionUi {
+    let transform = node.transform;
+    let fill_summary = inspector::summarize_fill(node);
+    let stops = &fill_summary.stops;
+    let stop1_color = inspector::stop_color(stops, 0, Color::WHITE);
+    let stop2_color = inspector::stop_color(stops, 1, Color::WHITE);
+    let stop3_color = inspector::stop_color(stops, 2, Color::WHITE);
+    let stop1_position = inspector::stop_position(stops, 0, 0.0);
+    let stop2_position = inspector::stop_position(stops, 1, 1.0);
+    let stop3_position = inspector::stop_position(stops, 2, 1.0);
+    let fill = FillUi {
+        kind: fill_kind_to_ui(fill_summary.mode),
+        solid_hex: inspector::solid_fill_color(node)
+            .map_or_else(SharedString::new, inspector::color_hex_shared),
+        solid_color: color_to_slint(fill_summary.swatch),
+        stop1_color: inspector::color_hex_shared(stop1_color),
+        stop1_position: inspector::format_number_shared(stop1_position * 100.0),
+        stop1_swatch: color_to_slint(stop1_color),
+        stop2_color: inspector::color_hex_shared(stop2_color),
+        stop2_position: inspector::format_number_shared(stop2_position * 100.0),
+        stop2_swatch: color_to_slint(stop2_color),
+        stop3_enabled: stops.len() >= 3,
+        stop3_color: inspector::color_hex_shared(stop3_color),
+        stop3_position: inspector::format_number_shared(stop3_position * 100.0),
+        stop3_swatch: color_to_slint(stop3_color),
+        angle: inspector::format_number_shared(fill_summary.angle),
+        center_x: inspector::format_number_shared(fill_summary.center_x_percent),
+        center_y: inspector::format_number_shared(fill_summary.center_y_percent),
+        radius: inspector::format_number_shared(fill_summary.radius),
+    };
+    let stroke_summary = inspector::summarize_stroke(node);
+    let stroke = StrokeUi {
+        enabled: stroke_summary.enabled,
+        color_hex: SharedString::from(stroke_summary.color_hex.as_str()),
+        color: color_to_slint(stroke_summary.color),
+        width: inspector::format_number_shared(stroke_summary.width),
+    };
+    let supports_radius = matches!(
+        node.kind,
+        NodeKind::Rectangle
+            | NodeKind::Frame
+            | NodeKind::Component
+            | NodeKind::ComponentSet
+            | NodeKind::Instance
+            | NodeKind::Section
+            | NodeKind::Sticky
+            | NodeKind::ShapeWithText
+            | NodeKind::Slide
+    );
+    let text = node.kind.supports_text().then(|| {
+        let default_payload = TextPayload::default();
+        let payload = node.text.as_deref().unwrap_or(&default_payload);
+        TextUi {
+            content: SharedString::from(payload.content.as_ref()),
+            size: inspector::format_number_shared(payload.font_size),
+            weight: model::shared_display(payload.font_weight),
+            weight_int: i32::from(payload.font_weight),
+            family: SharedString::from(payload.font_family.as_str()),
+            align: inspector::text_align_label(payload.align),
+            line_height: inspector::line_height_shared(payload.line_height),
+        }
+    });
+    SelectionUi {
+        name: SharedString::from(node.name.as_str()),
+        kind_label: node_kind_label(node.kind),
+        x: inspector::format_number_shared(transform.x),
+        y: inspector::format_number_shared(transform.y),
+        w: inspector::format_number_shared(transform.width),
+        h: inspector::format_number_shared(transform.height),
+        opacity_label: model::shared_display(format_args!(
+            "{:.0}%",
+            (node.opacity * 100.0).clamp(0.0, 100.0)
+        )),
+        opacity_edit: inspector::format_number_shared(node.opacity * 100.0),
+        fill,
+        stroke,
+        supports_radius,
+        corner_radius_edit: inspector::format_number_shared(node.corner_radius.top_left),
+        rotation_edit: inspector::format_number_shared(transform.rotation),
+        text,
+        visible: node.visible,
+        locked: node.locked,
+    }
+}
+
+impl EditorUi {
+    fn base_from_active(active: &ActiveEditor) -> Self {
         let editor = &active.editor;
         let state = editor.state();
         let document = editor.document();
-        let layers = active.layers().into_iter().map(layer_item).collect();
-        let pages = active
-            .pages()
-            .into_iter()
-            .map(|(id, name, active)| PageItem {
-                id: id.into(),
-                name: name.into(),
-                active,
-            })
-            .collect();
         let page_label = state
             .current_page
             .and_then(|page| document.get(page))
-            .map_or_else(|| "Page 1".to_owned(), |node| node.name.to_string());
-        let selection = editor.primary_selection().and_then(|selected| {
-            let node = document.get(selected)?;
-            let transform = node.transform;
-            let fill_summary = inspector::summarize_fill(node);
-            let stops = &fill_summary.stops;
-            let stop1_color = inspector::stop_color(stops, 0, Color::WHITE);
-            let stop2_color = inspector::stop_color(stops, 1, Color::WHITE);
-            let stop3_color = inspector::stop_color(stops, 2, Color::WHITE);
-            let stop1_position = inspector::stop_position(stops, 0, 0.0);
-            let stop2_position = inspector::stop_position(stops, 1, 1.0);
-            let stop3_position = inspector::stop_position(stops, 2, 1.0);
-            let fill = FillUi {
-                kind: fill_kind_to_ui(fill_summary.mode),
-                solid_hex: fill_summary.solid_hex,
-                solid_color: color_to_slint(fill_summary.swatch),
-                stop1_color: color_hex(stop1_color),
-                stop1_position: format_number(stop1_position * 100.0),
-                stop1_swatch: color_to_slint(stop1_color),
-                stop2_color: color_hex(stop2_color),
-                stop2_position: format_number(stop2_position * 100.0),
-                stop2_swatch: color_to_slint(stop2_color),
-                stop3_enabled: stops.len() >= 3,
-                stop3_color: color_hex(stop3_color),
-                stop3_position: format_number(stop3_position * 100.0),
-                stop3_swatch: color_to_slint(stop3_color),
-                angle: format_number(fill_summary.angle),
-                center_x: format_number(fill_summary.center_x_percent),
-                center_y: format_number(fill_summary.center_y_percent),
-                radius: format_number(fill_summary.radius),
-            };
-            let stroke_summary = inspector::summarize_stroke(node);
-            let stroke = StrokeUi {
-                enabled: stroke_summary.enabled,
-                color_hex: stroke_summary.color_hex,
-                color: color_to_slint(stroke_summary.color),
-                width: format_number(stroke_summary.width),
-            };
-            let supports_radius = matches!(
-                node.kind,
-                NodeKind::Rectangle
-                    | NodeKind::Frame
-                    | NodeKind::Component
-                    | NodeKind::ComponentSet
-                    | NodeKind::Instance
-                    | NodeKind::Section
-                    | NodeKind::Sticky
-                    | NodeKind::ShapeWithText
-                    | NodeKind::Slide
+            .map_or_else(
+                || SharedString::from("Page 1"),
+                |node| SharedString::from(node.name.as_str()),
             );
-            let text = node.kind.supports_text().then(|| {
-                let default_payload = TextPayload::default();
-                let payload = node.text.as_deref().unwrap_or(&default_payload);
-                let summary = inspector::summarize_text(payload);
-                TextUi {
-                    content: payload.content.to_string(),
-                    size: format_number(summary.size),
-                    weight: summary.weight.to_string(),
-                    weight_int: i32::from(summary.weight),
-                    family: summary.family,
-                    align: summary.align.to_owned(),
-                    line_height: summary.line_height,
-                }
-            });
-            Some(SelectionUi {
-                name: node.name.to_string(),
-                kind_label: node_kind_label(node.kind).to_owned(),
-                x: format_number(transform.x),
-                y: format_number(transform.y),
-                w: format_number(transform.width),
-                h: format_number(transform.height),
-                opacity_label: format!("{:.0}%", (node.opacity * 100.0).clamp(0.0, 100.0)),
-                opacity_edit: format_number(node.opacity * 100.0),
-                fill,
-                stroke,
-                supports_radius,
-                corner_radius_edit: format_number(node.corner_radius.top_left),
-                rotation_edit: format_number(transform.rotation),
-                text,
-                visible: node.visible,
-                locked: node.locked,
-            })
-        });
-        let selection_overlay = editor.primary_selection().and_then(|selected| {
-            if document.page_of(selected) != state.current_page {
-                return None;
-            }
-            let transform = document.absolute_transform(selected)?;
-            let top_left = state
-                .viewport
-                .world_to_screen(Point::new(transform.x, transform.y));
-            Some((
-                top_left.x,
-                top_left.y,
-                transform.width * state.viewport.zoom,
-                transform.height * state.viewport.zoom,
-                transform.rotation,
-            ))
-        });
         Self {
-            design_id: active.design_id.to_string(),
-            name: active.name.clone(),
+            design_id: model::shared_display(active.design_id),
+            name: SharedString::from(active.name.as_str()),
             kind: active.kind,
-            project_name: active.project_name.clone(),
-            layers,
-            pages,
+            project_name: SharedString::from(active.project_name.as_str()),
+            layers: Vec::new(),
+            pages: Vec::new(),
             active_tool: tool_index(editor.active_tool()),
-            tool_hint: tool_hint(editor.active_tool()).to_owned(),
+            tool_hint: tool_hint(editor.active_tool()),
             cursor_mode: tool_cursor(editor.active_tool()),
             viewport: state.viewport,
-            selection_overlay,
+            selection_overlay: selection_overlay(active),
             can_undo: editor.can_undo(),
             can_redo: editor.can_redo(),
             dirty: active.is_dirty(),
-            zoom_label: format!("{:.0}%", (state.viewport.zoom * 100.0).max(0.0)),
+            zoom_label: model::shared_display(format_args!(
+                "{:.0}%",
+                (state.viewport.zoom * 100.0).max(0.0)
+            )),
             page_label,
-            selection,
+            selection: None,
         }
     }
 }
@@ -347,6 +489,7 @@ struct ControllerInner {
     status_message: RefCell<String>,
     last_snapshot: RefCell<Option<LibrarySnapshot>>,
     editor: RefCell<Option<ActiveEditor>>,
+    editor_ui_cache: RefCell<Option<EditorUiCache>>,
     canvas: RefCell<CanvasEngine>,
     canvas_size: Cell<(f32, f32)>,
     pointer: RefCell<PointerState>,
@@ -427,16 +570,13 @@ impl ControllerInner {
     }
 
     fn pump_events(&self) {
-        let mut events = Vec::new();
-        {
+        while let Some(event) = {
             let backend = self.backend.borrow();
-            if let Backend::Worker(worker) = &*backend {
-                while let Some(event) = worker.try_recv() {
-                    events.push(event);
-                }
+            match &*backend {
+                Backend::Worker(worker) => worker.try_recv(),
+                Backend::Inline(_) => None,
             }
-        }
-        for event in events {
+        } {
             self.handle_event(event);
         }
         self.pump_ai_events();
@@ -480,7 +620,7 @@ impl ControllerInner {
                 if initial_failure && let Some(window) = self.window.upgrade() {
                     let state = window.global::<AppState>();
                     state.set_loading(false);
-                    state.set_library_error(message.clone().into());
+                    state.set_library_error(message.as_str().into());
                 }
                 self.show_error(message);
             }
@@ -508,12 +648,16 @@ impl ControllerInner {
         is_new: bool,
         result: Result<Document, String>,
     ) {
-        let session = self
-            .last_snapshot
-            .borrow()
-            .as_ref()
-            .and_then(|snapshot| snapshot.editor.clone())
-            .filter(|session| session.design_id == design_id);
+        let session = {
+            let snapshot = self.last_snapshot.borrow();
+            match snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.editor.as_ref())
+            {
+                Some(session) if session.design_id == design_id => Some(session.clone()),
+                _ => None,
+            }
+        };
         let Some(session) = session else {
             if let Err(message) = result {
                 self.show_error(message);
@@ -540,6 +684,7 @@ impl ControllerInner {
         ) {
             Ok(mut active) => {
                 active.load_error = load_error;
+                *self.editor_ui_cache.borrow_mut() = None;
                 *self.editor.borrow_mut() = Some(active);
                 *self.pointer.borrow_mut() = PointerState::default();
                 self.after_editor_change();
@@ -568,56 +713,74 @@ impl ControllerInner {
     }
 
     fn apply_snapshot(&self, snapshot: LibrarySnapshot) {
-        *self.last_snapshot.borrow_mut() = Some(snapshot.clone());
         let Some(window) = self.window.upgrade() else {
+            *self.last_snapshot.borrow_mut() = Some(snapshot);
             return;
         };
-        let state = window.global::<AppState>();
-
         let projects: Vec<ProjectItem> = snapshot.projects.iter().map(project_item).collect();
         let targets: Vec<ProjectItem> = snapshot.move_targets.iter().map(project_item).collect();
         let designs: Vec<DesignItem> = snapshot.designs.iter().map(design_item).collect();
+        let selected_project = snapshot
+            .selected_project_id
+            .map_or_else(SharedString::new, model::shared_display);
+        let section_title = SharedString::from(snapshot.section_title.as_str());
+        let section_subtitle = SharedString::from(snapshot.section_subtitle.as_str());
+        let search_query = SharedString::from(snapshot.search.as_str());
+        let search_active = !snapshot.search.trim().is_empty();
+        let kind_filter = ui_filter(snapshot.kind_filter);
+        let sort_option = ui_sort(snapshot.sort);
+        let sort_label = SharedString::from(snapshot.sort_label);
+        let theme = ui_theme(snapshot.theme);
+        let editor_fields = snapshot.editor.as_ref().map(|session| {
+            (
+                model::shared_display(session.design_id),
+                SharedString::from(session.name.as_str()),
+                ui_doc_kind(session.kind),
+                SharedString::from(session.project_name.as_str()),
+            )
+        });
+        let recent_selected = snapshot.recent_selected;
+        let has_projects = snapshot.has_projects;
+        let descending = snapshot.descending;
+        *self.last_snapshot.borrow_mut() = Some(snapshot);
+
+        let state = window.global::<AppState>();
         state.set_projects(ModelRc::new(VecModel::from(projects)));
         state.set_move_targets(ModelRc::new(VecModel::from(targets)));
         state.set_designs(ModelRc::new(VecModel::from(designs)));
-
-        let selected_project = snapshot
-            .selected_project_id
-            .map_or_else(String::new, |id| id.to_string());
-        state.set_selected_project_id(selected_project.into());
-        state.set_recent_selected(snapshot.recent_selected);
-        state.set_section_title(snapshot.section_title.into());
-        state.set_section_subtitle(snapshot.section_subtitle.into());
-        state.set_search_query(snapshot.search.clone().into());
-        state.set_search_active(!snapshot.search.trim().is_empty());
-        state.set_has_projects(snapshot.has_projects);
-        state.set_kind_filter(ui_filter(snapshot.kind_filter));
-        state.set_sort_option(ui_sort(snapshot.sort));
-        state.set_sort_label(snapshot.sort_label.into());
-        state.set_sort_descending(snapshot.descending);
-        state.set_theme_mode(ui_theme(snapshot.theme));
-        window
-            .global::<Theme>()
-            .set_preference(ui_theme(snapshot.theme));
-        state.set_library_error("".into());
+        state.set_selected_project_id(selected_project);
+        state.set_recent_selected(recent_selected);
+        state.set_section_title(section_title);
+        state.set_section_subtitle(section_subtitle);
+        state.set_search_query(search_query);
+        state.set_search_active(search_active);
+        state.set_has_projects(has_projects);
+        state.set_kind_filter(kind_filter);
+        state.set_sort_option(sort_option);
+        state.set_sort_label(sort_label);
+        state.set_sort_descending(descending);
+        state.set_theme_mode(theme);
+        window.global::<Theme>().set_preference(theme);
+        state.set_library_error(SharedString::new());
         state.set_loading(false);
 
-        match &snapshot.editor {
-            Some(session) => {
+        match editor_fields {
+            Some((design_id, name, kind, project_name)) => {
                 state.set_editor_open(true);
-                state.set_editor_design_id(session.design_id.to_string().into());
-                state.set_editor_design_name(session.name.as_str().into());
-                state.set_editor_kind(ui_doc_kind(session.kind));
-                state.set_editor_project_name(session.project_name.as_str().into());
+                state.set_editor_design_id(design_id);
+                state.set_editor_design_name(name);
+                state.set_editor_kind(kind);
+                state.set_editor_project_name(project_name);
             }
             None => {
                 let had_editor = self.editor.borrow_mut().take().is_some();
+                *self.editor_ui_cache.borrow_mut() = None;
                 *self.pointer.borrow_mut() = PointerState::default();
                 state.set_editor_open(false);
-                state.set_editor_design_id("".into());
-                state.set_editor_design_name("".into());
+                state.set_editor_design_id(SharedString::new());
+                state.set_editor_design_name(SharedString::new());
                 state.set_editor_kind(DocKind::Design);
-                state.set_editor_project_name("".into());
+                state.set_editor_project_name(SharedString::new());
                 state.set_canvas_ready(false);
                 state.set_layers(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_pages(ModelRc::new(VecModel::from(Vec::new())));
@@ -625,7 +788,7 @@ impl ControllerInner {
                 state.set_selection_overlay_active(false);
                 state.set_selection_overlay_rotation(0.0);
                 state.set_marquee_active(false);
-                state.set_tool_hint("".into());
+                state.set_tool_hint(SharedString::new());
                 if had_editor {
                     state.set_canvas_image(Image::default());
                 }
@@ -642,27 +805,87 @@ impl ControllerInner {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let ui = {
+        let (ui, rebuild_layers, rebuild_pages, rebuild_selection) = {
             let editor = self.editor.borrow();
-            editor.as_ref().map(EditorUi::from_active)
-        };
-        let Some(ui) = ui else {
-            return;
+            let Some(active) = editor.as_ref() else {
+                return;
+            };
+            let key = EditorUiKey::from_active(active);
+            let mut cache = self.editor_ui_cache.borrow_mut();
+            let (rebuild_layers, rebuild_pages, rebuild_selection) = match cache.as_ref() {
+                None => (true, true, true),
+                Some(cached) => {
+                    let same_design_page = cached.key.design_id == key.design_id
+                        && cached.key.current_page == key.current_page;
+                    let revision_changed = cached.key.revision != key.revision;
+                    let selection_changed = cached.key.selection != key.selection;
+                    let layers_changed = !same_design_page
+                        || selection_changed
+                        || (revision_changed && !layers_match(active, &cached.layers));
+                    let pages_changed = !same_design_page
+                        || (revision_changed && !pages_match(active, &cached.pages));
+                    let selection_ui_changed = cached.key != key;
+                    (layers_changed, pages_changed, selection_ui_changed)
+                }
+            };
+            let mut ui = EditorUi::base_from_active(active);
+            let mut new_layers = None;
+            let mut new_pages = None;
+            if rebuild_layers {
+                let (layers, cached) = build_layers(active);
+                ui.layers = layers;
+                new_layers = Some(cached);
+            }
+            if rebuild_pages {
+                let (pages, cached) = build_pages(active);
+                ui.pages = pages;
+                new_pages = Some(cached);
+            }
+            if rebuild_selection {
+                ui.selection = active
+                    .editor
+                    .primary_selection()
+                    .and_then(|selected| active.editor.document().get(selected))
+                    .map(selection_ui);
+            }
+            match cache.as_mut() {
+                Some(cached) => {
+                    if let Some(layers) = new_layers {
+                        cached.layers = layers;
+                    }
+                    if let Some(pages) = new_pages {
+                        cached.pages = pages;
+                    }
+                    cached.key = key;
+                }
+                None => {
+                    *cache = Some(EditorUiCache {
+                        key,
+                        layers: new_layers.unwrap_or_default(),
+                        pages: new_pages.unwrap_or_default(),
+                    });
+                }
+            }
+            (ui, rebuild_layers, rebuild_pages, rebuild_selection)
         };
         let state = window.global::<AppState>();
         state.set_editor_open(true);
-        state.set_editor_design_id(ui.design_id.into());
-        state.set_editor_design_name(ui.name.into());
+        state.set_editor_design_id(ui.design_id);
+        state.set_editor_design_name(ui.name);
         state.set_editor_kind(ui_doc_kind(ui.kind));
-        state.set_editor_project_name(ui.project_name.into());
-        state.set_layers(ModelRc::new(VecModel::from(ui.layers)));
-        state.set_pages(ModelRc::new(VecModel::from(ui.pages)));
+        state.set_editor_project_name(ui.project_name);
+        if rebuild_layers {
+            state.set_layers(ModelRc::new(VecModel::from(ui.layers)));
+        }
+        if rebuild_pages {
+            state.set_pages(ModelRc::new(VecModel::from(ui.pages)));
+        }
         state.set_active_tool(ui.active_tool);
         state.set_can_undo(ui.can_undo);
         state.set_can_redo(ui.can_redo);
         state.set_editor_dirty(ui.dirty);
-        state.set_editor_zoom_label(ui.zoom_label.into());
-        state.set_editor_page_label(ui.page_label.into());
+        state.set_editor_zoom_label(ui.zoom_label);
+        state.set_editor_page_label(ui.page_label);
         state.set_tool_hint(ui.tool_hint.into());
         state.set_canvas_cursor_mode(ui.cursor_mode);
         match ui.selection_overlay {
@@ -689,117 +912,113 @@ impl ControllerInner {
             }
             None => state.set_marquee_active(false),
         }
-
+        if !rebuild_selection {
+            return;
+        }
         match ui.selection {
             Some(selection) => {
                 state.set_has_selection(true);
                 state.set_selection_kind_label(selection.kind_label.into());
-                state.set_selection_opacity_label(selection.opacity_label.into());
+                state.set_selection_opacity_label(selection.opacity_label);
                 state.set_selection_visible(selection.visible);
                 state.set_selection_locked(selection.locked);
-                state.set_selection_name_edit(selection.name.into());
-                state.set_selection_x_edit(selection.x.into());
-                state.set_selection_y_edit(selection.y.into());
-                state.set_selection_w_edit(selection.w.into());
-                state.set_selection_h_edit(selection.h.into());
-                state.set_selection_opacity_edit(selection.opacity_edit.into());
-                state.set_selection_fill_edit(selection.fill.solid_hex.into());
+                state.set_selection_name_edit(selection.name);
+                state.set_selection_x_edit(selection.x);
+                state.set_selection_y_edit(selection.y);
+                state.set_selection_w_edit(selection.w);
+                state.set_selection_h_edit(selection.h);
+                state.set_selection_opacity_edit(selection.opacity_edit);
+                state.set_selection_fill_edit(selection.fill.solid_hex);
                 state.set_selection_fill_swatch(selection.fill.solid_color);
                 state.set_selection_fill_kind(selection.fill.kind);
-                state.set_selection_gradient_stop1_color_edit(selection.fill.stop1_color.into());
-                state.set_selection_gradient_stop1_position_edit(
-                    selection.fill.stop1_position.into(),
-                );
+                state.set_selection_gradient_stop1_color_edit(selection.fill.stop1_color);
+                state.set_selection_gradient_stop1_position_edit(selection.fill.stop1_position);
                 state.set_selection_gradient_stop1_swatch(selection.fill.stop1_swatch);
-                state.set_selection_gradient_stop2_color_edit(selection.fill.stop2_color.into());
-                state.set_selection_gradient_stop2_position_edit(
-                    selection.fill.stop2_position.into(),
-                );
+                state.set_selection_gradient_stop2_color_edit(selection.fill.stop2_color);
+                state.set_selection_gradient_stop2_position_edit(selection.fill.stop2_position);
                 state.set_selection_gradient_stop2_swatch(selection.fill.stop2_swatch);
                 state.set_selection_gradient_stop3_enabled(selection.fill.stop3_enabled);
-                state.set_selection_gradient_stop3_color_edit(selection.fill.stop3_color.into());
-                state.set_selection_gradient_stop3_position_edit(
-                    selection.fill.stop3_position.into(),
-                );
+                state.set_selection_gradient_stop3_color_edit(selection.fill.stop3_color);
+                state.set_selection_gradient_stop3_position_edit(selection.fill.stop3_position);
                 state.set_selection_gradient_stop3_swatch(selection.fill.stop3_swatch);
-                state.set_selection_gradient_angle_edit(selection.fill.angle.into());
-                state.set_selection_gradient_center_x_edit(selection.fill.center_x.into());
-                state.set_selection_gradient_center_y_edit(selection.fill.center_y.into());
-                state.set_selection_gradient_radius_edit(selection.fill.radius.into());
+                state.set_selection_gradient_angle_edit(selection.fill.angle);
+                state.set_selection_gradient_center_x_edit(selection.fill.center_x);
+                state.set_selection_gradient_center_y_edit(selection.fill.center_y);
+                state.set_selection_gradient_radius_edit(selection.fill.radius);
                 state.set_selection_stroke_enabled(selection.stroke.enabled);
-                state.set_selection_stroke_color_edit(selection.stroke.color_hex.into());
-                state.set_selection_stroke_width_edit(selection.stroke.width.into());
+                state.set_selection_stroke_color_edit(selection.stroke.color_hex);
+                state.set_selection_stroke_width_edit(selection.stroke.width);
                 state.set_selection_stroke_swatch(selection.stroke.color);
                 state.set_selection_supports_radius(selection.supports_radius);
-                state.set_selection_corner_radius_edit(selection.corner_radius_edit.into());
-                state.set_selection_rotation_edit(selection.rotation_edit.into());
+                state.set_selection_corner_radius_edit(selection.corner_radius_edit);
+                state.set_selection_rotation_edit(selection.rotation_edit);
                 match selection.text {
                     Some(text) => {
                         state.set_selection_has_text(true);
-                        state.set_selection_text_edit(text.content.into());
-                        state.set_selection_text_size_edit(text.size.into());
-                        state.set_selection_text_weight_edit(text.weight.into());
+                        state.set_selection_text_edit(text.content);
+                        state.set_selection_text_size_edit(text.size);
+                        state.set_selection_text_weight_edit(text.weight);
                         state.set_selection_text_weight(text.weight_int);
-                        state.set_selection_text_family(text.family.into());
+                        state.set_selection_text_family(text.family);
                         state.set_selection_text_align(text.align.into());
-                        state.set_selection_text_line_height(text.line_height.into());
+                        state.set_selection_text_line_height(text.line_height);
                     }
                     None => {
                         state.set_selection_has_text(false);
-                        state.set_selection_text_edit("".into());
-                        state.set_selection_text_size_edit("".into());
-                        state.set_selection_text_weight_edit("".into());
+                        state.set_selection_text_edit(SharedString::new());
+                        state.set_selection_text_size_edit(SharedString::new());
+                        state.set_selection_text_weight_edit(SharedString::new());
                         state.set_selection_text_weight(400);
-                        state.set_selection_text_family("".into());
-                        state.set_selection_text_align("".into());
-                        state.set_selection_text_line_height("".into());
+                        state.set_selection_text_family(SharedString::new());
+                        state.set_selection_text_align(SharedString::new());
+                        state.set_selection_text_line_height(SharedString::new());
                     }
                 }
             }
             None => {
                 state.set_has_selection(false);
-                state.set_selection_kind_label("".into());
-                state.set_selection_opacity_label("100%".into());
+                state.set_selection_kind_label(SharedString::new());
+                state.set_selection_opacity_label(SharedString::from("100%"));
                 state.set_selection_visible(true);
                 state.set_selection_locked(false);
-                state.set_selection_name_edit("".into());
-                state.set_selection_x_edit("".into());
-                state.set_selection_y_edit("".into());
-                state.set_selection_w_edit("".into());
-                state.set_selection_h_edit("".into());
-                state.set_selection_opacity_edit("100".into());
-                state.set_selection_fill_edit("".into());
+                state.set_selection_name_edit(SharedString::new());
+                state.set_selection_x_edit(SharedString::new());
+                state.set_selection_y_edit(SharedString::new());
+                state.set_selection_w_edit(SharedString::new());
+                state.set_selection_h_edit(SharedString::new());
+                state.set_selection_opacity_edit(SharedString::from("100"));
+                state.set_selection_fill_edit(SharedString::new());
                 state.set_selection_fill_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
                 state.set_selection_fill_kind(UiFillKind::Solid);
-                state.set_selection_gradient_stop1_color_edit("".into());
-                state.set_selection_gradient_stop1_position_edit("0".into());
+                state.set_selection_gradient_stop1_color_edit(SharedString::new());
+                state.set_selection_gradient_stop1_position_edit(SharedString::from("0"));
                 state.set_selection_gradient_stop1_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
-                state.set_selection_gradient_stop2_color_edit("".into());
-                state.set_selection_gradient_stop2_position_edit("100".into());
+                state.set_selection_gradient_stop2_color_edit(SharedString::new());
+                state.set_selection_gradient_stop2_position_edit(SharedString::from("100"));
                 state.set_selection_gradient_stop2_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
                 state.set_selection_gradient_stop3_enabled(false);
-                state.set_selection_gradient_stop3_color_edit("".into());
-                state.set_selection_gradient_stop3_position_edit("100".into());
+                state.set_selection_gradient_stop3_color_edit(SharedString::new());
+                state.set_selection_gradient_stop3_position_edit(SharedString::from("100"));
                 state.set_selection_gradient_stop3_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
-                state.set_selection_gradient_angle_edit("0".into());
-                state.set_selection_gradient_center_x_edit("50".into());
-                state.set_selection_gradient_center_y_edit("50".into());
-                state.set_selection_gradient_radius_edit("".into());
+                state.set_selection_gradient_angle_edit(SharedString::from("0"));
+                state.set_selection_gradient_center_x_edit(SharedString::from("50"));
+                state.set_selection_gradient_center_y_edit(SharedString::from("50"));
+                state.set_selection_gradient_radius_edit(SharedString::new());
                 state.set_selection_stroke_enabled(false);
-                state.set_selection_stroke_color_edit("".into());
-                state.set_selection_stroke_width_edit("".into());
+                state.set_selection_stroke_color_edit(SharedString::new());
+                state.set_selection_stroke_width_edit(SharedString::new());
                 state.set_selection_stroke_swatch(slint::Color::from_argb_u8(0, 0, 0, 0));
                 state.set_selection_supports_radius(true);
-                state.set_selection_corner_radius_edit("".into());
-                state.set_selection_rotation_edit("".into());
+                state.set_selection_corner_radius_edit(SharedString::new());
+                state.set_selection_rotation_edit(SharedString::new());
                 state.set_selection_has_text(false);
-                state.set_selection_text_edit("".into());
-                state.set_selection_text_size_edit("".into());
-                state.set_selection_text_weight_edit("".into());
+                state.set_selection_text_edit(SharedString::new());
+                state.set_selection_text_size_edit(SharedString::new());
+                state.set_selection_text_weight_edit(SharedString::new());
                 state.set_selection_text_weight(400);
-                state.set_selection_text_family("".into());
-                state.set_selection_text_align("".into());
-                state.set_selection_text_line_height("".into());
+                state.set_selection_text_family(SharedString::new());
+                state.set_selection_text_align(SharedString::new());
+                state.set_selection_text_line_height(SharedString::new());
             }
         }
     }
@@ -870,14 +1089,50 @@ impl ControllerInner {
         }
     }
 
-    fn selected_primary_node(&self) -> Option<Node> {
+    fn with_selected_node<R>(&self, action: impl FnOnce(&Node) -> R) -> Option<R> {
         let editor = self.editor.borrow();
         let active = editor.as_ref()?;
         let primary = active.editor.primary_selection()?;
-        active.editor.document().get(primary).cloned()
+        active.editor.document().get(primary).map(action)
+    }
+
+    #[cfg(test)]
+    fn selected_primary_node(&self) -> Option<Node> {
+        self.with_selected_node(Node::clone)
     }
 
     fn save_open_document(&self) {
+        if matches!(&*self.backend.borrow(), Backend::Inline(_)) {
+            let Some(design_id) = self.editor.borrow().as_ref().map(|active| active.design_id)
+            else {
+                return;
+            };
+            let result = {
+                let editor = self.editor.borrow();
+                let Some(active) = editor.as_ref() else {
+                    return;
+                };
+                let mut backend = self.backend.borrow_mut();
+                let Backend::Inline(core) = &mut *backend else {
+                    return;
+                };
+                core.save_document_data(design_id, active.editor.document())
+                    .and_then(|_saved| core.snapshot())
+                    .map_err(|error| error.user_message())
+            };
+            match result {
+                Ok(snapshot) => {
+                    self.apply_snapshot(snapshot);
+                    self.clear_status();
+                    self.handle_document_saved(design_id);
+                }
+                Err(message) => {
+                    let _cancelled_close = self.pending_close.replace(false);
+                    self.show_error(message);
+                }
+            }
+            return;
+        }
         let save = {
             let editor = self.editor.borrow();
             editor
@@ -1583,10 +1838,11 @@ impl ControllerInner {
     }
 
     fn set_status(&self, message: String, error: bool) {
-        *self.status_message.borrow_mut() = message.clone();
+        *self.status_message.borrow_mut() = message;
         if let Some(window) = self.window.upgrade() {
             let state = window.global::<AppState>();
-            state.set_status_message(message.into());
+            let message = SharedString::from(self.status_message.borrow().as_str());
+            state.set_status_message(message);
             state.set_status_error(error);
         }
     }
@@ -1598,7 +1854,7 @@ impl ControllerInner {
         self.status_message.borrow_mut().clear();
         if let Some(window) = self.window.upgrade() {
             let state = window.global::<AppState>();
-            state.set_status_message("".into());
+            state.set_status_message(SharedString::new());
             state.set_status_error(false);
         }
     }
@@ -1610,7 +1866,7 @@ fn editor_error(error: EditorError) -> String {
 
 fn project_item(row: &ProjectRow) -> ProjectItem {
     ProjectItem {
-        id: row.id.to_string().into(),
+        id: model::shared_display(row.id),
         name: row.name.as_str().into(),
         count: i32::try_from(row.count).unwrap_or(i32::MAX),
         updated_label: row.updated_label.as_str().into(),
@@ -1620,28 +1876,15 @@ fn project_item(row: &ProjectRow) -> ProjectItem {
 
 fn design_item(row: &DesignRow) -> DesignItem {
     DesignItem {
-        id: row.id.to_string().into(),
+        id: model::shared_display(row.id),
         name: row.name.as_str().into(),
         kind: ui_doc_kind(row.kind),
         kind_label: model::design_kind_label(row.kind).into(),
-        project_id: row.project_id.to_string().into(),
+        project_id: model::shared_display(row.project_id),
         project_name: row.project_name.as_str().into(),
         updated_label: row.updated_label.as_str().into(),
         size_label: row.size_label.as_str().into(),
         active: row.active,
-    }
-}
-
-fn layer_item(entry: LayerEntry) -> LayerItem {
-    LayerItem {
-        id: entry.id.into(),
-        name: entry.name.into(),
-        depth: i32::try_from(entry.depth).unwrap_or(i32::MAX),
-        icon: kind_icon(entry.kind),
-        selected: entry.selected,
-        visible: entry.visible,
-        locked: entry.locked,
-        is_page: entry.page,
     }
 }
 
@@ -1924,6 +2167,7 @@ impl AppController {
             status_message: RefCell::new(String::new()),
             last_snapshot: RefCell::new(None),
             editor: RefCell::new(None),
+            editor_ui_cache: RefCell::new(None),
             canvas: RefCell::new(CanvasEngine::new()),
             canvas_size: Cell::new((DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)),
             pointer: RefCell::new(PointerState::default()),
@@ -2240,7 +2484,8 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                 let trimmed = path.trim();
                 if trimmed.is_empty() {
                     inner.show_error(
-                        "Enter the path of a .fig, .jam, or .deck file to import.".to_owned(),
+                        "Enter the path of a .fig, .jam, .deck, .svg, or .psd file to import."
+                            .to_owned(),
                     );
                 } else {
                     inner.dispatch(Command::ImportDesign {
@@ -2702,15 +2947,16 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_set_selected_fill_kind(move |kind| {
             if let Some(inner) = weak.upgrade() {
-                let Some(node) = inner.selected_primary_node() else {
-                    return;
-                };
-                let mode = fill_mode_from_ui(kind);
-                if inspector::fill_mode(&node) == mode {
-                    return;
+                let action = inner.with_selected_node(|node| {
+                    let mode = fill_mode_from_ui(kind);
+                    if inspector::fill_mode(node) == mode {
+                        return None;
+                    }
+                    Some(inspector::convert_fill_mode(node, mode))
+                });
+                if let Some(Some(paint)) = action {
+                    inner.with_editor(|active| active.editor.set_selection_fills(&[paint]), true);
                 }
-                let paint = inspector::convert_fill_mode(&node, mode);
-                inner.with_editor(|active| active.editor.set_selection_fills(&[paint]), true);
             }
         });
     }
@@ -2731,10 +2977,12 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     inner.reject_editor_value("Gradient stop index is invalid.".to_owned());
                     return;
                 };
-                let Some(node) = inner.selected_primary_node() else {
+                let Some(result) = inner.with_selected_node(|node| {
+                    inspector::update_gradient_stop(node, index, color, position)
+                }) else {
                     return;
                 };
-                match inspector::update_gradient_stop(&node, index, color, position) {
+                match result {
                     Ok(paint) => {
                         inner.with_editor(
                             |active| active.editor.set_selection_fills(&[paint]),
@@ -2754,10 +3002,12 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     inner.reject_editor_value("Gradient stop index is invalid.".to_owned());
                     return;
                 };
-                let Some(node) = inner.selected_primary_node() else {
+                let Some(result) = inner.with_selected_node(|node| {
+                    inspector::set_gradient_stop_enabled(node, index, enabled)
+                }) else {
                     return;
                 };
-                match inspector::set_gradient_stop_enabled(&node, index, enabled) {
+                match result {
                     Ok(paint) => {
                         inner.with_editor(
                             |active| active.editor.set_selection_fills(&[paint]),
@@ -2775,10 +3025,12 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
             if let Some(inner) = weak.upgrade() {
                 match parse_f32(value.as_str(), "Gradient angle") {
                     Ok(degrees) => {
-                        let Some(node) = inner.selected_primary_node() else {
+                        let Some(result) = inner.with_selected_node(|node| {
+                            inspector::update_linear_angle(node, degrees)
+                        }) else {
                             return;
                         };
-                        match inspector::update_linear_angle(&node, degrees) {
+                        match result {
                             Ok(paint) => {
                                 inner.with_editor(
                                     |active| active.editor.set_selection_fills(&[paint]),
@@ -2808,10 +3060,12 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                         return;
                     }
                 };
-                let Some(node) = inner.selected_primary_node() else {
+                let Some(result) =
+                    inner.with_selected_node(|node| inspector::update_radial_center(node, x, y))
+                else {
                     return;
                 };
-                match inspector::update_radial_center(&node, x, y) {
+                match result {
                     Ok(paint) => {
                         inner.with_editor(
                             |active| active.editor.set_selection_fills(&[paint]),
@@ -2829,10 +3083,12 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
             if let Some(inner) = weak.upgrade() {
                 match parse_f32(value.as_str(), "Gradient radius") {
                     Ok(radius) => {
-                        let Some(node) = inner.selected_primary_node() else {
+                        let Some(result) = inner.with_selected_node(|node| {
+                            inspector::update_radial_radius(node, radius)
+                        }) else {
                             return;
                         };
-                        match inspector::update_radial_radius(&node, radius) {
+                        match result {
                             Ok(paint) => {
                                 inner.with_editor(
                                     |active| active.editor.set_selection_fills(&[paint]),
@@ -2851,10 +3107,11 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         let weak = Rc::downgrade(inner);
         actions.on_set_selected_stroke_enabled(move |enabled| {
             if let Some(inner) = weak.upgrade() {
-                let Some(node) = inner.selected_primary_node() else {
+                let Some(strokes) =
+                    inner.with_selected_node(|node| inspector::set_stroke_enabled(node, enabled))
+                else {
                     return;
                 };
-                let strokes = inspector::set_stroke_enabled(&node, enabled);
                 inner.with_editor(|active| active.editor.set_selection_strokes(&strokes), true);
             }
         });
@@ -2865,15 +3122,16 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
             if let Some(inner) = weak.upgrade() {
                 match parse_hex_color(hex.as_str(), "Stroke") {
                     Ok(color) => {
-                        let Some(node) = inner.selected_primary_node() else {
+                        let Some(stroke) = inner.with_selected_node(|node| {
+                            let summary = inspector::summarize_stroke(node);
+                            inspector::updated_stroke(
+                                inspector::primary_stroke(node),
+                                color,
+                                summary.width,
+                            )
+                        }) else {
                             return;
                         };
-                        let summary = inspector::summarize_stroke(&node);
-                        let stroke = inspector::updated_stroke(
-                            inspector::primary_stroke(&node),
-                            color,
-                            summary.width,
-                        );
                         inner.with_editor(
                             |active| active.editor.set_selection_strokes(&[stroke]),
                             true,
@@ -2890,15 +3148,16 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
             if let Some(inner) = weak.upgrade() {
                 match parse_f32(value.as_str(), "Stroke width") {
                     Ok(weight) if weight >= 0.0 => {
-                        let Some(node) = inner.selected_primary_node() else {
+                        let Some(stroke) = inner.with_selected_node(|node| {
+                            let summary = inspector::summarize_stroke(node);
+                            inspector::updated_stroke(
+                                inspector::primary_stroke(node),
+                                summary.color,
+                                weight,
+                            )
+                        }) else {
                             return;
                         };
-                        let summary = inspector::summarize_stroke(&node);
-                        let stroke = inspector::updated_stroke(
-                            inspector::primary_stroke(&node),
-                            summary.color,
-                            weight,
-                        );
                         inner.with_editor(
                             |active| active.editor.set_selection_strokes(&[stroke]),
                             true,

@@ -12,6 +12,7 @@ use open_pencil_text::{LineHeight, TextAlign as TextStyleAlign, TextEngine, Text
 use crate::error::RenderError;
 use crate::geometry::{Affine2D, Viewport, intersect_rects, transformed_bounds};
 use crate::glyph::font_key_from_resource;
+use crate::image::{RgbaImage, decode_png};
 use crate::scene::{
     DrawOp, FontKey, FrameScene, GlyphPlacement, PaintSpec, Shape, ShapeDraw, StrokeStyle,
     TextDraw, TextRun,
@@ -27,10 +28,16 @@ pub const DEFAULT_STAR_POINTS: u32 = 5;
 /// Default star inner radius ratio until the graph carries the value.
 pub const DEFAULT_STAR_INNER_RATIO: f32 = 0.382;
 
-/// Builds [`FrameScene`] display lists from document pages, reusing font blobs across frames.
+/// Builds [`FrameScene`] display lists from document pages, reusing font blobs and decoded images
+/// across frames.
 #[derive(Debug, Default)]
 pub struct SceneBuilder {
     font_cache: HashMap<FontKey, Arc<[u8]>>,
+    image_cache: HashMap<String, Arc<RgbaImage>>,
+    ops_capacity: usize,
+    fonts_capacity: usize,
+    images_capacity: usize,
+    visited_capacity: usize,
 }
 
 impl SceneBuilder {
@@ -54,21 +61,91 @@ impl SceneBuilder {
             .get(page)
             .filter(|node| document.is_page(page) && node.kind.is_page())
             .ok_or(RenderError::PageNotFound(page))?;
-        let mut scene = FrameScene::new(viewport, sanitize_color(background));
-        let root_ids = page_node.children.clone();
+        let ops_capacity = self.ops_capacity;
+        let fonts_capacity = self.fonts_capacity;
+        let images_capacity = self.images_capacity;
+        let visited_capacity = self.visited_capacity;
+        let root_children = page_node.children.as_slice();
         let mut walker = Walker {
             document,
             text_engine,
             font_cache: &mut self.font_cache,
-            used_fonts: HashMap::new(),
-            visited: HashSet::new(),
-            ops: Vec::new(),
+            image_cache: &mut self.image_cache,
+            used_fonts: HashMap::with_capacity(fonts_capacity),
+            used_images: HashMap::with_capacity(images_capacity),
+            visited: HashSet::with_capacity(visited_capacity),
+            ops: Vec::with_capacity(ops_capacity),
+            ignore_root_visibility: false,
         };
-        for child in root_ids {
-            walker.visit_node(child, Affine2D::IDENTITY, None, 1.0, 0);
+        for &child in root_children {
+            walker.visit_node(child, Affine2D::IDENTITY, None, 1.0, 0, None);
         }
-        scene.ops = walker.ops;
-        scene.fonts = walker.used_fonts;
+        let Walker {
+            ops,
+            used_fonts,
+            used_images,
+            visited,
+            ..
+        } = walker;
+        self.ops_capacity = ops.capacity();
+        self.fonts_capacity = used_fonts.capacity();
+        self.images_capacity = used_images.capacity();
+        self.visited_capacity = visited.capacity();
+        let mut scene = FrameScene::new(viewport, sanitize_color(background));
+        scene.ops = ops;
+        scene.fonts = used_fonts;
+        scene.images = used_images;
+        Ok(scene)
+    }
+
+    /// Builds a frame for one node and its subtree at its absolute document position.
+    pub fn build_node(
+        &mut self,
+        document: &Document,
+        page: NodeId,
+        node: NodeId,
+        viewport: Viewport,
+        background: Color,
+        text_engine: &mut TextEngine,
+    ) -> Result<FrameScene, RenderError> {
+        viewport.pixel_size()?;
+        let _page = document
+            .get(page)
+            .filter(|node| document.is_page(page) && node.kind.is_page())
+            .ok_or(RenderError::PageNotFound(page))?;
+        if document.get(node).is_none() || document.page_of(node) != Some(page) {
+            return Err(RenderError::NodeNotFound(node));
+        }
+        let absolute = document
+            .absolute_transform(node)
+            .ok_or(RenderError::NodeNotFound(node))?;
+        let mut walker = Walker {
+            document,
+            text_engine,
+            font_cache: &mut self.font_cache,
+            image_cache: &mut self.image_cache,
+            used_fonts: HashMap::with_capacity(self.fonts_capacity),
+            used_images: HashMap::with_capacity(self.images_capacity),
+            visited: HashSet::with_capacity(self.visited_capacity),
+            ops: Vec::with_capacity(self.ops_capacity),
+            ignore_root_visibility: true,
+        };
+        walker.visit_node(node, Affine2D::IDENTITY, None, 1.0, 0, Some(absolute));
+        let Walker {
+            ops,
+            used_fonts,
+            used_images,
+            visited,
+            ..
+        } = walker;
+        self.ops_capacity = ops.capacity();
+        self.fonts_capacity = used_fonts.capacity();
+        self.images_capacity = used_images.capacity();
+        self.visited_capacity = visited.capacity();
+        let mut scene = FrameScene::new(viewport, sanitize_color(background));
+        scene.ops = ops;
+        scene.fonts = used_fonts;
+        scene.images = used_images;
         Ok(scene)
     }
 }
@@ -77,9 +154,12 @@ struct Walker<'a> {
     document: &'a Document,
     text_engine: &'a mut TextEngine,
     font_cache: &'a mut HashMap<FontKey, Arc<[u8]>>,
+    image_cache: &'a mut HashMap<String, Arc<RgbaImage>>,
     used_fonts: HashMap<FontKey, Arc<[u8]>>,
+    used_images: HashMap<String, Arc<RgbaImage>>,
     visited: HashSet<NodeId>,
     ops: Vec<DrawOp>,
+    ignore_root_visibility: bool,
 }
 
 impl Walker<'_> {
@@ -90,6 +170,7 @@ impl Walker<'_> {
         parent_clip: Option<Rect>,
         parent_opacity: f32,
         depth: u32,
+        transform_override: Option<open_pencil_graph::Transform>,
     ) {
         if depth > MAX_TRAVERSAL_DEPTH || !self.visited.insert(id) {
             return;
@@ -97,10 +178,10 @@ impl Walker<'_> {
         let Some(node) = self.document.get(id) else {
             return;
         };
-        if !node.visible {
+        if !(node.visible || (self.ignore_root_visibility && depth == 0)) {
             return;
         }
-        let transform = &node.transform;
+        let transform = &transform_override.as_ref().unwrap_or(&node.transform);
         if !transform.is_valid() {
             return;
         }
@@ -145,39 +226,34 @@ impl Walker<'_> {
         };
 
         let shape = shape_for_node(node);
-        let fills: Vec<(PaintSpec, f32)> = node
-            .fills
-            .iter()
-            .filter_map(|paint| {
-                paint_spec_from_paint(paint).map(|spec| (spec, sanitize_opacity(paint.opacity)))
-            })
-            .collect();
 
         match node.kind {
             NodeKind::Text | NodeKind::Spec => {
-                if let Some((paint, paint_opacity)) = fills.first() {
+                if let Some((paint, paint_opacity)) = node.fills.iter().find_map(|paint| {
+                    paint_spec_from_paint(paint).map(|spec| (spec, sanitize_opacity(paint.opacity)))
+                }) && let Some(paint) = self.resolve_paint(paint)
+                {
                     self.push_text(
                         node,
                         world,
                         clip,
                         (opacity * paint_opacity).clamp(0.0, 1.0),
-                        paint.clone(),
+                        paint,
                     );
                 }
             }
             _ => {
-                if let Some(shape) = shape.clone() {
-                    for (paint, paint_opacity) in &fills {
-                        let paint_opacity = (opacity * paint_opacity).clamp(0.0, 1.0);
-                        self.push_shape(
-                            node,
-                            world,
-                            clip,
-                            paint_opacity,
-                            shape.clone(),
-                            paint.clone(),
-                            None,
-                        );
+                if let Some(shape) = shape {
+                    for fill in &node.fills {
+                        let Some(paint) = paint_spec_from_paint(fill) else {
+                            continue;
+                        };
+                        let Some(paint) = self.resolve_paint(paint) else {
+                            continue;
+                        };
+                        let paint_opacity =
+                            (opacity * sanitize_opacity(fill.opacity)).clamp(0.0, 1.0);
+                        self.push_shape(node, world, clip, paint_opacity, shape, paint, None);
                     }
                 }
                 if matches!(node.kind, NodeKind::Sticky | NodeKind::ShapeWithText) {
@@ -187,7 +263,7 @@ impl Walker<'_> {
         }
 
         for child in &node.children {
-            self.visit_node(*child, world, clip, opacity, depth.saturating_add(1));
+            self.visit_node(*child, world, clip, opacity, depth.saturating_add(1), None);
         }
 
         if let Some(shape) = shape {
@@ -199,6 +275,9 @@ impl Walker<'_> {
                     continue;
                 }
                 let Some(paint) = paint_spec_from_paint(&stroke.paint) else {
+                    continue;
+                };
+                let Some(paint) = self.resolve_paint(paint) else {
                     continue;
                 };
                 let stroke_style = StrokeStyle {
@@ -218,12 +297,37 @@ impl Walker<'_> {
                     world,
                     clip,
                     stroke_opacity,
-                    shape.clone(),
+                    shape,
                     paint,
                     Some(stroke_style),
                 );
             }
         }
+    }
+
+    fn resolve_paint(&mut self, paint: PaintSpec) -> Option<PaintSpec> {
+        match &paint {
+            PaintSpec::Image { reference, .. } => {
+                let image = self.image_for(reference)?;
+                if !self.used_images.contains_key(reference) {
+                    self.used_images.insert(reference.clone(), image);
+                }
+                Some(paint)
+            }
+            _ => Some(paint),
+        }
+    }
+
+    fn image_for(&mut self, reference: &str) -> Option<Arc<RgbaImage>> {
+        if let Some(image) = self.image_cache.get(reference) {
+            return Some(Arc::clone(image));
+        }
+        let bytes = self.document.image(reference)?;
+        let decoded = decode_png(bytes).ok()?;
+        let image = Arc::new(decoded);
+        self.image_cache
+            .insert(reference.to_owned(), Arc::clone(&image));
+        Some(image)
     }
 
     #[expect(
@@ -319,7 +423,7 @@ impl Walker<'_> {
             VerticalAlign::Center => (height - layout.height) * 0.5,
             VerticalAlign::Bottom => height - layout.height,
         };
-        let mut runs = Vec::new();
+        let mut runs = Vec::with_capacity(layout.line_count().max(1));
         for run in layout.glyph_runs() {
             if run.glyphs.is_empty() && !run.underline && !run.strikethrough {
                 continue;

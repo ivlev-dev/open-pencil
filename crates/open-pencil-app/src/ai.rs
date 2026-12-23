@@ -105,12 +105,7 @@ impl ChatTranscript {
 
     /// Appends a message, merging consecutive streaming chunks of the same role.
     fn push(&mut self, role: ChatRole, text: String) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == role
-            && last.tool_call_id.is_none()
-            && matches!(role, ChatRole::User | ChatRole::Agent | ChatRole::Thought)
-        {
-            last.text.push_str(&text);
+        if self.merge_chunk(role, &text) {
             return;
         }
         self.messages.push(ChatMessage {
@@ -124,24 +119,49 @@ impl ChatTranscript {
         }
     }
 
+    fn merge_chunk(&mut self, role: ChatRole, text: &str) -> bool {
+        if let Some(last) = self.messages.last_mut()
+            && last.role == role
+            && last.tool_call_id.is_none()
+            && matches!(role, ChatRole::User | ChatRole::Agent | ChatRole::Thought)
+        {
+            last.text.push_str(text);
+            return true;
+        }
+        false
+    }
+
+    fn push_chunk(&mut self, role: ChatRole, text: &str) {
+        if self.merge_chunk(role, text) {
+            return;
+        }
+        self.push(role, text.to_owned());
+    }
+
     /// Applies one normalized ACP session update to the transcript.
     pub fn apply_update(&mut self, update: &AcpUpdate) {
         match update {
             AcpUpdate::UserMessageChunk { content, .. } => {
-                let text = chunk_text(content);
-                if let Some(last) = self.messages.last()
-                    && last.role == ChatRole::User
+                if self
+                    .messages
+                    .last()
+                    .is_some_and(|last| last.role == ChatRole::User)
                 {
                     return;
                 }
-                self.push(ChatRole::User, text);
+                match content {
+                    ChunkContent::Text { text } => self.push_chunk(ChatRole::User, text),
+                    other => self.push(ChatRole::User, chunk_text(other)),
+                }
             }
-            AcpUpdate::AgentMessageChunk { content, .. } => {
-                self.push(ChatRole::Agent, chunk_text(content));
-            }
-            AcpUpdate::AgentThoughtChunk { content, .. } => {
-                self.push(ChatRole::Thought, chunk_text(content));
-            }
+            AcpUpdate::AgentMessageChunk { content, .. } => match content {
+                ChunkContent::Text { text } => self.push_chunk(ChatRole::Agent, text),
+                other => self.push(ChatRole::Agent, chunk_text(other)),
+            },
+            AcpUpdate::AgentThoughtChunk { content, .. } => match content {
+                ChunkContent::Text { text } => self.push_chunk(ChatRole::Thought, text),
+                other => self.push(ChatRole::Thought, chunk_text(other)),
+            },
             AcpUpdate::ToolCall { tool_call } => {
                 self.push_or_update_tool(tool_call);
             }

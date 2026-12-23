@@ -1,6 +1,7 @@
 //! Reading `.fig`, `.jam` and `.deck` archives into `open-pencil-graph::Document`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use open_pencil_fig::Schema;
 use open_pencil_fig::archive::FigArchive;
@@ -268,7 +269,16 @@ pub(crate) fn fig_archive_to_document(
                     DataValue::String(shared::encode_b64(bytes))
                 }),
         ),
-        ("images", DataValue::Array(assets_to_data(&archive.images))),
+        (
+            "image_order",
+            DataValue::Array(
+                archive
+                    .images
+                    .iter()
+                    .map(|asset| DataValue::String(asset.name.clone()))
+                    .collect(),
+            ),
+        ),
         ("videos", DataValue::Array(assets_to_data(&archive.videos))),
         (
             "static_records",
@@ -297,6 +307,16 @@ pub(crate) fn fig_archive_to_document(
         }
     }
 
+    let images = archive
+        .images
+        .iter()
+        .map(|asset| {
+            (
+                SmolStr::new(asset.name.as_str()),
+                Arc::from(asset.data.as_slice()),
+            )
+        })
+        .collect();
     let slots = nodes
         .into_iter()
         .map(|node| SlotSnapshot {
@@ -310,6 +330,7 @@ pub(crate) fn fig_archive_to_document(
         name: SmolStr::new(document_name),
         pages: page_ids,
         slots,
+        images,
         revision: 0,
         ..Default::default()
     };

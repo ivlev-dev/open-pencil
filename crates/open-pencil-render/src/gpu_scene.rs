@@ -1,13 +1,12 @@
 //! Compiles a [`FrameScene`] into GPU instance data, gradient tables, and draw batches.
 
 use bytemuck::{Pod, Zeroable};
-use open_pencil_graph::{Color, GradientStop, Point, StrokeAlign, StrokeCap};
+use open_pencil_graph::{Color, GradientStop, ImageScaleMode, Point, StrokeAlign, StrokeCap};
 
 use crate::builder::sanitize_color;
 use crate::error::RenderError;
 use crate::geometry::DeviceClip;
-use crate::glyph::GlyphPathKey;
-use crate::gpu_atlas::{GlyphAtlas, GlyphRasterKey, build_glyph_atlas};
+use crate::gpu_atlas::GlyphAtlas;
 use crate::scene::{DrawOp, FrameScene, PaintSpec, Shape, ShapeDraw, TextDraw};
 
 /// Maximum number of gradient stops stored per GPU draw batch.
@@ -21,6 +20,12 @@ const SHAPE_LINE: f32 = 3.0;
 const PAINT_SOLID: f32 = 0.0;
 const PAINT_LINEAR: f32 = 1.0;
 const PAINT_RADIAL: f32 = 2.0;
+const PAINT_IMAGE: f32 = 3.0;
+
+const IMAGE_FILL: f32 = 0.0;
+const IMAGE_FIT: f32 = 1.0;
+const IMAGE_TILE: f32 = 2.0;
+const IMAGE_CROP: f32 = 3.0;
 
 /// Uniform block shared by all instances in one draw batch.
 #[repr(C)]
@@ -69,10 +74,45 @@ impl GpuInstance {
     }
 }
 
-/// A consecutive range of instances with one scissor rectangle and one gradient table.
+/// Texture bound to a GPU batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BatchTexture {
+    Atlas,
+    Image(String),
+}
+
+/// Borrowed texture selector used while deciding whether a batch can merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BatchTextureRef<'a> {
+    Atlas,
+    Image(&'a str),
+}
+
+impl BatchTexture {
+    fn matches(&self, reference: BatchTextureRef<'_>) -> bool {
+        match (self, reference) {
+            (Self::Atlas, BatchTextureRef::Atlas) => true,
+            (Self::Image(key), BatchTextureRef::Image(reference)) => key == reference,
+            (Self::Atlas, BatchTextureRef::Image(_)) | (Self::Image(_), BatchTextureRef::Atlas) => {
+                false
+            }
+        }
+    }
+}
+
+/// Sampler wrap mode bound to a GPU batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchSampler {
+    Clamp,
+    Repeat,
+}
+
+/// A consecutive range of instances with one scissor rectangle, texture, sampler, and gradient table.
 #[derive(Debug, Clone)]
 pub(crate) struct GpuBatch {
     pub scissor: DeviceClip,
+    pub texture: BatchTexture,
+    pub sampler: BatchSampler,
     pub first_instance: u32,
     pub instance_count: u32,
     pub globals: GpuGlobals,
@@ -82,23 +122,28 @@ pub(crate) struct GpuBatch {
 pub(crate) struct GpuFrameData {
     pub instances: Vec<GpuInstance>,
     pub batches: Vec<GpuBatch>,
-    pub atlas: GlyphAtlas,
 }
 
 struct ActiveBatch {
     scissor: DeviceClip,
+    texture: BatchTexture,
+    sampler: BatchSampler,
     first_instance: u32,
     stop_count: usize,
     stop_colors: [[f32; 4]; MAX_GPU_GRADIENT_STOPS],
     stop_positions: [[f32; 4]; MAX_GPU_GRADIENT_STOPS],
 }
 
-struct PaintParams {
+struct PaintParams<'a> {
     kind: f32,
     color: [f32; 4],
     grad: [f32; 4],
     grad_start: f32,
     grad_count: f32,
+    uv: [f32; 4],
+    image_mode: f32,
+    texture: BatchTextureRef<'a>,
+    sampler: BatchSampler,
 }
 
 struct StrokeGpu {
@@ -111,22 +156,27 @@ struct Compiler<'a> {
     width: u32,
     height: u32,
     atlas: &'a GlyphAtlas,
+    max_texture_dimension: u32,
     instances: Vec<GpuInstance>,
     batches: Vec<GpuBatch>,
     active: Option<ActiveBatch>,
 }
 
-/// Compiles a scene into GPU instances, batches, and a glyph atlas.
-pub(crate) fn compile_scene(scene: &FrameScene) -> Result<GpuFrameData, RenderError> {
+/// Compiles a scene into GPU instances and draw batches.
+pub(crate) fn compile_scene(
+    scene: &FrameScene,
+    max_texture_dimension: u32,
+    atlas: &GlyphAtlas,
+) -> Result<GpuFrameData, RenderError> {
     let (width, height) = scene.viewport.pixel_size()?;
-    let atlas = build_glyph_atlas(scene);
     let mut compiler = Compiler {
         scene,
         width,
         height,
-        atlas: &atlas,
-        instances: Vec::new(),
-        batches: Vec::new(),
+        atlas,
+        max_texture_dimension,
+        instances: Vec::with_capacity(scene.ops.len()),
+        batches: Vec::with_capacity(scene.ops.len().min(32)),
         active: None,
     };
     compiler.compile();
@@ -134,7 +184,6 @@ pub(crate) fn compile_scene(scene: &FrameScene) -> Result<GpuFrameData, RenderEr
     Ok(GpuFrameData {
         instances: compiler.instances,
         batches: compiler.batches,
-        atlas,
     })
 }
 
@@ -238,6 +287,9 @@ impl Compiler<'_> {
                 });
             }
             Shape::Line { x0, y0, x1, y1 } => {
+                if matches!(draw.paint, PaintSpec::Image { .. }) {
+                    return;
+                }
                 let Some(stroke) = draw.stroke.as_ref() else {
                     return;
                 };
@@ -277,7 +329,12 @@ impl Compiler<'_> {
                     extra: [0.0, stroke_gpu.half_width, 0.0, cap_mode],
                     uv: [0.0; 4],
                 };
-                self.push_instance(scissor, instance);
+                self.push_instance(
+                    scissor,
+                    instance,
+                    BatchTextureRef::Atlas,
+                    BatchSampler::Clamp,
+                );
             }
             Shape::Polygon { .. } | Shape::Star { .. } => {
                 // Arbitrary path fills and strokes use the future vector-path/Vello pass; the GPU
@@ -287,6 +344,9 @@ impl Compiler<'_> {
     }
 
     fn compile_text(&mut self, draw: &TextDraw) {
+        if matches!(draw.paint, PaintSpec::Image { .. }) {
+            return;
+        }
         let Some(scissor) =
             DeviceClip::from_world(draw.clip, self.scene.viewport, self.width, self.height)
         else {
@@ -307,22 +367,19 @@ impl Compiler<'_> {
         let scale = self.scene.viewport.scale;
         let (cos, sin) = device.rotation_cos_sin();
         let color = paint_solid_fallback(&draw.paint);
+        let padding_logical = 1.0 / scale;
         for run in &draw.runs {
             for glyph in &run.glyphs {
-                let key = GlyphRasterKey {
-                    path_key: GlyphPathKey::new(
-                        run.font,
-                        glyph.glyph_id,
-                        run.font_size,
-                        &run.normalized_coords,
-                    ),
-                    bold: run.synthetic_bold,
-                };
-                let Some(tile) = self.atlas.tiles.get(&key) else {
+                let Some(tile) = self.atlas.tile(
+                    run.font,
+                    glyph.glyph_id,
+                    run.font_size,
+                    &run.normalized_coords,
+                    run.synthetic_bold,
+                ) else {
                     continue;
                 };
                 let bounds = tile.bounds;
-                let padding_logical = 1.0 / scale;
                 let width_logical = (tile.width_px + 2) as f32 / scale;
                 let height_logical = (tile.height_px + 2) as f32 / scale;
                 let center_local = Point::new(
@@ -345,20 +402,36 @@ impl Compiler<'_> {
                     extra: [0.0; 4],
                     uv: tile.uv,
                 };
-                self.push_instance(scissor, instance);
+                self.push_instance(
+                    scissor,
+                    instance,
+                    BatchTextureRef::Atlas,
+                    BatchSampler::Clamp,
+                );
             }
         }
     }
 
     fn emit_primitive(&mut self, params: PrimitiveParams<'_>) {
+        let scale = self.scene.viewport.scale;
+        if !scale.is_finite() || scale <= 0.0 {
+            return;
+        }
         let stroke_half = params.stroke.map_or(0.0, |stroke| stroke.half_width);
         let stroke_offset = params.stroke.map_or(0.0, |stroke| stroke.offset);
-        let paint = self.paint_params(
+        let size_local = [
+            params.shape_half[0] * 2.0 / scale,
+            params.shape_half[1] * 2.0 / scale,
+        ];
+        let Some(paint) = self.paint_params(
             params.scissor,
             params.paint,
             params.center_local,
-            self.scene.viewport.scale,
-        );
+            size_local,
+            scale,
+        ) else {
+            return;
+        };
         let quad_half = if stroke_half > 0.0 {
             [
                 params.shape_half[0] + stroke_half + 1.5,
@@ -385,39 +458,44 @@ impl Compiler<'_> {
                 params.opacity,
                 paint.grad_start,
             ],
-            extra: [paint.grad_count, stroke_half, stroke_offset, 0.0],
-            uv: [0.0; 4],
+            extra: [
+                paint.grad_count,
+                stroke_half,
+                stroke_offset,
+                paint.image_mode,
+            ],
+            uv: paint.uv,
         };
-        self.push_instance(params.scissor, instance);
+        self.push_instance(params.scissor, instance, paint.texture, paint.sampler);
     }
 
-    fn paint_params(
+    fn paint_params<'a>(
         &mut self,
         scissor: DeviceClip,
-        paint: &PaintSpec,
+        paint: &'a PaintSpec,
         center_local: Point,
+        size_local: [f32; 2],
         scale: f32,
-    ) -> PaintParams {
+    ) -> Option<PaintParams<'a>> {
+        let solid = |color: Color| PaintParams {
+            kind: PAINT_SOLID,
+            color: color_array(color, 1.0),
+            grad: [0.0; 4],
+            grad_start: 0.0,
+            grad_count: 0.0,
+            uv: [0.0; 4],
+            image_mode: 0.0,
+            texture: BatchTextureRef::Atlas,
+            sampler: BatchSampler::Clamp,
+        };
         match paint {
-            PaintSpec::Solid(color) => PaintParams {
-                kind: PAINT_SOLID,
-                color: color_array(*color, 1.0),
-                grad: [0.0; 4],
-                grad_start: 0.0,
-                grad_count: 0.0,
-            },
+            PaintSpec::Solid(color) => Some(solid(*color)),
             PaintSpec::LinearGradient { stops, from, to } => {
                 if stops.is_empty() {
-                    return transparent_paint();
+                    return Some(transparent_paint());
                 }
                 if stops.len() == 1 {
-                    return PaintParams {
-                        kind: PAINT_SOLID,
-                        color: color_array(stops[0].color, 1.0),
-                        grad: [0.0; 4],
-                        grad_start: 0.0,
-                        grad_count: 0.0,
-                    };
+                    return Some(solid(stops[0].color));
                 }
                 let (grad_start, grad_count) = self.allocate_stops(scissor, stops);
                 let start = Point::new(
@@ -428,13 +506,17 @@ impl Compiler<'_> {
                     (to.x - center_local.x) * scale,
                     (to.y - center_local.y) * scale,
                 );
-                PaintParams {
+                Some(PaintParams {
                     kind: PAINT_LINEAR,
                     color: color_array(stops[0].color, 1.0),
                     grad: [start.x, start.y, end.x - start.x, end.y - start.y],
                     grad_start,
                     grad_count,
-                }
+                    uv: [0.0; 4],
+                    image_mode: 0.0,
+                    texture: BatchTextureRef::Atlas,
+                    sampler: BatchSampler::Clamp,
+                })
             }
             PaintSpec::RadialGradient {
                 stops,
@@ -442,16 +524,10 @@ impl Compiler<'_> {
                 radius,
             } => {
                 if stops.is_empty() || !radius.is_finite() || *radius < 0.0 {
-                    return transparent_paint();
+                    return Some(transparent_paint());
                 }
                 if stops.len() == 1 {
-                    return PaintParams {
-                        kind: PAINT_SOLID,
-                        color: color_array(stops[0].color, 1.0),
-                        grad: [0.0; 4],
-                        grad_start: 0.0,
-                        grad_count: 0.0,
-                    };
+                    return Some(solid(stops[0].color));
                 }
                 let (grad_start, grad_count) = self.allocate_stops(scissor, stops);
                 let center_rel = [
@@ -460,41 +536,120 @@ impl Compiler<'_> {
                     radius * scale,
                     0.0,
                 ];
-                PaintParams {
+                Some(PaintParams {
                     kind: PAINT_RADIAL,
                     color: color_array(stops[0].color, 1.0),
                     grad: center_rel,
                     grad_start,
                     grad_count,
-                }
+                    uv: [0.0; 4],
+                    image_mode: 0.0,
+                    texture: BatchTextureRef::Atlas,
+                    sampler: BatchSampler::Clamp,
+                })
             }
-            PaintSpec::Image { .. } => PaintParams {
-                kind: PAINT_SOLID,
-                color: [0.82, 0.82, 0.82, 1.0],
-                grad: [0.0; 4],
-                grad_start: 0.0,
-                grad_count: 0.0,
-            },
+            PaintSpec::Image {
+                reference,
+                scale_mode,
+            } => {
+                let image = self.scene.images.get(reference)?;
+                if image.width() == 0
+                    || image.height() == 0
+                    || image.width() > self.max_texture_dimension
+                    || image.height() > self.max_texture_dimension
+                {
+                    return None;
+                }
+                if !size_local[0].is_finite()
+                    || !size_local[1].is_finite()
+                    || size_local[0] <= 0.0
+                    || size_local[1] <= 0.0
+                {
+                    return None;
+                }
+                let image_width = u32_to_f32(image.width());
+                let image_height = u32_to_f32(image.height());
+                let box_width = size_local[0];
+                let box_height = size_local[1];
+                let (uv, image_mode, sampler) = match scale_mode {
+                    ImageScaleMode::Fill => {
+                        let cover = (box_width / image_width).max(box_height / image_height);
+                        let draw_width = image_width * cover;
+                        let draw_height = image_height * cover;
+                        let offset_x = (box_width - draw_width) * 0.5;
+                        let offset_y = (box_height - draw_height) * 0.5;
+                        (
+                            [
+                                -offset_x / draw_width,
+                                -offset_y / draw_height,
+                                box_width / draw_width,
+                                box_height / draw_height,
+                            ],
+                            IMAGE_FILL,
+                            BatchSampler::Clamp,
+                        )
+                    }
+                    ImageScaleMode::Fit => {
+                        let cover = (box_width / image_width).min(box_height / image_height);
+                        let draw_width = image_width * cover;
+                        let draw_height = image_height * cover;
+                        let offset_x = (box_width - draw_width) * 0.5;
+                        let offset_y = (box_height - draw_height) * 0.5;
+                        (
+                            [
+                                -offset_x / draw_width,
+                                -offset_y / draw_height,
+                                box_width / draw_width,
+                                box_height / draw_height,
+                            ],
+                            IMAGE_FIT,
+                            BatchSampler::Clamp,
+                        )
+                    }
+                    ImageScaleMode::Crop => ([0.0, 0.0, 1.0, 1.0], IMAGE_CROP, BatchSampler::Clamp),
+                    ImageScaleMode::Tile => (
+                        [0.0, 0.0, box_width / image_width, box_height / image_height],
+                        IMAGE_TILE,
+                        BatchSampler::Repeat,
+                    ),
+                };
+                if !uv.iter().all(|value| value.is_finite()) {
+                    return None;
+                }
+                Some(PaintParams {
+                    kind: PAINT_IMAGE,
+                    color: [0.0; 4],
+                    grad: [0.0; 4],
+                    grad_start: 0.0,
+                    grad_count: 0.0,
+                    uv,
+                    image_mode,
+                    texture: BatchTextureRef::Image(reference.as_str()),
+                    sampler,
+                })
+            }
         }
     }
 
     fn allocate_stops(&mut self, scissor: DeviceClip, stops: &[GradientStop]) -> (f32, f32) {
-        let reduced = if stops.len() > MAX_GPU_GRADIENT_STOPS {
-            reduce_stops(stops, MAX_GPU_GRADIENT_STOPS)
+        let reduced_owned;
+        let reduced: &[GradientStop] = if stops.len() > MAX_GPU_GRADIENT_STOPS {
+            reduced_owned = reduce_stops(stops, MAX_GPU_GRADIENT_STOPS);
+            &reduced_owned
         } else {
-            stops.to_vec()
+            stops
         };
         if reduced.is_empty() {
             return (0.0, 0.0);
         }
-        self.ensure_batch(scissor);
+        self.ensure_batch(scissor, BatchTextureRef::Atlas, BatchSampler::Clamp);
         let fits = self
             .active
             .as_ref()
             .is_some_and(|batch| batch.stop_count + reduced.len() <= MAX_GPU_GRADIENT_STOPS);
         if !fits {
             self.finalize_active();
-            self.start_batch(scissor);
+            self.start_batch(scissor, BatchTextureRef::Atlas, BatchSampler::Clamp);
         }
         let Some(active) = self.active.as_mut() else {
             return (0.0, 0.0);
@@ -509,24 +664,39 @@ impl Compiler<'_> {
         (usize_to_f32(start), usize_to_f32(reduced.len()))
     }
 
-    fn ensure_batch(&mut self, scissor: DeviceClip) {
-        let matches = self
-            .active
-            .as_ref()
-            .is_some_and(|batch| batch.scissor == scissor);
+    fn ensure_batch(
+        &mut self,
+        scissor: DeviceClip,
+        texture: BatchTextureRef<'_>,
+        sampler: BatchSampler,
+    ) {
+        let matches = self.active.as_ref().is_some_and(|batch| {
+            batch.scissor == scissor && batch.texture.matches(texture) && batch.sampler == sampler
+        });
         if matches {
             return;
         }
         self.finalize_active();
-        self.start_batch(scissor);
+        self.start_batch(scissor, texture, sampler);
     }
 
-    fn start_batch(&mut self, scissor: DeviceClip) {
+    fn start_batch(
+        &mut self,
+        scissor: DeviceClip,
+        texture: BatchTextureRef<'_>,
+        sampler: BatchSampler,
+    ) {
         let Ok(first_instance) = u32::try_from(self.instances.len()) else {
             return;
         };
+        let texture = match texture {
+            BatchTextureRef::Atlas => BatchTexture::Atlas,
+            BatchTextureRef::Image(reference) => BatchTexture::Image(reference.to_owned()),
+        };
         self.active = Some(ActiveBatch {
             scissor,
+            texture,
+            sampler,
             first_instance,
             stop_count: 0,
             stop_colors: [[0.0; 4]; MAX_GPU_GRADIENT_STOPS],
@@ -546,6 +716,8 @@ impl Compiler<'_> {
         }
         self.batches.push(GpuBatch {
             scissor: active.scissor,
+            texture: active.texture,
+            sampler: active.sampler,
             first_instance: active.first_instance,
             instance_count: end - active.first_instance,
             globals: GpuGlobals {
@@ -556,11 +728,17 @@ impl Compiler<'_> {
         });
     }
 
-    fn push_instance(&mut self, scissor: DeviceClip, instance: GpuInstance) {
+    fn push_instance(
+        &mut self,
+        scissor: DeviceClip,
+        instance: GpuInstance,
+        texture: BatchTextureRef<'_>,
+        sampler: BatchSampler,
+    ) {
         if !instance.is_finite() {
             return;
         }
-        self.ensure_batch(scissor);
+        self.ensure_batch(scissor, texture, sampler);
         self.instances.push(instance);
     }
 
@@ -584,13 +762,17 @@ struct PrimitiveParams<'a> {
     stroke: Option<&'a StrokeGpu>,
 }
 
-fn transparent_paint() -> PaintParams {
+fn transparent_paint<'a>() -> PaintParams<'a> {
     PaintParams {
         kind: PAINT_SOLID,
         color: [0.0; 4],
         grad: [0.0; 4],
         grad_start: 0.0,
         grad_count: 0.0,
+        uv: [0.0; 4],
+        image_mode: 0.0,
+        texture: BatchTextureRef::Atlas,
+        sampler: BatchSampler::Clamp,
     }
 }
 

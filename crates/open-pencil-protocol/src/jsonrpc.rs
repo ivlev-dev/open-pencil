@@ -350,7 +350,7 @@ pub fn parse_json_bounded(text: &str, limits: &JsonLimits) -> Result<Value, Json
     }
     let value: Value = serde_json::from_str(text)
         .map_err(|error| JsonRpcParseError::parse(bounded_message(&error.to_string())))?;
-    if !value_within_depth(&value, limits.max_depth) {
+    if !value_within_depth(&value, 1, limits.max_depth) {
         return Err(JsonRpcParseError::parse(format!(
             "JSON nesting exceeds the depth limit of {}",
             limits.max_depth
@@ -370,66 +370,67 @@ pub fn parse_message_value(
     value: Value,
     limits: &JsonLimits,
 ) -> Result<JsonRpcMessage, JsonRpcParseError> {
-    let Value::Object(object) = value else {
+    let Value::Object(mut object) = value else {
         return Err(JsonRpcParseError::invalid(
             "JSON-RPC message must be an object",
         ));
     };
-    let id = match object.get("id") {
-        Some(raw_id) => {
-            Some(
-                parse_request_id(raw_id, limits).map_err(|message| JsonRpcParseError {
+    let id =
+        match object.remove("id") {
+            Some(raw_id) => Some(parse_request_id_value(raw_id, limits).map_err(|message| {
+                JsonRpcParseError {
                     id: RequestId::Null,
                     code: INVALID_REQUEST,
                     message,
-                })?,
-            )
-        }
-        None => None,
-    };
-    match object.get("jsonrpc") {
+                }
+            })?),
+            None => None,
+        };
+    match object.remove("jsonrpc") {
         Some(Value::String(version)) if version == JSONRPC_VERSION => {}
         Some(_) => {
             return Err(JsonRpcParseError {
-                id: id.clone().unwrap_or(RequestId::Null),
+                id: id.unwrap_or(RequestId::Null),
                 code: INVALID_REQUEST,
                 message: "jsonrpc must be \"2.0\"".to_owned(),
             });
         }
         None => {
             return Err(JsonRpcParseError {
-                id: id.clone().unwrap_or(RequestId::Null),
+                id: id.unwrap_or(RequestId::Null),
                 code: INVALID_REQUEST,
                 message: "missing jsonrpc field".to_owned(),
             });
         }
     }
-    let method = match object.get("method") {
+    let method = match object.remove("method") {
         Some(Value::String(method)) => {
-            validate_non_empty_bounded("method", method, limits.max_method_bytes).map_err(
-                |message| JsonRpcParseError {
-                    id: id.clone().unwrap_or(RequestId::Null),
+            if let Err(message) =
+                validate_non_empty_bounded("method", &method, limits.max_method_bytes)
+            {
+                return Err(JsonRpcParseError {
+                    id: id.unwrap_or(RequestId::Null),
                     code: INVALID_REQUEST,
                     message,
-                },
-            )?;
-            Some(method.clone())
+                });
+            }
+            Some(method)
         }
         Some(_) => {
             return Err(JsonRpcParseError {
-                id: id.clone().unwrap_or(RequestId::Null),
+                id: id.unwrap_or(RequestId::Null),
                 code: INVALID_REQUEST,
                 message: "method must be a string".to_owned(),
             });
         }
         None => None,
     };
-    let params = match object.get("params") {
+    let params = match object.remove("params") {
         None | Some(Value::Null) => None,
-        Some(value @ (Value::Object(_) | Value::Array(_))) => Some(value.clone()),
+        Some(value @ (Value::Object(_) | Value::Array(_))) => Some(value),
         Some(_) => {
             return Err(JsonRpcParseError {
-                id: id.clone().unwrap_or(RequestId::Null),
+                id: id.unwrap_or(RequestId::Null),
                 code: INVALID_REQUEST,
                 message: "params must be an object or array".to_owned(),
             });
@@ -467,11 +468,11 @@ pub fn parse_message_value(
     if has_result {
         return Ok(JsonRpcMessage::Response(JsonRpcResponse {
             id,
-            result: object.get("result").cloned(),
+            result: object.remove("result"),
             error: None,
         }));
     }
-    let error_value = object.get("error").cloned().unwrap_or(Value::Null);
+    let error_value = object.remove("error").unwrap_or(Value::Null);
     let error: JsonRpcError =
         serde_json::from_value(error_value).map_err(|error| JsonRpcParseError {
             id: id.clone(),
@@ -488,6 +489,22 @@ pub fn parse_request_id(value: &Value, limits: &JsonLimits) -> Result<RequestId,
             validate_non_empty_bounded("id", text, limits.max_id_bytes)?;
             Ok(RequestId::String(text.clone()))
         }
+        other => parse_request_id_ref_number(other),
+    }
+}
+
+fn parse_request_id_value(value: Value, limits: &JsonLimits) -> Result<RequestId, String> {
+    match value {
+        Value::String(text) => {
+            validate_non_empty_bounded("id", &text, limits.max_id_bytes)?;
+            Ok(RequestId::String(text))
+        }
+        other => parse_request_id_ref_number(&other),
+    }
+}
+
+fn parse_request_id_ref_number(value: &Value) -> Result<RequestId, String> {
+    match value {
         Value::Number(number) => {
             if let Some(value) = number.as_i64() {
                 Ok(RequestId::Number(value))
@@ -522,27 +539,19 @@ fn bounded_message(message: &str) -> String {
     message.chars().take(MAX_CHARS).collect()
 }
 
-fn value_within_depth(value: &Value, max_depth: usize) -> bool {
-    let mut stack = vec![(value, 1usize)];
-    while let Some((value, depth)) = stack.pop() {
-        if depth > max_depth {
-            return false;
-        }
-        match value {
-            Value::Array(items) => {
-                for item in items {
-                    stack.push((item, depth.saturating_add(1)));
-                }
-            }
-            Value::Object(map) => {
-                for item in map.values() {
-                    stack.push((item, depth.saturating_add(1)));
-                }
-            }
-            _ => {}
-        }
+fn value_within_depth(value: &Value, depth: usize, max_depth: usize) -> bool {
+    if depth > max_depth {
+        return false;
     }
-    true
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .all(|item| value_within_depth(item, depth.saturating_add(1), max_depth)),
+        Value::Object(map) => map
+            .values()
+            .all(|item| value_within_depth(item, depth.saturating_add(1), max_depth)),
+        _ => true,
+    }
 }
 
 #[cfg(test)]
@@ -653,6 +662,38 @@ mod tests {
                 .unwrap_err()
                 .code,
             INVALID_REQUEST
+        );
+    }
+
+    #[test]
+    fn enforces_exact_depth_boundary() {
+        let limits = JsonLimits {
+            max_depth: 2,
+            ..JsonLimits::default()
+        };
+        assert!(
+            parse_message(
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}"#,
+                &limits
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            parse_message(
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":1}}"#,
+                &limits
+            )
+            .unwrap_err()
+            .code,
+            PARSE_ERROR
+        );
+        let zero_depth = JsonLimits {
+            max_depth: 0,
+            ..JsonLimits::default()
+        };
+        assert_eq!(
+            parse_json_bounded("1", &zero_depth).unwrap_err().code,
+            PARSE_ERROR
         );
     }
 

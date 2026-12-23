@@ -235,16 +235,18 @@ impl ElicitationDraft {
                     if draft.text.is_empty() && !field.required {
                         continue;
                     }
-                    let value = draft.text.clone();
                     validate_string(
-                        &value,
+                        &draft.text,
                         *min_length,
                         *max_length,
                         *format,
                         options.as_deref(),
                     )
                     .map_err(|reason| field_error(field, reason))?;
-                    content.insert(field.key.clone(), ElicitationValue::String(value));
+                    content.insert(
+                        field.key.clone(),
+                        ElicitationValue::String(draft.text.clone()),
+                    );
                 }
                 ElicitationFieldKind::Integer {
                     minimum, maximum, ..
@@ -305,13 +307,11 @@ impl ElicitationDraft {
                     if draft.selected.len() < *min_items || draft.selected.len() > *max_items {
                         return Err(field_error(field, "has an invalid number of selections"));
                     }
-                    let offered: Vec<&str> =
-                        options.iter().map(|option| option.value.as_str()).collect();
-                    if draft
-                        .selected
-                        .iter()
-                        .any(|value| !offered.contains(&value.as_str()))
-                    {
+                    if draft.selected.iter().any(|value| {
+                        !options
+                            .iter()
+                            .any(|option| option.value.as_str() == value.as_str())
+                    }) {
                         return Err(field_error(field, "contains an unknown option"));
                     }
                     content.insert(
@@ -460,9 +460,9 @@ impl QuestionQueue {
             } => {
                 let name = tool_call
                     .title
-                    .clone()
-                    .or_else(|| tool_call.name.clone())
-                    .unwrap_or_else(|| "Tool call".to_owned());
+                    .as_deref()
+                    .or(tool_call.name.as_deref())
+                    .unwrap_or("Tool call");
                 let mut detail = String::new();
                 if let Some(kind) = &tool_call.kind {
                     detail.push_str("Kind: ");
@@ -479,14 +479,12 @@ impl QuestionQueue {
                         detail.push('\n');
                     }
                     detail.push_str("Locations: ");
-                    let joined = tool_call
-                        .locations
-                        .iter()
-                        .map(|location| location.path.as_str())
-                        .take(4)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    detail.push_str(&joined);
+                    for (index, location) in tool_call.locations.iter().take(4).enumerate() {
+                        if index > 0 {
+                            detail.push_str(", ");
+                        }
+                        detail.push_str(location.path.as_str());
+                    }
                 }
                 let options = options
                     .iter()
