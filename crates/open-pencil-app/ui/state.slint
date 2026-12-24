@@ -32,6 +32,7 @@ import {
     LintIssueItem,
     LocaleItem,
     MotionItem,
+    OpenTabItem,
     PageItem,
     PaletteCommandItem,
     ProjectItem,
@@ -78,6 +79,7 @@ export global AppState {
     in property <bool> status-error: false;
 
     // --- Editor session ---
+    in property <[OpenTabItem]> open-tabs;
     in property <bool> editor-open: false;
     in property <string> editor-design-id: "";
     in property <string> editor-design-name: "";
@@ -92,6 +94,7 @@ export global AppState {
 
     // --- Editor models and inspector ---
     in property <[LayerItem]> layers;
+    in property <int> layers-count: 0;
     in property <[PageItem]> pages;
     in property <int> active-tool: 0;
     in property <bool> can-undo: false;
@@ -404,10 +407,13 @@ export global AppActions {
     callback new-design-tab();
     callback open-design(id: string);
     callback close-editor();
+    callback open-tab(id: string);
+    callback close-tab(id: string);
     callback rename-design(id: string, name: string);
     callback delete-design(id: string);
     callback move-design(id: string, target-project-id: string);
     callback dismiss-status();
+    callback export-png();
     callback pick-open-file() -> string;
     callback open-document-path(path: string);
     callback files-dropped(data: data-transfer);

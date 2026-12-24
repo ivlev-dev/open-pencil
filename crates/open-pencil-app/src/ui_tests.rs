@@ -1533,6 +1533,37 @@ fn tab_bar_plus_creates_and_opens_design() {
 }
 
 #[test]
+fn tab_bar_keeps_multiple_open_tabs_and_switches_closes() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window.show().unwrap();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_new_design_tab();
+    let first_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_new_design_tab();
+    assert_eq!(state.get_designs().row_count(), 2);
+    assert_eq!(state.get_open_tabs().row_count(), 2);
+    let active_id = state.get_editor_design_id();
+    assert_ne!(active_id.as_str(), first_id.as_str());
+    assert_eq!(state.get_open_tabs().row_data(1).unwrap().id, active_id);
+
+    actions.invoke_open_tab(first_id.clone());
+    assert_eq!(state.get_editor_design_id().as_str(), first_id.as_str());
+    assert_eq!(state.get_open_tabs().row_count(), 2);
+    assert!(state.get_open_tabs().row_data(0).unwrap().active);
+
+    actions.invoke_close_tab(first_id.clone());
+    assert_eq!(state.get_open_tabs().row_count(), 1);
+    assert_eq!(state.get_editor_design_id(), active_id);
+    actions.invoke_close_tab(active_id);
+    assert_eq!(state.get_open_tabs().row_count(), 0);
+    assert!(!state.get_editor_open());
+}
+
+#[test]
 fn tab_bar_plus_pointer_click_opens_new_design_in_worker_mode() {
     init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
@@ -1580,6 +1611,79 @@ fn tab_bar_plus_pointer_click_opens_new_design_in_worker_mode() {
         state.get_designs().row_data(0).unwrap().name.as_str(),
         "Untitled design"
     );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.poll_backend();
+        if state.get_canvas_ready() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "background render did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn worker_mode_opens_psd_and_renders_in_background() {
+    use open_pencil_graph::{Color, Document, DocumentKind, NodeKind, Paint, Transform};
+
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = Document::new_named(DocumentKind::Design, "PSD source");
+    let page = document.default_page().unwrap();
+    let frame = document
+        .create_node(Some(page), NodeKind::Frame, "Canvas")
+        .unwrap()
+        .0;
+    document
+        .set_transform(frame, Transform::new(0.0, 0.0, 64.0, 48.0))
+        .unwrap();
+    let card = document
+        .create_node(Some(frame), NodeKind::Rectangle, "Card")
+        .unwrap()
+        .0;
+    document
+        .set_transform(card, Transform::new(8.0, 8.0, 32.0, 24.0))
+        .unwrap();
+    document
+        .set_fills(card, vec![Paint::solid(Color::from_rgb8(30, 80, 200))])
+        .unwrap();
+    let psd =
+        crate::LibraryCore::export_document_data(&document, open_pencil_io::DocumentFormat::Psd)
+            .unwrap();
+    let psd_path = dir.path().join("sample.psd");
+    std::fs::write(&psd_path, psd).unwrap();
+
+    let app = AppController::with_data_dir(dir.path().join("library")).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.poll_backend();
+        if app.snapshot().is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker did not load in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    actions.invoke_open_document_path(psd_path.to_string_lossy().as_ref().into());
+    loop {
+        app.poll_backend();
+        if state.get_editor_open() && state.get_canvas_ready() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "PSD document did not open and render in time"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(state.get_editor_design_name().as_str(), "sample");
+    assert!(state.get_layers().row_count() > 1);
+    assert!(state.get_canvas_image().size().width > 0);
 }
 
 #[test]

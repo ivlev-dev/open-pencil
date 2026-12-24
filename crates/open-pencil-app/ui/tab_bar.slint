@@ -60,18 +60,38 @@ export component AppTabBar inherits Rectangle {
             }
         }
 
-        if AppState.editor-open : Rectangle {
-            width: min(192px, max(96px, tab-title.preferred-width + 82px));
+        for tab in AppState.open-tabs : Rectangle {
+            width: min(192px, max(118px, tab-title.preferred-width + 78px));
             height: 35px;
-            background: Theme.color-panel;
+            background: tab.active ? Theme.color-panel : transparent;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: tab.name;
+            accessible-action-default => { AppActions.open-tab(tab.id); }
             animate background { duration: Theme.motion-colors; }
+
+            tab-area := TouchArea {
+                enabled: !tab.active;
+                mouse-cursor: tab.active ? default : pointer;
+                clicked => { AppActions.open-tab(tab.id); }
+            }
 
             Rectangle {
                 x: I18n.rtl ? 0px : parent.width - 1px;
                 y: 0;
                 width: 1px;
                 height: 100%;
-                background: Theme.color-border;
+                background: tab.active ? transparent : Theme.color-border;
+            }
+
+            Rectangle {
+                x: I18n.rtl ? parent.width - 2px : 0px;
+                y: 8px;
+                width: 2px;
+                height: parent.height - 16px;
+                border-radius: Theme.radius-full;
+                background: Theme.color-accent;
+                opacity: tab.active ? 1.0 : 0.0;
+                animate opacity { duration: Theme.motion-quick; }
             }
 
             FlexboxLayout {
@@ -79,8 +99,8 @@ export component AppTabBar inherits Rectangle {
                 flex-wrap: no-wrap;
                 alignment: stretch;
                 height: 35px;
-                padding-left: I18n.rtl ? 12px : 0px;
-                padding-right: I18n.rtl ? 0px : 12px;
+                padding-left: I18n.rtl ? 10px : 14px;
+                padding-right: I18n.rtl ? 14px : 10px;
                 spacing: 0;
                 cross-axis-alignment: center;
 
@@ -88,40 +108,39 @@ export component AppTabBar inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 35px;
                     background: transparent;
-                    accessible-role: AccessibleRole.tab;
-                    accessible-label: AppState.editor-design-name;
-                    accessible-action-default => { }
-                    animate background { duration: Theme.motion-colors; }
 
                     FlexboxLayout {
                         flex-direction: I18n.rtl ? row-reverse : row;
                         flex-wrap: no-wrap;
                         alignment: stretch;
                         height: 100%;
-                        padding-left: 12px;
-                        padding-right: 12px;
                         spacing: 6px;
                         cross-axis-alignment: center;
 
                         Icon {
-                            name: root.kind-icon;
+                            name: tab.kind == DocKind.board ? IconName.StickyNote
+                                : tab.kind == DocKind.slides ? IconName.Presentation
+                                : IconName.PenTool;
                             icon-size: Theme.icon-xs;
-                            colorize: root.kind-foreground;
-                            opacity: 0.5;
+                            colorize: tab.kind == DocKind.board ? Theme.color-board
+                                : tab.kind == DocKind.slides ? Theme.color-slides
+                                : Theme.color-primary;
+                            opacity: tab.active ? 1.0 : 0.6;
                             vertical-alignment: center;
                         }
 
                         tab-title := Text {
-                            text: AppState.editor-design-name;
-                            color: Theme.color-surface;
+                            text: tab.name;
+                            color: tab.active ? Theme.color-surface : Theme.color-muted;
                             font-size: Theme.text-2xs;
+                            font-weight: tab.active ? 600 : 400;
                             horizontal-stretch: 1;
                             horizontal-alignment: I18n.rtl ? right : left;
                             vertical-alignment: center;
                             overflow: elide;
                         }
 
-                        Rectangle {
+                        if tab.active : Rectangle {
                             width: 6px;
                             height: 6px;
                             border-radius: 3px;
@@ -133,13 +152,13 @@ export component AppTabBar inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 16px;
-                    height: 16px;
+                    width: 18px;
+                    height: 18px;
                     border-radius: Theme.radius-sm;
                     background: close-ta.has-hover ? Theme.color-hover : transparent;
                     accessible-role: AccessibleRole.button;
-                    accessible-label: I18n.t("Close design");
-                    accessible-action-default => { AppActions.close-editor(); }
+                    accessible-label: I18n.t("Close tab");
+                    accessible-action-default => { AppActions.close-tab(tab.id); }
                     animate background { duration: Theme.motion-colors; }
 
                     Icon {
@@ -152,7 +171,7 @@ export component AppTabBar inherits Rectangle {
 
                     close-ta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { AppActions.close-editor(); }
+                        clicked => { AppActions.close-tab(tab.id); }
                     }
                 }
             }

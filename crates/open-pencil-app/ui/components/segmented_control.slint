@@ -25,7 +25,8 @@ export component SegmentedControl inherits Rectangle {
     property <length> text-size: root.touch ? Theme.text-xs : Theme.text-2xs;
     property <length> corner: Theme.radius-full;
 
-    width: row.preferred-width;
+    horizontal-stretch: 1;
+    min-width: row.preferred-width;
     height: root.touch ? Theme.control-xl + Theme.space-1 : Theme.control-xs;
     background: Theme.color-panel-field;
     border-radius: root.corner;

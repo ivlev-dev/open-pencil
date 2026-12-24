@@ -4649,4 +4649,20 @@ pub const UI_MESSAGES: &[(&str, [&str; 11])] = &[
             "绑定到选区",
         ],
     ),
+    (
+        "Close tab",
+        [
+            "Закрыть вкладку",
+            "إغلاق علامة التبويب",
+            "Tab schließen",
+            "Cerrar pestaña",
+            "Fermer l'onglet",
+            "Chiudi scheda",
+            "タブを閉じる",
+            "탭 닫기",
+            "Zamknij kartę",
+            "Fechar aba",
+            "关闭标签页",
+        ],
+    ),
 ];

@@ -353,6 +353,13 @@ export struct TabItem {
     has-icon: bool,
 }
 
+export struct OpenTabItem {
+    id: string,
+    name: string,
+    kind: DocKind,
+    active: bool,
+}
+
 export struct PanelTabItem {
     label: string,
     icon: IconName,

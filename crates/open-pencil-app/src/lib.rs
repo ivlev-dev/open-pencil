@@ -23,6 +23,7 @@ pub mod integration;
 pub mod ipc;
 pub mod model;
 pub mod questions;
+mod render_worker;
 mod selection;
 pub mod session;
 pub mod worker;

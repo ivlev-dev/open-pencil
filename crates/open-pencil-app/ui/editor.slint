@@ -233,7 +233,7 @@ component SwatchField inherits Rectangle {
             width: Theme.icon-md;
             height: Theme.icon-md;
             border-radius: Theme.radius-sm;
-            background: #f5f5f5;
+            background: #ffffff;
             border-width: 1px;
             border-color: Theme.color-border;
         }
@@ -423,8 +423,8 @@ component PageRow inherits Rectangle {
     property <length> action-size: Theme.space-5;
 
     height: Theme.control-xs;
-    border-radius: Theme.radius-sm;
-    background: root.item.active || root.row-hover ? Theme.color-hover : transparent;
+    border-radius: Theme.radius-full;
+    background: root.item.active ? Theme.color-secondary-container : (root.row-hover ? Theme.color-hover : transparent);
     animate background { duration: Theme.motion-colors; }
 
     accessible-role: AccessibleRole.button;
@@ -450,15 +450,16 @@ component PageRow inherits Rectangle {
         Icon {
             name: IconName.FileText;
             icon-size: Theme.icon-xs;
-            opacity: 0.7;
-            colorize: root.item.active || root.row-hover ? Theme.color-surface : Theme.color-muted;
+            opacity: 0.85;
+            colorize: root.item.active ? Theme.color-on-secondary-container : (root.row-hover ? Theme.color-surface : Theme.color-muted);
             vertical-alignment: center;
             animate opacity { duration: Theme.motion-colors; }
         }
         Text {
             text: root.item.name;
             font-size: Theme.text-2xs;
-            color: root.item.active || root.row-hover ? Theme.color-surface : Theme.color-muted;
+            font-weight: root.item.active ? 600 : 400;
+            color: root.item.active ? Theme.color-on-secondary-container : (root.row-hover ? Theme.color-surface : Theme.color-muted);
             horizontal-stretch: 1;
             vertical-alignment: center;
             overflow: elide;
@@ -928,21 +929,17 @@ export component EditorView inherits Rectangle {
                             Text {
                                 text: AppState.editor-design-name;
                                 color: Theme.color-surface;
-                                font-size: Theme.text-xs;
+                                font-size: Theme.text-sm;
                                 font-weight: 600;
                                 horizontal-stretch: 1;
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
-                            IconButton {
-                                icon: IconName.Settings;
-                                label: I18n.t("Settings");
-                                size: IconButtonSize.xs;
-                            }
-                            IconButton {
-                                icon: IconName.Sidebar;
-                                label: I18n.t("Toggle UI");
-                                size: IconButtonSize.xs;
+                            if AppState.editor-dirty : Rectangle {
+                                width: Theme.space-2;
+                                height: Theme.space-2;
+                                border-radius: Theme.radius-full;
+                                background: Theme.color-primary;
                             }
                         }
 
@@ -1303,17 +1300,13 @@ export component EditorView inherits Rectangle {
                             Rectangle { horizontal-stretch: 1; }
 
                             AppButton {
-                                label: I18n.t("Share");
+                                label: I18n.t("Export");
                                 tone: ButtonColor.primary;
                                 variant: ButtonVariant.solid;
                                 size: ButtonSize.sm;
                                 has-icon: true;
-                                icon: IconName.Share;
-                            }
-                            IconButton {
-                                icon: IconName.Play;
-                                label: I18n.t("Start preview");
-                                size: IconButtonSize.xs;
+                                icon: IconName.Download;
+                                clicked => { AppActions.export-png(); }
                             }
                         }
 
@@ -1354,59 +1347,77 @@ export component EditorView inherits Rectangle {
                             InspectorSection { title: I18n.t("Page");
                                 VerticalLayout {
                                     spacing: Theme.space-1-5;
-                                    SwatchField { value: "F5F5F5"; horizontal-stretch: 1; }
-                                }
-                            }
-                            InspectorSection { title: I18n.t("Variables"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open variables");
-                                Text {
-                                    text: I18n.t("No local variables");
-                                    color: Theme.color-muted;
-                                    font-size: Theme.text-xs;
-                                }
-                            }
-                            InspectorSection { title: I18n.t("Components"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open components");
-                                Text {
-                                    text: I18n.t("No components");
-                                    color: Theme.color-muted;
-                                    font-size: Theme.text-xs;
-                                }
-                            }
-                            InspectorSection { title: I18n.t("Statuses"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open statuses");
-                                HorizontalLayout {
-                                    spacing: Theme.space-3;
-                                    cross-axis-alignment: center;
+                                    Rectangle {
+                                        height: Theme.control-md;
+                                        border-radius: Theme.radius-md;
+                                        background: Theme.color-panel-field;
 
-                                    HorizontalLayout {
-                                        spacing: Theme.space-1-5;
-                                        cross-axis-alignment: center;
-                                        Rectangle { width: Theme.space-1-5; height: Theme.space-1-5; border-radius: Theme.radius-full; background: Theme.color-success; }
-                                        Text { text: I18n.t("Ready for dev"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
+                                        HorizontalLayout {
+                                            padding-left: Theme.space-1-5;
+                                            padding-right: Theme.space-2;
+                                            spacing: Theme.space-2;
+                                            cross-axis-alignment: center;
+
+                                            Icon {
+                                                name: IconName.FileText;
+                                                icon-size: Theme.icon-sm;
+                                                colorize: Theme.color-muted;
+                                            }
+                                            Text {
+                                                text: AppState.editor-page-label;
+                                                color: Theme.color-surface;
+                                                font-size: Theme.text-xs;
+                                                font-weight: 500;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
                                     }
-                                    HorizontalLayout {
-                                        spacing: Theme.space-1-5;
-                                        cross-axis-alignment: center;
-                                        Rectangle { width: Theme.space-1-5; height: Theme.space-1-5; border-radius: Theme.radius-full; background: Theme.color-muted; }
-                                        Text { text: I18n.t("Completed"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
-                                    }
+                                    SwatchField { value: "FFFFFF"; horizontal-stretch: 1; }
                                 }
                             }
                             InspectorSection { title: I18n.t("Document");
                                 VerticalLayout {
                                     spacing: Theme.space-1-5;
 
-                                    VerticalLayout {
-                                        spacing: Theme.space-1;
-                                        Text { text: I18n.t("Compression"); color: Theme.color-muted; font-size: Theme.text-2xs; }
-                                        PanelSelect { value: I18n.t("Fast"); horizontal-stretch: 1; }
+                                    HorizontalLayout {
+                                        height: Theme.control-sm;
+                                        cross-axis-alignment: center;
+                                        Text {
+                                            text: I18n.t("Layers");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: "\{AppState.layers-count}";
+                                            color: Theme.color-surface;
+                                            font-size: Theme.text-2xs;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
                                     }
-                                    VerticalLayout {
-                                        spacing: Theme.space-1;
-                                        Text { text: I18n.t("Color profile"); color: Theme.color-muted; font-size: Theme.text-2xs; }
-                                        PanelSelect { value: "sRGB"; horizontal-stretch: 1; }
+                                    HorizontalLayout {
+                                        height: Theme.control-sm;
+                                        cross-axis-alignment: center;
+                                        Text {
+                                            text: I18n.t("Pages");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                            horizontal-stretch: 1;
+                                            vertical-alignment: center;
+                                        }
+                                        Text {
+                                            text: "\{AppState.pages.length}";
+                                            color: Theme.color-surface;
+                                            font-size: Theme.text-2xs;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
-                            }
-                            InspectorSection { title: I18n.t("Export"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("Add export");
                             }
                         }
                     }

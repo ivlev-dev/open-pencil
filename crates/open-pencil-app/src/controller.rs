@@ -55,6 +55,7 @@ use crate::model::{
     self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode, ThemeSeed,
 };
 use crate::questions::{PendingAnswer, QuestionQueue};
+use crate::render_worker::{RenderOutput, RenderRequest, RenderWorker};
 use crate::selection::{self, ParentOffset, ResizeCursor, ResizeHandle, SelectionHandle};
 use crate::session::{
     ActiveEditor, CURSOR_DEFAULT, CURSOR_EW_RESIZE, CURSOR_GRAB, CURSOR_GRABBING,
@@ -66,9 +67,9 @@ use crate::{
     AppActions, AppState, AppWindow, ChatBlockItem, ChatMessageItem, DesignColorItem,
     DesignComponentItem, DesignFilter as UiDesignFilter, DesignFontItem, DesignItem, DocKind,
     ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, I18n, IconName,
-    InlineSelectionRect, LayerItem, LocaleItem, PageItem, PaletteCommandItem, ProjectItem,
-    QuestionOptionItem, RulerTick, SortOption, Theme, ThemePreference, ThemeSeed as UiThemeSeed,
-    VariableCollectionItem, VariableItem,
+    InlineSelectionRect, LayerItem, LocaleItem, OpenTabItem, PageItem, PaletteCommandItem,
+    ProjectItem, QuestionOptionItem, RulerTick, SortOption, Theme, ThemePreference,
+    ThemeSeed as UiThemeSeed, VariableCollectionItem, VariableItem,
 };
 
 /// How often the UI thread polls background workers for completed work.
@@ -377,6 +378,13 @@ impl EditorUiKey {
     }
 }
 
+#[derive(Debug, Clone)]
+struct OpenTab {
+    id: DesignId,
+    name: String,
+    kind: DesignKind,
+}
+
 struct CachedLayer {
     id: NodeId,
     name: SharedString,
@@ -673,6 +681,11 @@ struct ControllerInner {
     inline_edit: RefCell<Option<InlineEdit>>,
     editor_ui_cache: RefCell<Option<EditorUiCache>>,
     canvas: RefCell<CanvasEngine>,
+    render_worker: RefCell<Option<RenderWorker>>,
+    render_generation: Cell<u64>,
+    render_doc_cache: RefCell<Option<(DesignId, u64, Arc<Document>)>>,
+    adaptive_quality: Cell<f32>,
+    draft_from_load: Cell<bool>,
     canvas_size: Cell<(f32, f32)>,
     pointer: RefCell<PointerState>,
     compound_undo: RefCell<Vec<CompoundUndo>>,
@@ -682,7 +695,9 @@ struct ControllerInner {
     ai: RefCell<AiState>,
     ai_workspace: PathBuf,
     last_render_error: RefCell<Option<String>>,
+    open_tabs: RefCell<Vec<OpenTab>>,
     pending_close: Cell<bool>,
+    pending_open_tab: RefCell<Option<DesignId>>,
     render_dirty: Cell<bool>,
     ui_sync_dirty: Cell<bool>,
     ai_sync_dirty: Cell<bool>,
@@ -805,6 +820,7 @@ impl ControllerInner {
             }
             (Err(error), _) => {
                 let _cancelled_close = self.pending_close.replace(false);
+                *self.pending_open_tab.borrow_mut() = None;
                 Err(error.user_message())
             }
         }
@@ -828,6 +844,7 @@ impl ControllerInner {
             self.interaction_until.set(None);
             self.render_canvas();
         }
+        self.poll_render_outputs();
     }
 
     fn mark_interaction(&self) {
@@ -931,6 +948,7 @@ impl ControllerInner {
             }
             BackendEvent::Failed { message } => {
                 let _cancelled_close = self.pending_close.replace(false);
+                *self.pending_open_tab.borrow_mut() = None;
                 let initial_failure = self.last_snapshot.borrow().is_none();
                 if initial_failure && let Some(window) = self.window.upgrade() {
                     let state = window.global::<AppState>();
@@ -988,6 +1006,21 @@ impl ControllerInner {
                 (fallback, Some(message))
             }
         };
+        {
+            let mut tabs = self.open_tabs.borrow_mut();
+            if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == session.design_id) {
+                tab.name.clone_from(&session.name);
+                tab.kind = session.kind;
+            } else {
+                tabs.push(OpenTab {
+                    id: session.design_id,
+                    name: session.name.clone(),
+                    kind: session.kind,
+                });
+            }
+        }
+        self.adaptive_quality.set(1.0);
+        self.draft_from_load.set(false);
         match ActiveEditor::new(
             session.design_id,
             session.project_id,
@@ -1008,9 +1041,91 @@ impl ControllerInner {
                 self.tool_undo.borrow_mut().clear();
                 self.tool_redo.borrow_mut().clear();
                 self.shift_held.set(false);
+                self.sync_tabs_ui();
                 self.after_editor_change();
             }
-            Err(error) => self.show_error(editor_error(error)),
+            Err(error) => {
+                self.sync_tabs_ui();
+                self.show_error(editor_error(error));
+            }
+        }
+    }
+
+    fn sync_tabs_ui(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let active = self.editor.borrow().as_ref().map(|editor| editor.design_id);
+        let tabs: Vec<OpenTabItem> = self
+            .open_tabs
+            .borrow()
+            .iter()
+            .map(|tab| OpenTabItem {
+                id: model::shared_display(tab.id),
+                name: tab.name.as_str().into(),
+                kind: ui_doc_kind(tab.kind),
+                active: active == Some(tab.id),
+            })
+            .collect();
+        window
+            .global::<AppState>()
+            .set_open_tabs(ModelRc::new(VecModel::from(tabs)));
+    }
+
+    fn open_tab(&self, id: DesignId) {
+        let current = self.editor.borrow().as_ref().map(|active| active.design_id);
+        if current == Some(id) {
+            return;
+        }
+        let dirty = self
+            .editor
+            .borrow()
+            .as_ref()
+            .is_some_and(ActiveEditor::is_dirty);
+        if dirty {
+            *self.pending_open_tab.borrow_mut() = Some(id);
+            self.save_open_document();
+        } else {
+            self.dispatch(Command::OpenDesign(id));
+        }
+    }
+
+    fn close_tab(&self, id: DesignId) {
+        let is_active = self
+            .editor
+            .borrow()
+            .as_ref()
+            .is_some_and(|active| active.design_id == id);
+        let next = {
+            let mut tabs = self.open_tabs.borrow_mut();
+            let Some(index) = tabs.iter().position(|tab| tab.id == id) else {
+                return;
+            };
+            tabs.remove(index);
+            if tabs.is_empty() {
+                None
+            } else {
+                Some(tabs[index.min(tabs.len() - 1)].id)
+            }
+        };
+        if !is_active {
+            self.sync_tabs_ui();
+            return;
+        }
+        if let Some(next) = next {
+            let dirty = self
+                .editor
+                .borrow()
+                .as_ref()
+                .is_some_and(ActiveEditor::is_dirty);
+            if dirty {
+                *self.pending_open_tab.borrow_mut() = Some(next);
+                self.save_open_document();
+            } else {
+                self.dispatch(Command::OpenDesign(next));
+            }
+        } else {
+            self.close_editor();
         }
     }
 
@@ -1027,9 +1142,11 @@ impl ControllerInner {
         }
         if changed {
             self.sync_editor_ui();
-            if self.pending_close.replace(false) {
-                self.dispatch(Command::CloseEditor);
-            }
+        }
+        if let Some(next) = self.pending_open_tab.borrow_mut().take() {
+            self.dispatch(Command::OpenDesign(next));
+        } else if self.pending_close.replace(false) {
+            self.dispatch(Command::CloseEditor);
         }
     }
 
@@ -1076,6 +1193,13 @@ impl ControllerInner {
         let sort_label = SharedString::from(snapshot.sort_label);
         let theme = ui_theme(snapshot.theme);
         let theme_seed = ui_theme_seed(snapshot.theme_seed);
+        if let Some(session) = snapshot.editor.as_ref() {
+            let mut tabs = self.open_tabs.borrow_mut();
+            if let Some(tab) = tabs.iter_mut().find(|tab| tab.id == session.design_id) {
+                tab.name.clone_from(&session.name);
+                tab.kind = session.kind;
+            }
+        }
         let editor_fields = snapshot.editor.as_ref().map(|session| {
             (
                 model::shared_display(session.design_id),
@@ -1121,6 +1245,9 @@ impl ControllerInner {
             }
             None => {
                 let had_editor = self.editor.borrow_mut().take().is_some();
+                self.render_generation
+                    .set(self.render_generation.get().wrapping_add(1));
+                *self.render_doc_cache.borrow_mut() = None;
                 *self.inline_edit.borrow_mut() = None;
                 *self.editor_ui_cache.borrow_mut() = None;
                 *self.design_system_key.borrow_mut() = None;
@@ -1136,6 +1263,7 @@ impl ControllerInner {
                 state.set_editor_project_name(SharedString::new());
                 state.set_canvas_ready(false);
                 state.set_layers(ModelRc::new(VecModel::from(Vec::new())));
+                state.set_layers_count(0);
                 state.set_pages(ModelRc::new(VecModel::from(Vec::new())));
                 state.set_has_selection(false);
                 state.set_selection_overlay_active(false);
@@ -1155,12 +1283,25 @@ impl ControllerInner {
             }
             self.sync_ai_ui();
         }
+        self.sync_tabs_ui();
         self.sync_command_palette(false);
     }
 
     fn after_editor_change(&self) {
         self.sync_editor_ui();
-        self.render_canvas();
+        let async_canvas = self.render_worker.borrow().is_some();
+        let heavy = self.editor.borrow().as_ref().is_some_and(|active| {
+            let document = active.editor.document();
+            document.node_count() > 300 || document.images().count() > 4
+        });
+        if async_canvas && heavy {
+            self.draft_from_load.set(true);
+            self.mark_interaction();
+            self.render_canvas_with_quality(true);
+        } else {
+            self.draft_from_load.set(false);
+            self.render_canvas();
+        }
     }
 
     fn sync_editor_ui(&self) {
@@ -1260,6 +1401,8 @@ impl ControllerInner {
         state.set_editor_kind(ui_doc_kind(ui.kind));
         state.set_editor_project_name(ui.project_name);
         if rebuild_layers {
+            let layer_count = ui.layers.iter().filter(|layer| !layer.is_page).count();
+            state.set_layers_count(i32::try_from(layer_count).unwrap_or(i32::MAX));
             state.set_layers(ModelRc::new(VecModel::from(ui.layers)));
         }
         if rebuild_pages {
@@ -2068,6 +2211,97 @@ impl ControllerInner {
         }
     }
 
+    fn render_document_snapshot(
+        &self,
+        design_id: DesignId,
+        document: &Document,
+        hidden: Option<NodeId>,
+    ) -> Arc<Document> {
+        if let Some(node) = hidden {
+            let mut copy = document.clone();
+            let _hidden = copy.set_visible(node, false);
+            return Arc::new(copy);
+        }
+        let revision = document.revision();
+        let mut cache = self.render_doc_cache.borrow_mut();
+        if let Some((id, cached_revision, snapshot)) = cache.as_ref()
+            && *id == design_id
+            && *cached_revision == revision
+        {
+            return Arc::clone(snapshot);
+        }
+        let snapshot = Arc::new(document.clone());
+        *cache = Some((design_id, revision, Arc::clone(&snapshot)));
+        snapshot
+    }
+
+    fn report_render_error(&self, error: &str) {
+        let message = self.trf("Could not render the canvas: {0}", &[error]);
+        let mut last = self.last_render_error.borrow_mut();
+        if last.as_deref() != Some(message.as_str()) {
+            *last = Some(message.clone());
+            drop(last);
+            self.show_error(message);
+        }
+    }
+
+    fn poll_render_outputs(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let mut outputs = Vec::new();
+        {
+            let worker = self.render_worker.borrow();
+            let Some(worker) = worker.as_ref() else {
+                return;
+            };
+            while let Some(output) = worker.try_recv() {
+                outputs.push(output);
+            }
+        }
+        for output in outputs {
+            match output {
+                RenderOutput::Frame {
+                    generation,
+                    frame,
+                    elapsed,
+                } => {
+                    if elapsed > Duration::from_millis(140) {
+                        self.adaptive_quality.set(INTERACTION_RENDER_QUALITY);
+                    } else if elapsed < Duration::from_millis(45)
+                        && self.adaptive_quality.get() < 1.0
+                    {
+                        self.adaptive_quality.set(1.0);
+                    }
+                    let was_draft_load = self.draft_from_load.replace(false);
+                    if generation != self.render_generation.get() {
+                        continue;
+                    }
+                    match frame.into_slint_image() {
+                        Ok(image) => {
+                            let state = window.global::<AppState>();
+                            state.set_canvas_image(image);
+                            state.set_canvas_ready(true);
+                            *self.last_render_error.borrow_mut() = None;
+                        }
+                        Err(error) => self.report_render_error(&error.to_string()),
+                    }
+                    if was_draft_load && elapsed <= Duration::from_millis(140) {
+                        self.render_canvas();
+                    }
+                }
+                RenderOutput::Error {
+                    generation,
+                    message,
+                } => {
+                    if generation == self.render_generation.get() {
+                        self.report_render_error(&message);
+                    }
+                }
+            }
+        }
+    }
+
     fn render_canvas(&self) {
         self.render_canvas_with_quality(false);
     }
@@ -2087,6 +2321,50 @@ impl ControllerInner {
         };
         let scale = window.window().scale_factor();
         let (logical_w, logical_h) = self.canvas_size.get();
+        let quality = if draft {
+            INTERACTION_RENDER_QUALITY
+        } else {
+            self.adaptive_quality.get()
+        };
+        if self.render_worker.borrow().is_some() {
+            let prepared = {
+                let editor = self.editor.borrow();
+                let Some(active) = editor.as_ref() else {
+                    return;
+                };
+                let Ok(page) = active.editor.current_page() else {
+                    return;
+                };
+                let hidden = self
+                    .inline_edit
+                    .borrow()
+                    .as_ref()
+                    .map(|inline| inline.session.node());
+                let document = self.render_document_snapshot(
+                    active.design_id,
+                    active.editor.document(),
+                    hidden,
+                );
+                (page, active.editor.viewport(), document)
+            };
+            let (page, viewport, document) = prepared;
+            let generation = self.render_generation.get().wrapping_add(1);
+            self.render_generation.set(generation);
+            let worker = self.render_worker.borrow();
+            if let Some(worker) = worker.as_ref() {
+                worker.request(RenderRequest {
+                    generation,
+                    document,
+                    page,
+                    viewport,
+                    background,
+                    quality,
+                    logical_size: (logical_w, logical_h),
+                    pixel_scale: scale,
+                });
+            }
+            return;
+        }
         let hidden_node = self
             .inline_edit
             .borrow()
@@ -2111,11 +2389,6 @@ impl ControllerInner {
             };
             let mut canvas = self.canvas.borrow_mut();
             canvas.set_viewport_size(logical_w, logical_h, scale);
-            let quality = if draft {
-                INTERACTION_RENDER_QUALITY
-            } else {
-                1.0
-            };
             canvas.render_with_quality(document, page, viewport, background, quality)
         };
         match frame_result {
@@ -2125,16 +2398,7 @@ impl ControllerInner {
                 state.set_canvas_ready(true);
                 *self.last_render_error.borrow_mut() = None;
             }
-            Err(error) => {
-                let error = error.to_string();
-                let message = self.trf("Could not render the canvas: {0}", &[&error]);
-                let mut last = self.last_render_error.borrow_mut();
-                if last.as_deref() != Some(message.as_str()) {
-                    *last = Some(message.clone());
-                    drop(last);
-                    self.show_error(message);
-                }
-            }
+            Err(error) => self.report_render_error(&error.to_string()),
         }
     }
 
@@ -2415,6 +2679,7 @@ impl ControllerInner {
                 }
                 Err(message) => {
                     let _cancelled_close = self.pending_close.replace(false);
+                    *self.pending_open_tab.borrow_mut() = None;
                     self.show_error(message);
                 }
             }
@@ -3089,6 +3354,10 @@ impl ControllerInner {
         device: &slint::wgpu_30::wgpu::Device,
         queue: &slint::wgpu_30::wgpu::Queue,
     ) {
+        if let Some(worker) = self.render_worker.borrow().as_ref() {
+            worker.set_gpu(device.clone(), queue.clone());
+            return;
+        }
         let installed = self.canvas.borrow_mut().install_gpu(device, queue);
         if let Err(error) = installed {
             let message = error.to_string();
@@ -5199,7 +5468,8 @@ impl AppController {
             .snapshot()
             .map_err(|error| slint::PlatformError::Other(error.user_message()))?;
         let persisted_editor = snapshot.editor.as_ref().map(|session| session.design_id);
-        let controller = Self::with_backend(Backend::Inline(Box::new(core)), false, workspace)?;
+        let controller =
+            Self::with_backend(Backend::Inline(Box::new(core)), false, workspace, false)?;
         controller.inner.apply_snapshot(snapshot);
         if let Some(design_id) = persisted_editor {
             controller.inner.load_inline_editor(design_id);
@@ -5212,13 +5482,14 @@ impl AppController {
         workspace: PathBuf,
     ) -> Result<Self, slint::PlatformError> {
         let worker = StoreWorker::spawn(data_dir);
-        Self::with_backend(Backend::Worker(worker), true, workspace)
+        Self::with_backend(Backend::Worker(worker), true, workspace, true)
     }
 
     fn with_backend(
         backend: Backend,
         loading: bool,
         workspace: PathBuf,
+        async_render: bool,
     ) -> Result<Self, slint::PlatformError> {
         let window = AppWindow::new()?;
         if loading {
@@ -5247,6 +5518,15 @@ impl AppController {
             inline_edit: RefCell::new(None),
             editor_ui_cache: RefCell::new(None),
             canvas: RefCell::new(CanvasEngine::new()),
+            render_worker: RefCell::new(if async_render {
+                RenderWorker::spawn().ok()
+            } else {
+                None
+            }),
+            render_generation: Cell::new(0),
+            render_doc_cache: RefCell::new(None),
+            adaptive_quality: Cell::new(1.0),
+            draft_from_load: Cell::new(false),
             canvas_size: Cell::new((DEFAULT_CANVAS_WIDTH, DEFAULT_CANVAS_HEIGHT)),
             pointer: RefCell::new(PointerState::default()),
             compound_undo: RefCell::new(Vec::new()),
@@ -5256,7 +5536,9 @@ impl AppController {
             ai: RefCell::new(AiState::default()),
             ai_workspace: workspace,
             last_render_error: RefCell::new(None),
+            open_tabs: RefCell::new(Vec::new()),
             pending_close: Cell::new(false),
+            pending_open_tab: RefCell::new(None),
             render_dirty: Cell::new(false),
             ui_sync_dirty: Cell::new(false),
             ai_sync_dirty: Cell::new(false),
@@ -5513,7 +5795,11 @@ fn register_rendering_notifier(window: &AppWindow, inner: &Rc<ControllerInner>) 
                     inner.on_gpu_ready(device, queue);
                 }
                 (slint::RenderingState::RenderingTeardown, _) => {
-                    inner.canvas.borrow_mut().clear_gpu();
+                    if let Some(worker) = inner.render_worker.borrow().as_ref() {
+                        worker.clear_gpu();
+                    } else {
+                        inner.canvas.borrow_mut().clear_gpu();
+                    }
                 }
                 _ => {}
             }
@@ -5685,6 +5971,28 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
         actions.on_close_editor(move || {
             if let Some(inner) = weak.upgrade() {
                 inner.close_editor();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_open_tab(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_design_id(&id) {
+                    Ok(id) => inner.open_tab(id),
+                    Err(error) => inner.show_error(error.user_message()),
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_close_tab(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                match parse_design_id(&id) {
+                    Ok(id) => inner.close_tab(id),
+                    Err(error) => inner.show_error(error.user_message()),
+                }
             }
         });
     }
@@ -5912,6 +6220,14 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                         path: PathBuf::from(trimmed),
                     });
                 }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_export_png(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.export_with_dialog("png");
             }
         });
     }

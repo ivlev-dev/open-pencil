@@ -37,6 +37,63 @@ pub struct CanvasFrame {
     pub backend: CanvasBackend,
 }
 
+/// Raw rendered pixels or texture that can cross from the render thread to the UI thread.
+pub enum RawCanvasData {
+    /// Premultiplied RGBA8 pixels in row-major order.
+    Cpu(Vec<u8>),
+    /// Shared wgpu texture imported into Slint on the UI thread.
+    #[cfg(feature = "wgpu")]
+    Gpu(slint::wgpu_30::wgpu::Texture),
+}
+
+/// A backend-neutral rendered canvas frame.
+pub struct RawCanvasFrame {
+    /// Pixel dimensions of the image.
+    pub width: u32,
+    /// Pixel dimensions of the image.
+    pub height: u32,
+    /// Backend that produced this frame.
+    pub backend: CanvasBackend,
+    /// Raw pixel buffer or texture handle.
+    pub data: RawCanvasData,
+}
+
+impl RawCanvasFrame {
+    /// Converts the raw frame into a Slint image on the UI thread.
+    pub fn into_slint_image(self) -> Result<Image, RenderError> {
+        match self.data {
+            RawCanvasData::Cpu(pixels) => {
+                let expected = usize::try_from(self.width)
+                    .ok()
+                    .and_then(|width| {
+                        usize::try_from(self.height)
+                            .ok()
+                            .and_then(|height| width.checked_mul(height))
+                    })
+                    .and_then(|count| count.checked_mul(4))
+                    .unwrap_or(0);
+                if expected == 0 || pixels.len() != expected {
+                    return Err(RenderError::InvalidImage {
+                        width: self.width,
+                        height: self.height,
+                        reason: "rendered pixel buffer has an unexpected length",
+                    });
+                }
+                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                    &pixels,
+                    self.width,
+                    self.height,
+                );
+                Ok(Image::from_rgba8(buffer))
+            }
+            #[cfg(feature = "wgpu")]
+            RawCanvasData::Gpu(texture) => Image::try_from(texture).map_err(|_| {
+                RenderError::GpuResource("could not import the rendered texture into Slint")
+            }),
+        }
+    }
+}
+
 /// CPU/GPU canvas renderer. Created on the UI thread; the GPU path is installed from Slint's
 /// rendering notifier once the shared device/queue are available.
 pub struct CanvasEngine {
@@ -58,7 +115,6 @@ struct GpuState {
 #[cfg(feature = "wgpu")]
 struct GpuTarget {
     surface: GpuSurface,
-    image: Image,
 }
 
 impl Default for CanvasEngine {
@@ -179,6 +235,28 @@ impl CanvasEngine {
         background: Color,
         quality: f32,
     ) -> Result<CanvasFrame, RenderError> {
+        let raw = self.render_raw(document, page, editor_viewport, background, quality)?;
+        let width = raw.width;
+        let height = raw.height;
+        let backend = raw.backend;
+        let image = raw.into_slint_image()?;
+        Ok(CanvasFrame {
+            image,
+            width,
+            height,
+            backend,
+        })
+    }
+
+    /// Renders a raw frame without converting it into a Slint image.
+    pub fn render_raw(
+        &mut self,
+        document: &Document,
+        page: NodeId,
+        editor_viewport: open_pencil_editor::Viewport,
+        background: Color,
+        quality: f32,
+    ) -> Result<RawCanvasFrame, RenderError> {
         let quality = if quality.is_finite() {
             quality.clamp(0.25, 1.0)
         } else {
@@ -207,11 +285,11 @@ impl CanvasEngine {
         }
 
         let raster = self.cpu.render_scene(&scene)?;
-        Ok(CanvasFrame {
-            image: image_from_raster(&raster),
+        Ok(RawCanvasFrame {
             width: raster.width(),
             height: raster.height(),
             backend: CanvasBackend::Cpu,
+            data: RawCanvasData::Cpu(raster.pixels().to_vec()),
         })
     }
 }
@@ -220,7 +298,7 @@ impl CanvasEngine {
 fn render_gpu(
     state: &mut GpuState,
     scene: &open_pencil_render::FrameScene,
-) -> Result<CanvasFrame, RenderError> {
+) -> Result<RawCanvasFrame, RenderError> {
     let (width, height) = scene.pixel_size()?;
     let index = match state
         .targets
@@ -230,23 +308,20 @@ fn render_gpu(
         Some(index) => index,
         None => {
             let surface = GpuSurface::new(state.renderer.device(), width, height)?;
-            let image = Image::try_from(surface.clone_texture()).map_err(|_| {
-                RenderError::GpuResource("could not import the rendered texture into Slint")
-            })?;
             if state.targets.len() >= 3 {
                 state.targets.remove(0);
             }
-            state.targets.push(GpuTarget { surface, image });
+            state.targets.push(GpuTarget { surface });
             state.targets.len() - 1
         }
     };
     let target = &state.targets[index];
     state.renderer.render_to_surface(scene, &target.surface)?;
-    Ok(CanvasFrame {
-        image: target.image.clone(),
+    Ok(RawCanvasFrame {
         width,
         height,
         backend: CanvasBackend::Gpu,
+        data: RawCanvasData::Gpu(target.surface.clone_texture()),
     })
 }
 
