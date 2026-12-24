@@ -38,6 +38,9 @@ ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono through i-slint-core 1.19.1, no newer Slint release" },
   { id = "RUSTSEC-2026-0441", reason = "pin-utils through spin_on in Slint's slint-build/slint-macros 1.19.1" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser through winit's sctk-adwaita on Slint's winit backend" },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant, through zbus on Slint's winit backend" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names, through zbus on Slint's winit backend" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive, through zbus on Slint's winit backend" },
 ]
 
 # The desktop dependency tree holds several versions of many crates, which the app cannot choose.
