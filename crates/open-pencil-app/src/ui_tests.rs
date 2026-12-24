@@ -1533,6 +1533,56 @@ fn tab_bar_plus_creates_and_opens_design() {
 }
 
 #[test]
+fn tab_bar_plus_pointer_click_opens_new_design_in_worker_mode() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::with_data_dir(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    window.show().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.poll_backend();
+        if app.snapshot().is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker did not load in time");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let state = window.global::<AppState>();
+    let app_window = window.window();
+    let position = slint::LogicalPosition::new(59.0, 17.0);
+    app_window.dispatch_event(WindowEvent::PointerMoved { position });
+    app_window.dispatch_event(WindowEvent::PointerPressed {
+        position,
+        button: PointerEventButton::Left,
+    });
+    app_window.dispatch_event(WindowEvent::PointerReleased {
+        position,
+        button: PointerEventButton::Left,
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        app.poll_backend();
+        if state.get_editor_open() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "plus click did not open a new design"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(state.get_designs().row_count(), 1);
+    assert_eq!(
+        state.get_designs().row_data(0).unwrap().name.as_str(),
+        "Untitled design"
+    );
+}
+
+#[test]
 fn layer_rows_toggle_children_visibility() {
     init_no_event_loop();
     let dir = tempfile::tempdir().unwrap();
@@ -1590,6 +1640,7 @@ fn design_system_panel_collects_and_edits_document_assets() {
     actions.invoke_set_tool(9);
     actions.invoke_canvas_pressed(40.0, 140.0, 0);
     actions.invoke_canvas_released(40.0, 140.0, 0);
+    actions.invoke_set_design_system_open(true);
     assert!(
         state
             .get_design_colors()

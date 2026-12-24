@@ -1328,7 +1328,10 @@ export component EditorView inherits Rectangle {
                     PropertiesTabs {
                         tabs: root.right-tabs;
                         current: root.right-tab;
-                        selected(index) => { root.right-tab = index; }
+                        selected(index) => {
+                            root.right-tab = index;
+                            AppActions.set-design-system-open(index == 5);
+                        }
 
                         ZoomDropdown {
                             zoom-label: AppState.editor-zoom-label;
@@ -2015,7 +2018,10 @@ export component EditorView inherits Rectangle {
                     }
                     if root.right-tab == 3 : AiPanel {
                         vertical-stretch: 1;
-                        closed => { root.right-tab = 0; }
+                        closed => {
+                            root.right-tab = 0;
+                            AppActions.set-design-system-open(false);
+                        }
                     }
                     if root.right-tab == 4 : PanelPane {
                         vertical-stretch: 1;

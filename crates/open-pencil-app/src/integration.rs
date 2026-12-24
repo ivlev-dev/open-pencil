@@ -11,6 +11,33 @@ use open_pencil_protocol::{
 pub const HEADLESS_ENV: &str = "OPEN_PENCIL_HEADLESS";
 /// Deep link scheme handled by the application.
 pub const DEEP_LINK_SCHEME: &str = "open-pencil://";
+/// File extensions accepted by the open dialog, including PSD/PSB and other supported formats.
+pub const OPEN_DOCUMENT_EXTENSIONS: &[&str] = &[
+    "fig",
+    "jam",
+    "deck",
+    "pen",
+    "sketch",
+    "drawio",
+    "dio",
+    "mmd",
+    "mermaid",
+    "svg",
+    "psd",
+    "psb",
+    "pdf",
+    "pptx",
+    "lottie",
+    "json",
+    "html",
+    "htm",
+    "jsx",
+    "tsx",
+    "md",
+    "markdown",
+    "design-tokens",
+    "png",
+];
 
 /// Whether native desktop dialogs can be shown in this environment.
 #[must_use]
@@ -40,12 +67,7 @@ pub fn pick_open_document() -> Option<PathBuf> {
         return None;
     }
     rfd::FileDialog::new()
-        .add_filter(
-            "OpenPencil designs",
-            &[
-                "fig", "jam", "deck", "pen", "sketch", "drawio", "dio", "svg", "html", "jsx", "png",
-            ],
-        )
+        .add_filter("OpenPencil designs", OPEN_DOCUMENT_EXTENSIONS)
         .pick_file()
 }
 
@@ -240,6 +262,18 @@ mod tests {
             targets,
             vec![PathBuf::from("design.fig"), PathBuf::from("/tmp/a.fig")]
         );
+    }
+
+    #[test]
+    fn open_dialog_accepts_psd_and_other_supported_formats() {
+        for extension in [
+            "fig", "jam", "deck", "pen", "sketch", "svg", "psd", "psb", "pdf", "pptx",
+        ] {
+            assert!(
+                OPEN_DOCUMENT_EXTENSIONS.contains(&extension),
+                "missing open-dialog filter for {extension}"
+            );
+        }
     }
 
     #[test]

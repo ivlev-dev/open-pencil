@@ -34,7 +34,7 @@ open-pencil-render.workspace = true
 open-pencil-store.workspace = true
 open-pencil-text.workspace = true
 open-pencil-tools.workspace = true
-rfd = { version = "=0.17.2", default-features = false, features = ["gtk3"] }
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
 serde.workspace = true
 serde_json.workspace = true
 slint.workspace = true

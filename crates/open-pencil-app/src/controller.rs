@@ -77,6 +77,10 @@ const EVENT_PUMP_INTERVAL: Duration = Duration::from_millis(16);
 const DEFERRED_REFRESH_INTERVAL: Duration = Duration::from_millis(66);
 /// Minimum interval between streaming transcript model updates while the AI is busy.
 const AI_STREAM_SYNC_INTERVAL: Duration = Duration::from_millis(33);
+/// Quality scale for canvas frames rendered while dragging, panning, or zooming.
+const INTERACTION_RENDER_QUALITY: f32 = 0.55;
+/// Delay after the last viewport interaction before a full-quality frame is rendered.
+const INTERACTION_SETTLE_INTERVAL: Duration = Duration::from_millis(160);
 /// Zoom multiplier for the toolbar zoom buttons.
 const ZOOM_STEP: f32 = 1.2;
 /// Screen-space movement below which a press/release counts as a click, not a drag.
@@ -682,6 +686,8 @@ struct ControllerInner {
     render_dirty: Cell<bool>,
     ui_sync_dirty: Cell<bool>,
     ai_sync_dirty: Cell<bool>,
+    interaction_until: Cell<Option<Instant>>,
+    needs_final_render: Cell<bool>,
     last_deferred_refresh: RefCell<Option<Instant>>,
     last_ai_sync: RefCell<Option<Instant>>,
     design_system_key: RefCell<Option<(DesignId, u64, Locale, String)>>,
@@ -818,6 +824,21 @@ impl ControllerInner {
         }
         self.pump_ai_events();
         self.flush_deferred_editor_ui();
+        if self.needs_final_render.get() && !self.interaction_in_progress() {
+            self.interaction_until.set(None);
+            self.render_canvas();
+        }
+    }
+
+    fn mark_interaction(&self) {
+        self.interaction_until
+            .set(Some(Instant::now() + INTERACTION_SETTLE_INTERVAL));
+    }
+
+    fn interaction_in_progress(&self) -> bool {
+        self.interaction_until
+            .get()
+            .is_some_and(|until| Instant::now() < until)
     }
 
     fn flush_deferred_editor_ui(&self) {
@@ -840,7 +861,11 @@ impl ControllerInner {
             self.sync_editor_ui();
         }
         if render {
-            self.render_canvas();
+            let draft = self.interaction_in_progress();
+            if draft {
+                self.needs_final_render.set(true);
+            }
+            self.render_canvas_with_quality(draft);
         }
         *self.last_deferred_refresh.borrow_mut() = Some(Instant::now());
     }
@@ -1103,6 +1128,7 @@ impl ControllerInner {
                 *self.pointer.borrow_mut() = PointerState::default();
                 self.tool_undo.borrow_mut().clear();
                 self.tool_redo.borrow_mut().clear();
+                state.set_design_system_open(false);
                 state.set_editor_open(false);
                 state.set_editor_design_id(SharedString::new());
                 state.set_editor_design_name(SharedString::new());
@@ -1163,9 +1189,13 @@ impl ControllerInner {
                     let layers_changed = !same_design_page
                         || selection_changed
                         || tree_changed
-                        || (revision_changed && !layers_match(active, &cached.layers));
+                        || (!pointer_active
+                            && revision_changed
+                            && !layers_match(active, &cached.layers));
                     let pages_changed = !same_design_page
-                        || (revision_changed && !pages_match(active, &cached.pages));
+                        || (!pointer_active
+                            && revision_changed
+                            && !pages_match(active, &cached.pages));
                     let selection_ui_changed = cached.key != key || pointer_active;
                     (layers_changed, pages_changed, selection_ui_changed)
                 }
@@ -1397,7 +1427,9 @@ impl ControllerInner {
             state.set_selection_overlay_active(false);
             state.set_selection_overlay_rotation(0.0);
         }
-        self.sync_design_system_ui(false);
+        if state.get_design_system_open() && !pointer_active {
+            self.sync_design_system_ui(false);
+        }
         self.sync_command_palette(false);
     }
 
@@ -1797,8 +1829,12 @@ impl ControllerInner {
         };
         let state = window.global::<AppState>();
         if !state.get_command_palette_open() {
-            state.set_command_palette_commands(ModelRc::new(VecModel::from(Vec::new())));
-            state.set_command_palette_selected(0);
+            if state.get_command_palette_commands().row_count() != 0 {
+                state.set_command_palette_commands(ModelRc::new(VecModel::from(Vec::new())));
+            }
+            if state.get_command_palette_selected() != 0 {
+                state.set_command_palette_selected(0);
+            }
             return;
         }
         let editor_open = state.get_editor_open();
@@ -2033,7 +2069,14 @@ impl ControllerInner {
     }
 
     fn render_canvas(&self) {
+        self.render_canvas_with_quality(false);
+    }
+
+    fn render_canvas_with_quality(&self, draft: bool) {
         self.render_dirty.set(false);
+        if !draft {
+            self.needs_final_render.set(false);
+        }
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -2068,7 +2111,12 @@ impl ControllerInner {
             };
             let mut canvas = self.canvas.borrow_mut();
             canvas.set_viewport_size(logical_w, logical_h, scale);
-            canvas.render(document, page, viewport, background)
+            let quality = if draft {
+                INTERACTION_RENDER_QUALITY
+            } else {
+                1.0
+            };
+            canvas.render_with_quality(document, page, viewport, background, quality)
         };
         match frame_result {
             Ok(frame) => {
@@ -2533,7 +2581,6 @@ impl ControllerInner {
         let mode = self.pointer.borrow().mode;
         let mut error = None;
         let mut changed = false;
-        let mut render = false;
         let mut deferred = false;
         match mode {
             DragMode::None => {
@@ -2562,6 +2609,9 @@ impl ControllerInner {
                 }
                 changed = dx != 0.0 || dy != 0.0;
                 deferred = changed;
+                if changed {
+                    self.mark_interaction();
+                }
             }
             DragMode::MoveSelection { last_world } => {
                 let mut editor = self.editor.borrow_mut();
@@ -2578,7 +2628,8 @@ impl ControllerInner {
                             hover_cursor: -1,
                         };
                         changed = true;
-                        render = true;
+                        deferred = true;
+                        self.mark_interaction();
                     }
                 }
             }
@@ -2698,9 +2749,6 @@ impl ControllerInner {
             self.render_dirty.set(true);
         } else if changed {
             self.sync_editor_ui();
-            if render {
-                self.render_canvas();
-            }
         }
     }
 
@@ -2808,10 +2856,16 @@ impl ControllerInner {
         if let Some(message) = error {
             self.show_error(message);
         }
+        let viewport_interaction =
+            matches!(mode, DragMode::Pan { .. } | DragMode::MoveSelection { .. });
+        let finalize = viewport_interaction && self.needs_final_render.get();
+        if viewport_interaction {
+            self.interaction_until.set(None);
+        }
         if !matches!(mode, DragMode::None) || changed {
             self.sync_editor_ui();
         }
-        if changed {
+        if changed || finalize {
             self.render_canvas();
         }
     }
@@ -2996,6 +3050,7 @@ impl ControllerInner {
             if let Some(message) = error {
                 self.show_error(message);
             } else {
+                self.mark_interaction();
                 self.ui_sync_dirty.set(true);
                 self.render_dirty.set(true);
             }
@@ -3022,6 +3077,7 @@ impl ControllerInner {
         if let Some(message) = error {
             self.show_error(message);
         } else {
+            self.mark_interaction();
             self.ui_sync_dirty.set(true);
             self.render_dirty.set(true);
         }
@@ -5204,6 +5260,8 @@ impl AppController {
             render_dirty: Cell::new(false),
             ui_sync_dirty: Cell::new(false),
             ai_sync_dirty: Cell::new(false),
+            interaction_until: Cell::new(None),
+            needs_final_render: Cell::new(false),
             last_deferred_refresh: RefCell::new(None),
             last_ai_sync: RefCell::new(None),
             design_system_key: RefCell::new(None),
@@ -5684,7 +5742,7 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                 let trimmed = path.trim();
                 if trimmed.is_empty() {
                     inner.show_error(inner.tr(
-                        "Enter the path of a .fig, .jam, .deck, .svg, or .psd file to import.",
+                        "Enter the path of a design file (.fig, .jam, .deck, .pen, .sketch, .svg, .psd, .psb).",
                     ));
                 } else {
                     inner.dispatch(Command::ImportDesign {
@@ -5846,9 +5904,9 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
             if let Some(inner) = weak.upgrade() {
                 let trimmed = path.trim();
                 if trimmed.is_empty() {
-                    inner.show_error(
-                        inner.tr("Enter the path of a .fig, .jam, or .deck file to import."),
-                    );
+                    inner.show_error(inner.tr(
+                        "Enter the path of a design file (.fig, .jam, .deck, .pen, .sketch, .svg, .psd, .psb).",
+                    ));
                 } else {
                     inner.dispatch(Command::OpenDocument {
                         path: PathBuf::from(trimmed),
@@ -6885,6 +6943,20 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     if let Some(id) = chosen {
                         *inner.active_variable_collection.borrow_mut() = Some(id);
                     }
+                    inner.refresh_design_system_ui();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_design_system_open(move |open| {
+            if let Some(inner) = weak.upgrade()
+                && let Some(window) = inner.window.upgrade()
+            {
+                let state = window.global::<AppState>();
+                state.set_design_system_open(open);
+                if open {
                     inner.refresh_design_system_ui();
                 }
             }

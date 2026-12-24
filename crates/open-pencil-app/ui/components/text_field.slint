@@ -78,18 +78,13 @@ export component TextField inherits Rectangle {
         root.edited(value);
     }
     border-radius: root.corner;
-    background: root.panel-field
-        ? (input.has-focus || (root.enabled && hover-area.has-hover) ? Theme.color-panel-field-hover : Theme.color-panel-field)
-        : Theme.color-input;
-    border-width: 1px;
+    background: input.has-focus || (root.enabled && hover-area.has-hover)
+        ? Theme.color-panel-field-hover
+        : Theme.color-panel-field;
+    border-width: root.error || input.has-focus ? 1px : 0px;
     border-color: root.error
         ? Theme.color-error
-        : input.has-focus
-            ? Theme.color-panel-focus
-            : root.panel-field
-                ? transparent
-                : (!root.enabled ? Theme.color-border
-                    : hover-area.has-hover ? Theme.color-muted.with-alpha(0.6) : Theme.color-border);
+        : input.has-focus ? Theme.color-panel-focus : transparent;
     opacity: root.enabled ? 1.0 : 0.6;
     animate background { duration: Theme.motion-colors; }
     animate border-color { duration: Theme.motion-colors; }

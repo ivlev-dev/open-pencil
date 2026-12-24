@@ -67,6 +67,7 @@ export global AppState {
     // --- Preferences and environment ---
     in property <ThemePreference> theme-mode: ThemePreference.system;
     in property <ThemeSeed> theme-seed: ThemeSeed.violet;
+    in-out property <bool> design-system-open: false;
     in property <string> locale: "en";
     in property <[LocaleItem]> locales;
     in property <bool> loading: false;
@@ -508,6 +509,7 @@ export global AppActions {
     callback delete-variable(id: string);
     callback set-variable-value(id: string, value: string);
     callback apply-variable(id: string);
+    callback set-design-system-open(open: bool);
     callback set-variable-alias(id: string, target: string);
     callback export-tokens(format: string, path: string);
     callback import-tokens(path: string);

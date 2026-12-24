@@ -162,6 +162,9 @@ export component AppTabBar inherits Rectangle {
             width: 38px;
             height: 35px;
             background: transparent;
+            accessible-role: AccessibleRole.button;
+            accessible-label: I18n.t("New tab");
+            accessible-action-default => { AppActions.new-design-tab(); }
 
             Rectangle {
                 x: 7px;
@@ -169,10 +172,7 @@ export component AppTabBar inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 border-radius: Theme.radius-sm;
-                background: plus-ta.has-hover ? Theme.color-hover : transparent;
-                accessible-role: AccessibleRole.button;
-                accessible-label: I18n.t("New tab");
-                accessible-action-default => { AppActions.new-design-tab(); }
+                background: plus-ta.has-hover || plus-ta.pressed ? Theme.color-hover : transparent;
                 animate background { duration: Theme.motion-colors; }
 
                 Icon {
@@ -182,11 +182,11 @@ export component AppTabBar inherits Rectangle {
                     icon-size: Theme.icon-md;
                     colorize: plus-ta.has-hover ? Theme.color-surface : Theme.color-muted;
                 }
+            }
 
-                plus-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { AppActions.new-design-tab(); }
-                }
+            plus-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppActions.new-design-tab(); }
             }
         }
 

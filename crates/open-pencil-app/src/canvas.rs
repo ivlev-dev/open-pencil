@@ -51,7 +51,7 @@ pub struct CanvasEngine {
 #[cfg(feature = "wgpu")]
 struct GpuState {
     renderer: GpuRenderer,
-    target: Option<GpuTarget>,
+    targets: Vec<GpuTarget>,
     failed: bool,
 }
 
@@ -124,7 +124,7 @@ impl CanvasEngine {
             Ok(renderer) => {
                 self.gpu = Some(GpuState {
                     renderer,
-                    target: None,
+                    targets: Vec::new(),
                     failed: false,
                 });
                 Ok(())
@@ -164,11 +164,31 @@ impl CanvasEngine {
         editor_viewport: open_pencil_editor::Viewport,
         background: Color,
     ) -> Result<CanvasFrame, RenderError> {
+        self.render_with_quality(document, page, editor_viewport, background, 1.0)
+    }
+
+    /// Builds and renders the current page at a quality scale for interactive frames.
+    ///
+    /// A scale below `1.0` renders fewer pixels for smooth pan, zoom, and drag feedback; the
+    /// caller schedules a full-quality frame once interaction stops.
+    pub fn render_with_quality(
+        &mut self,
+        document: &Document,
+        page: NodeId,
+        editor_viewport: open_pencil_editor::Viewport,
+        background: Color,
+        quality: f32,
+    ) -> Result<CanvasFrame, RenderError> {
+        let quality = if quality.is_finite() {
+            quality.clamp(0.25, 1.0)
+        } else {
+            1.0
+        };
         let viewport = editor_render_viewport(
             editor_viewport,
             self.logical_width,
             self.logical_height,
-            self.pixel_scale,
+            self.pixel_scale * quality,
         );
         let scene = self.cpu.build_scene(document, page, viewport, background)?;
 
@@ -181,7 +201,7 @@ impl CanvasEngine {
                 Ok(frame) => return Ok(frame),
                 Err(_error) => {
                     state.failed = true;
-                    state.target = None;
+                    state.targets.clear();
                 }
             }
         }
@@ -202,24 +222,25 @@ fn render_gpu(
     scene: &open_pencil_render::FrameScene,
 ) -> Result<CanvasFrame, RenderError> {
     let (width, height) = scene.pixel_size()?;
-    let needs_target = state
-        .target
-        .as_ref()
-        .is_none_or(|target| target.surface.size() != (width, height));
-    if needs_target {
-        let surface = GpuSurface::new(state.renderer.device(), width, height)?;
-        let image = Image::try_from(surface.clone_texture()).map_err(|_| {
-            RenderError::GpuResource("could not import the rendered texture into Slint")
-        })?;
-        state.target = Some(GpuTarget { surface, image });
-    }
-    let Some(target) = state.target.as_ref() else {
-        return Err(RenderError::InvalidImage {
-            width,
-            height,
-            reason: "GPU surface is unavailable",
-        });
+    let index = match state
+        .targets
+        .iter()
+        .position(|target| target.surface.size() == (width, height))
+    {
+        Some(index) => index,
+        None => {
+            let surface = GpuSurface::new(state.renderer.device(), width, height)?;
+            let image = Image::try_from(surface.clone_texture()).map_err(|_| {
+                RenderError::GpuResource("could not import the rendered texture into Slint")
+            })?;
+            if state.targets.len() >= 3 {
+                state.targets.remove(0);
+            }
+            state.targets.push(GpuTarget { surface, image });
+            state.targets.len() - 1
+        }
     };
+    let target = &state.targets[index];
     state.renderer.render_to_surface(scene, &target.surface)?;
     Ok(CanvasFrame {
         image: target.image.clone(),
