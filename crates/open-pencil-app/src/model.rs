@@ -41,6 +41,51 @@ impl ThemeMode {
     }
 }
 
+/// Material You accent seed persisted in catalog settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeSeed {
+    /// Baseline Material 3 violet scheme.
+    #[default]
+    Violet,
+    /// Blue tonal scheme.
+    Blue,
+    /// Green tonal scheme.
+    Green,
+    /// Amber tonal scheme.
+    Amber,
+    /// Rose tonal scheme.
+    Rose,
+    /// Teal tonal scheme.
+    Teal,
+}
+
+impl ThemeSeed {
+    /// Stable string stored under [`crate::core::SETTING_THEME_SEED`].
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Violet => "violet",
+            Self::Blue => "blue",
+            Self::Green => "green",
+            Self::Amber => "amber",
+            Self::Rose => "rose",
+            Self::Teal => "teal",
+        }
+    }
+
+    /// Parses a persisted accent seed, returning `None` for unknown strings.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "violet" => Some(Self::Violet),
+            "blue" => Some(Self::Blue),
+            "green" => Some(Self::Green),
+            "amber" => Some(Self::Amber),
+            "rose" => Some(Self::Rose),
+            "teal" => Some(Self::Teal),
+            _ => None,
+        }
+    }
+}
+
 /// Document kind filter shown in the library toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DesignFilter {
@@ -147,6 +192,8 @@ pub struct LibrarySnapshot {
     pub sort_label: &'static str,
     /// Persisted theme preference.
     pub theme: ThemeMode,
+    /// Persisted Material You accent seed.
+    pub theme_seed: ThemeSeed,
     /// Persisted interface locale.
     pub locale: Locale,
     /// Open editor session, if any.
@@ -363,6 +410,22 @@ mod tests {
         }
         assert_eq!(ThemeMode::parse("sepia"), None);
         assert_eq!(ThemeMode::default(), ThemeMode::System);
+    }
+
+    #[test]
+    fn theme_seed_round_trips() {
+        for seed in [
+            ThemeSeed::Violet,
+            ThemeSeed::Blue,
+            ThemeSeed::Green,
+            ThemeSeed::Amber,
+            ThemeSeed::Rose,
+            ThemeSeed::Teal,
+        ] {
+            assert_eq!(ThemeSeed::parse(seed.as_str()), Some(seed));
+        }
+        assert_eq!(ThemeSeed::parse("neon"), None);
+        assert_eq!(ThemeSeed::default(), ThemeSeed::Violet);
     }
 
     #[test]

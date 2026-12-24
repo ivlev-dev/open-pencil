@@ -15,8 +15,8 @@ InstallDirRegKey HKCU "Software\OpenPencil" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
-!define MUI_ICON "desktop\icons\icon.ico"
-!define MUI_UNICON "desktop\icons\icon.ico"
+!define MUI_ICON "packaging\icons\icon.ico"
+!define MUI_UNICON "packaging\icons\icon.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -29,7 +29,7 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "target\release\open-pencil-desktop.exe"
   File "target\release\open-pencil.exe"
-  File "desktop\icons\icon.ico"
+  File "packaging\icons\icon.ico"
   File "LICENSE"
   WriteRegStr HKCU "Software\OpenPencil" "InstallDir" "$INSTDIR"
   WriteUninstaller "$INSTDIR\uninstall.exe"

@@ -32,4 +32,4 @@ pub use consent::{
 };
 pub use error::McpError;
 pub use http::McpHttpServer;
-pub use server::{CancellationHandle, McpServer, NotificationCallback};
+pub use server::{CancellationHandle, McpServer, NotificationCallback, ToolExecutor};

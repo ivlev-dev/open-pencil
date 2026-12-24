@@ -25,6 +25,7 @@ use crate::scene::{
     ClipPolygon, DrawOp, FillRule, FrameScene, GroupDraw, IMAGE_PLACEHOLDER_COLOR, MaskDraw,
     PaintSpec, PathSegment, Shape, ShapeDraw, StrokeStyle, TextDraw, TextRun,
 };
+use crate::simd;
 
 const CUBIC_KAPPA: f32 = 0.552_284_8;
 const MAX_POLYGON_SIDES: u32 = 1024;
@@ -238,18 +239,7 @@ fn render_scene_with_caches(
 
 fn demultiply_pixmap(pixmap: &sk::Pixmap) -> Vec<u8> {
     let mut pixels = vec![0_u8; pixmap.data().len()];
-    for (target, pixel) in pixels
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(pixmap.pixels())
-    {
-        let color = pixel.demultiply();
-        target[0] = color.red();
-        target[1] = color.green();
-        target[2] = color.blue();
-        target[3] = color.alpha();
-    }
+    simd::demultiply(pixmap.data(), &mut pixels);
     pixels
 }
 
@@ -488,21 +478,10 @@ fn mask_from_pixmap(pixmap: &sk::Pixmap, mask_type: MaskType) -> Option<sk::Mask
     let width = pixmap.width();
     let height = pixmap.height();
     let pixels = pixmap.data();
-    let mut data = Vec::with_capacity(pixels.len() / 4);
+    let mut data = vec![0_u8; pixels.len() / 4];
     match mask_type {
-        MaskType::Alpha | MaskType::Vector => {
-            data.extend(pixels.as_chunks::<4>().0.iter().map(|pixel| pixel[3]));
-        }
-        MaskType::Luminance => {
-            data.extend(pixels.as_chunks::<4>().0.iter().map(|pixel| {
-                let luma = (u32::from(pixel[0]) * 2126
-                    + u32::from(pixel[1]) * 7152
-                    + u32::from(pixel[2]) * 722)
-                    / 10_000;
-                let alpha = u32::from(pixel[3]);
-                u8::try_from(luma * alpha / 255).unwrap_or(255)
-            }));
-        }
+        MaskType::Alpha | MaskType::Vector => simd::extract_alpha(pixels, &mut data),
+        MaskType::Luminance => simd::luminance_mask(pixels, &mut data),
     }
     sk::Mask::from_vec(data, sk::IntSize::from_wh(width, height)?)
 }
@@ -1029,32 +1008,17 @@ fn apply_image_adjustments(base: &sk::Pixmap, adjustments: ImageAdjustments) -> 
     let m21 = 0.715 - 0.715 * cos + 0.715 * sin;
     let m22 = 0.072 + 0.928 * cos + 0.072 * sin;
     let mut output = sk::Pixmap::new(base.width(), base.height())?;
-    for (target, source) in output.pixels_mut().iter_mut().zip(base.pixels().iter()) {
-        let straight = source.demultiply();
-        let alpha = straight.alpha();
-        let mut red = f32::from(straight.red()) / 255.0 + brightness;
-        let mut green = f32::from(straight.green()) / 255.0 + brightness;
-        let mut blue = f32::from(straight.blue()) / 255.0 + brightness;
-        let contrast_factor = 1.0 + contrast;
-        red = (red - 0.5) * contrast_factor + 0.5;
-        green = (green - 0.5) * contrast_factor + 0.5;
-        blue = (blue - 0.5) * contrast_factor + 0.5;
-        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-        let saturation_factor = 1.0 + saturation;
-        red = luma + (red - luma) * saturation_factor;
-        green = luma + (green - luma) * saturation_factor;
-        blue = luma + (blue - luma) * saturation_factor;
-        let rotated_red = red * m00 + green * m01 + blue * m02;
-        let rotated_green = red * m10 + green * m11 + blue * m12;
-        let rotated_blue = red * m20 + green * m21 + blue * m22;
-        *target = sk::ColorU8::from_rgba(
-            unit_channel(rotated_red),
-            unit_channel(rotated_green),
-            unit_channel(rotated_blue),
-            alpha,
-        )
-        .premultiply();
-    }
+    let mut straight = vec![0_u8; base.data().len()];
+    simd::demultiply(base.data(), &mut straight);
+    let mut adjusted = vec![0_u8; base.data().len()];
+    let transform = simd::ColorTransform {
+        brightness,
+        contrast_factor: 1.0 + contrast,
+        saturation_factor: 1.0 + saturation,
+        matrix: [m00, m01, m02, m10, m11, m12, m20, m21, m22],
+    };
+    simd::adjust_straight(&straight, &mut adjusted, &transform);
+    simd::premultiply(&adjusted, output.data_mut());
     Some(output)
 }
 
@@ -1774,18 +1738,7 @@ fn skia_fill_rule(rule: FillRule) -> sk::FillRule {
 fn premultiply_image(image: &RgbaImage) -> Option<sk::Pixmap> {
     let size = sk::IntSize::from_wh(image.width(), image.height())?;
     let mut pixels = vec![0_u8; image.pixels().len()];
-    for (target, chunk) in pixels
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(image.pixels().as_chunks::<4>().0)
-    {
-        let color = sk::ColorU8::from_rgba(chunk[0], chunk[1], chunk[2], chunk[3]).premultiply();
-        target[0] = color.red();
-        target[1] = color.green();
-        target[2] = color.blue();
-        target[3] = color.alpha();
-    }
+    simd::premultiply(image.pixels(), &mut pixels);
     sk::Pixmap::from_vec(pixels, size)
 }
 

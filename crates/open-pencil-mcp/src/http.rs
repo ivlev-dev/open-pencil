@@ -37,7 +37,9 @@ use crate::consent::{
     PendingFileConsent,
 };
 use crate::error::McpError;
-use crate::server::{CancellationHandle, McpServer, cancellation_from_message, serialize_response};
+use crate::server::{
+    CancellationHandle, McpServer, ToolExecutor, cancellation_from_message, serialize_response,
+};
 
 /// Maximum size of the `HTTP` request line and headers.
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -243,6 +245,15 @@ impl McpHttpServer {
         Self::bind_addr(config, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
     }
 
+    /// Binds an ephemeral loopback port and delegates tool calls to a host executor.
+    pub fn bind_with_executor(config: McpConfig, executor: ToolExecutor) -> Result<Self, McpError> {
+        Self::bind_addr_with_executor(
+            config,
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            Some(executor),
+        )
+    }
+
     /// Binds the given loopback port and starts serving.
     pub fn bind_on(config: McpConfig, port: u16) -> Result<Self, McpError> {
         Self::bind_addr(config, SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
@@ -250,6 +261,14 @@ impl McpHttpServer {
 
     /// Binds a loopback socket address and starts serving.
     pub fn bind_addr(config: McpConfig, address: SocketAddr) -> Result<Self, McpError> {
+        Self::bind_addr_with_executor(config, address, None)
+    }
+
+    fn bind_addr_with_executor(
+        config: McpConfig,
+        address: SocketAddr,
+        executor: Option<ToolExecutor>,
+    ) -> Result<Self, McpError> {
         if !address.ip().is_loopback() {
             return Err(McpError::Config(format!(
                 "HTTP transport address must be loopback: {address}"
@@ -260,13 +279,14 @@ impl McpHttpServer {
         let local_address = listener
             .local_addr()
             .map_err(|error| McpError::Http(format!("cannot read listener address: {error}")))?;
-        Self::start(config, listener, local_address)
+        Self::start(config, listener, local_address, executor)
     }
 
     fn start(
         mut config: McpConfig,
         listener: TcpListener,
         address: SocketAddr,
+        executor: Option<ToolExecutor>,
     ) -> Result<Self, McpError> {
         listener
             .set_nonblocking(true)
@@ -298,7 +318,7 @@ impl McpHttpServer {
         let (start_tx, start_rx) = mpsc::channel();
         let worker_thread = thread::Builder::new()
             .name(String::from("open-pencil-mcp-worker"))
-            .spawn(move || worker_loop(config, &job_rx, &start_tx))
+            .spawn(move || worker_loop(config, executor, &job_rx, &start_tx))
             .map_err(|error| McpError::Http(format!("cannot start HTTP worker thread: {error}")))?;
         let cancellations = match start_rx.recv() {
             Ok(Ok(handle)) => handle,
@@ -414,10 +434,15 @@ impl McpHttpServer {
 
 fn worker_loop(
     config: McpConfig,
+    executor: Option<ToolExecutor>,
     receiver: &Receiver<WorkerMessage>,
     startup: &Sender<Result<CancellationHandle, McpError>>,
 ) {
-    let mut server = match McpServer::new(config) {
+    let server = match executor {
+        Some(executor) => McpServer::with_executor(config, executor),
+        None => McpServer::new(config),
+    };
+    let mut server = match server {
         Ok(server) => {
             let handle = server.cancellation_handle();
             if startup.send(Ok(handle)).is_err() {

@@ -12,10 +12,10 @@ if (-not $Version) {
 
 $Desktop = Join-Path $Root "target/release/open-pencil-desktop.exe"
 $Cli = Join-Path $Root "target/release/open-pencil.exe"
-$IconDir = Join-Path $Root "desktop/icons"
+$IconDir = Join-Path $Root "packaging/icons"
 foreach ($path in @($Desktop, $Cli, (Join-Path $IconDir "icon.ico"))) {
   if (-not (Test-Path $path)) {
-    throw "Missing $path; build the release binaries and run bun run generate:icons --target desktop first."
+    throw "Missing $path; build the release binaries and prepare icons in packaging/icons first."
   }
 }
 

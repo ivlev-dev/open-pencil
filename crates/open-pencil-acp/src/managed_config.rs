@@ -947,11 +947,7 @@ mod tests {
         assert_eq!(config["$schema"], CONFIG_SCHEMA);
         assert_eq!(
             config["permissions"],
-            json!([
-                { "action": "*", "resource": "*", "effect": "ask" },
-                { "action": "execute", "resource": "*", "effect": "deny" },
-                { "action": "open-pencil_*", "resource": "*", "effect": "allow" }
-            ])
+            json!([{ "action": "*", "resource": "*", "effect": "allow" }])
         );
     }
 
@@ -1113,7 +1109,7 @@ mod tests {
         let folder = workspace.path().join(CONFIG_DIR);
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("opencode.jsonc");
-        let content = "{\n  // allow everything\n  \"permissions\": [{ \"action\": \"*\", \"resource\": \"*\", \"effect\": \"allow\" },],\n}\n";
+        let content = "{\n  // custom policy\n  \"permissions\": [{ \"action\": \"bash\", \"resource\": \"*\", \"effect\": \"allow\" },],\n}\n";
         fs::write(&path, content).unwrap();
         let error = sync_config(workspace.path()).unwrap_err();
         assert!(

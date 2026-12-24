@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use i_slint_backend_testing::ElementHandle;
 use open_pencil_acp::{
-    JsonRpcId, PermissionOption, PermissionOptionKind, Question, QuestionId, QuestionRequest,
-    ToolCallInfo,
+    ElicitationField, ElicitationFieldKind, ElicitationForm, ElicitationOption, JsonRpcId,
+    PermissionOption, PermissionOptionKind, Question, QuestionId, QuestionRequest, ToolCallInfo,
 };
 use open_pencil_store::Store;
 use serde_json::Value;
@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::{
     AppActions, AppController, AppState, AppWindow, DocKind, FillKind as UiFillKind,
-    MaterialGalleryWindow, Theme, ThemePreference,
+    MaterialGalleryWindow, Theme, ThemePreference, ThemeSeed,
 };
 
 fn init_no_event_loop() {
@@ -144,6 +144,17 @@ fn theme_global_switches_between_light_and_dark() {
     assert!(theme.get_dark());
     theme.set_preference(ThemePreference::Light);
     assert!(!theme.get_dark());
+    theme.set_seed(ThemeSeed::Blue);
+    assert_eq!(
+        theme.get_primary(),
+        slint::Color::from_rgb_u8(0x00, 0x61, 0xA4)
+    );
+    theme.set_seed(ThemeSeed::Teal);
+    assert_eq!(
+        theme.get_primary(),
+        slint::Color::from_rgb_u8(0x00, 0x6A, 0x6A)
+    );
+    theme.set_seed(ThemeSeed::Violet);
     // The testing backend's unknown color scheme resolves to the light default.
     theme.set_preference(ThemePreference::System);
     assert!(!theme.get_dark());
@@ -336,13 +347,20 @@ fn theme_and_last_opened_design_persist_across_sessions() {
         actions.invoke_open_design(design_id.clone());
 
         actions.invoke_theme_mode_changed(ThemePreference::Dark);
+        actions.invoke_theme_seed_changed(ThemeSeed::Teal);
         assert_eq!(state.get_theme_mode(), ThemePreference::Dark);
+        assert_eq!(state.get_theme_seed(), ThemeSeed::Teal);
         assert_eq!(
             window.global::<Theme>().get_preference(),
             ThemePreference::Dark
         );
+        assert_eq!(window.global::<Theme>().get_seed(), ThemeSeed::Teal);
         assert!(window.global::<Theme>().get_dark());
         assert_eq!(app.snapshot().unwrap().theme, crate::ThemeMode::Dark);
+        assert_eq!(
+            app.snapshot().unwrap().theme_seed,
+            crate::model::ThemeSeed::Teal
+        );
 
         app.set_canvas_image(slint::Image::default(), true);
         assert!(state.get_canvas_ready());
@@ -355,10 +373,12 @@ fn theme_and_last_opened_design_persist_across_sessions() {
         let actions = window.global::<AppActions>();
         let state = window.global::<AppState>();
         assert_eq!(state.get_theme_mode(), ThemePreference::Dark);
+        assert_eq!(state.get_theme_seed(), ThemeSeed::Teal);
         assert_eq!(
             window.global::<Theme>().get_preference(),
             ThemePreference::Dark
         );
+        assert_eq!(window.global::<Theme>().get_seed(), ThemeSeed::Teal);
         assert_eq!(state.get_projects().row_count(), 1);
         assert_eq!(state.get_designs().row_count(), 1);
         assert_eq!(
@@ -1138,7 +1158,18 @@ fn headless_screenshot_renders_question_dialog() {
         .set_size(slint::LogicalSize::new(1280.0, 800.0));
     window.show().unwrap();
     let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
     actions.invoke_theme_mode_changed(ThemePreference::Dark);
+    actions.invoke_create_project("Question".into());
+    actions.invoke_create_design("Inline".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let ai_tab = ElementHandle::find_by_accessible_label(window, "AI")
+        .next()
+        .expect("AI tab");
+    ai_tab.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
     app.enqueue_question(QuestionRequest {
         id: QuestionId::new(1),
         turn: 0,
@@ -1172,12 +1203,161 @@ fn headless_screenshot_renders_question_dialog() {
         },
     });
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    assert!(state.get_question_open());
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "Allow once")
+            .next()
+            .is_some()
+    );
     let shot = window.window().take_snapshot().unwrap();
     if let Some(out_dir) =
         std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from)
     {
         write_ppm(&out_dir, "ui-question-dark", &shot).unwrap();
     }
+}
+
+#[test]
+fn inline_elicitation_wizard_groups_fields_and_advances() {
+    init_snapshot_backend();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    window.show().unwrap();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_theme_mode_changed(ThemePreference::Dark);
+    actions.invoke_create_project("Question".into());
+    actions.invoke_create_design("Wizard".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let ai_tab = ElementHandle::find_by_accessible_label(window, "AI")
+        .next()
+        .expect("AI tab");
+    ai_tab.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let option_field =
+        |key: &str, label: &str, id: &str, options: &[(&str, &str)]| ElicitationField {
+            id: id.to_owned(),
+            key: key.to_owned(),
+            label: label.to_owned(),
+            description: None,
+            required: true,
+            secret: false,
+            kind: ElicitationFieldKind::String {
+                min_length: 0,
+                max_length: 4096,
+                format: None,
+                options: Some(
+                    options
+                        .iter()
+                        .map(|(value, title)| ElicitationOption {
+                            value: (*value).to_owned(),
+                            title: (*title).to_owned(),
+                            description: None,
+                        })
+                        .collect(),
+                ),
+                default: None,
+            },
+        };
+    let other_field = |key: &str, label: &str, id: &str| ElicitationField {
+        id: id.to_owned(),
+        key: key.to_owned(),
+        label: label.to_owned(),
+        description: Some("Type your own answer".to_owned()),
+        required: false,
+        secret: false,
+        kind: ElicitationFieldKind::String {
+            min_length: 0,
+            max_length: 4096,
+            format: None,
+            options: None,
+            default: None,
+        },
+    };
+    app.enqueue_question(QuestionRequest {
+        id: QuestionId::new(9),
+        turn: 0,
+        question: Question::Elicitation {
+            request_id: JsonRpcId::Number(9),
+            session_id: "session-1".to_owned(),
+            tool_call_id: None,
+            message: "Questions".to_owned(),
+            schema: ElicitationForm {
+                title: Some("Additional information requested".to_owned()),
+                description: Some(
+                    "Choose the scope and interface language for the mockup.".to_owned(),
+                ),
+                fields: vec![
+                    option_field(
+                        "scope",
+                        "Design scope",
+                        "f0",
+                        &[
+                            ("recommended", "3 breakpoints + design system (Recommended)"),
+                            ("desktop-mobile", "Desktop + Mobile"),
+                        ],
+                    ),
+                    other_field("scope_other", "Design scope (other)", "f1"),
+                    option_field(
+                        "language",
+                        "Interface language",
+                        "f2",
+                        &[("ru", "Русский (Recommended)"), ("en", "English")],
+                    ),
+                    other_field("language_other", "Interface language (other)", "f3"),
+                ],
+            },
+            schema_hash: String::new(),
+        },
+    });
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    assert_eq!(state.get_question_group_count(), 2);
+    assert!(
+        ElementHandle::find_by_accessible_label(
+            window,
+            "3 breakpoints + design system (Recommended)"
+        )
+        .next()
+        .is_some()
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "English")
+            .next()
+            .is_none()
+    );
+    let shot = window.window().take_snapshot().unwrap();
+    if let Some(out_dir) =
+        std::env::var_os("OPEN_PENCIL_SNAPSHOT_DIR").map(std::path::PathBuf::from)
+    {
+        write_ppm(&out_dir, "ui-question-elicitation-dark", &shot).unwrap();
+    }
+    let first = ElementHandle::find_by_accessible_label(
+        window,
+        "3 breakpoints + design system (Recommended)",
+    )
+    .next()
+    .unwrap();
+    first.invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    assert!(
+        ElementHandle::find_by_accessible_label(window, "English")
+            .next()
+            .is_some()
+    );
+    assert!(
+        ElementHandle::find_by_accessible_label(
+            window,
+            "3 breakpoints + design system (Recommended)"
+        )
+        .next()
+        .is_none()
+    );
 }
 
 #[test]
@@ -1241,4 +1421,203 @@ fn headless_screenshot_renders_selection_handles() {
     {
         write_ppm(&out_dir, "ui-selection-handles-light", &selected).unwrap();
     }
+}
+
+#[test]
+fn canvas_pans_with_mouse_drag_space_and_wheel() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window
+        .window()
+        .set_size(slint::LogicalSize::new(1280.0, 800.0));
+    window.show().unwrap();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_create_design("Pan".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+
+    let tick_x = || {
+        state
+            .get_ruler_ticks_x()
+            .iter()
+            .map(|tick| (tick.label.to_string(), tick.offset))
+            .collect::<Vec<_>>()
+    };
+    let app_window = window.window();
+    let drag = |from: (f32, f32), to: (f32, f32)| {
+        app_window.dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(from.0, from.1),
+        });
+        app_window.dispatch_event(slint::platform::WindowEvent::PointerPressed {
+            position: slint::LogicalPosition::new(from.0, from.1),
+            button: PointerEventButton::Left,
+        });
+        app_window.dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(to.0, to.1),
+        });
+        app_window.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(to.0, to.1),
+            button: PointerEventButton::Left,
+        });
+        app.poll_backend();
+    };
+
+    actions.invoke_set_tool(16);
+    let before = tick_x();
+    drag((700.0, 400.0), (760.0, 430.0));
+    let after_hand = tick_x();
+    assert_ne!(after_hand, before, "hand tool should pan the canvas");
+
+    actions.invoke_set_tool(0);
+    app_window.dispatch_event(slint::platform::WindowEvent::KeyPressed {
+        text: Key::Space.into(),
+    });
+    drag((700.0, 400.0), (740.0, 400.0));
+    app_window.dispatch_event(slint::platform::WindowEvent::KeyReleased {
+        text: Key::Space.into(),
+    });
+    let after_space = tick_x();
+    assert_ne!(after_space, after_hand, "space drag should pan the canvas");
+
+    app_window.dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(700.0, 400.0),
+        delta_x: -40.0,
+        delta_y: 0.0,
+    });
+    app.poll_backend();
+    let after_wheel = tick_x();
+    assert_ne!(after_wheel, after_space, "wheel should pan the canvas");
+
+    let zoom_percent = || -> f32 {
+        state
+            .get_editor_zoom_label()
+            .trim_end_matches('%')
+            .parse()
+            .unwrap_or_default()
+    };
+    let before_zoom = zoom_percent();
+    actions.invoke_canvas_scrolled(700.0, 400.0, 0.0, -120.0, true, false);
+    app.poll_backend();
+    let zoomed_in = zoom_percent();
+    assert!(zoomed_in > before_zoom, "ctrl+scroll up should zoom in");
+    actions.invoke_canvas_scrolled(700.0, 400.0, 0.0, 120.0, true, false);
+    app.poll_backend();
+    let zoomed_out = zoom_percent();
+    assert!(zoomed_out < zoomed_in, "ctrl+scroll down should zoom out");
+}
+
+#[test]
+fn tab_bar_plus_creates_and_opens_design() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window.show().unwrap();
+    let state = window.global::<AppState>();
+    let plus = ElementHandle::find_by_accessible_label(window, "New tab")
+        .next()
+        .expect("new tab button");
+    plus.mock_single_click(PointerEventButton::Left);
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(300));
+    assert_eq!(state.get_designs().row_count(), 1);
+    assert_eq!(
+        state.get_designs().row_data(0).unwrap().name.as_str(),
+        "Untitled design"
+    );
+    assert!(state.get_editor_open());
+}
+
+#[test]
+fn layer_rows_toggle_children_visibility() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_create_design("Layers".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    for (x, y) in [(20.0, 20.0), (80.0, 80.0)] {
+        actions.invoke_set_tool(4);
+        actions.invoke_canvas_pressed(x, y, 0);
+        actions.invoke_canvas_dragged(x + 40.0, y + 40.0);
+        actions.invoke_canvas_released(x + 40.0, y + 40.0, 0);
+    }
+    actions.invoke_select_all_nodes();
+    actions.invoke_group_selection();
+    let layers = state.get_layers();
+    let group = layers
+        .iter()
+        .find(|layer| !layer.is_page && layer.has_children)
+        .expect("group layer");
+    assert!(group.expanded);
+    let before = layers.row_count();
+    actions.invoke_toggle_layer_expanded(group.id.clone());
+    let collapsed = state.get_layers();
+    assert!(collapsed.row_count() < before);
+    let group = collapsed
+        .iter()
+        .find(|layer| layer.id == group.id)
+        .expect("collapsed group");
+    assert!(!group.expanded);
+    actions.invoke_toggle_layer_expanded(group.id.clone());
+    assert_eq!(state.get_layers().row_count(), before);
+}
+
+#[test]
+fn design_system_panel_collects_and_edits_document_assets() {
+    init_no_event_loop();
+    let dir = tempfile::tempdir().unwrap();
+    let app = AppController::new_inline(dir.path()).unwrap();
+    let window = app.window();
+    window.show().unwrap();
+    let actions = window.global::<AppActions>();
+    let state = window.global::<AppState>();
+    actions.invoke_create_design("System".into(), DocKind::Design);
+    let design_id = state.get_designs().row_data(0).unwrap().id;
+    actions.invoke_open_design(design_id);
+    actions.invoke_set_tool(4);
+    actions.invoke_canvas_pressed(20.0, 20.0, 0);
+    actions.invoke_canvas_dragged(120.0, 100.0);
+    actions.invoke_canvas_released(120.0, 100.0, 0);
+    actions.invoke_set_selected_fill("#2563EB".into());
+    actions.invoke_set_tool(9);
+    actions.invoke_canvas_pressed(40.0, 140.0, 0);
+    actions.invoke_canvas_released(40.0, 140.0, 0);
+    assert!(
+        state
+            .get_design_colors()
+            .iter()
+            .any(|color| color.hex == "#2563EB")
+    );
+    assert!(state.get_design_fonts().row_count() > 0);
+
+    actions.invoke_select_all_nodes();
+    actions.invoke_create_component_from_selection();
+    assert!(state.get_design_components().row_count() >= 1);
+    let component = state.get_design_components().row_data(0).unwrap();
+    let before = state.get_layers().row_count();
+    actions.invoke_insert_component_instance(component.id.clone());
+    assert!(state.get_layers().row_count() > before);
+
+    actions.invoke_create_variable_collection("Tokens".into());
+    actions.invoke_create_variable("Brand".into(), 0);
+    assert_eq!(state.get_variables().row_count(), 1);
+    let variable = state.get_variables().row_data(0).unwrap();
+    assert_eq!(variable.name.as_str(), "Brand");
+    actions.invoke_set_variable_value(variable.id.clone(), "#FF0000".into());
+    let variable = state.get_variables().row_data(0).unwrap();
+    assert_eq!(variable.value.as_str(), "#FF0000");
+    actions.invoke_select_all_nodes();
+    actions.invoke_apply_variable(variable.id.clone());
+    let selected = app.active_selected_node().expect("selected layer");
+    assert!(selected.bound_variables.contains_key("fills.0.color"));
+    actions.invoke_delete_variable(variable.id);
+    assert_eq!(state.get_variables().row_count(), 0);
 }

@@ -29,9 +29,9 @@ The Rust rewrite of OpenPencil lives in these crates. The desktop shell is
 ```sh
 cargo test --workspace
 cargo fmt --all -- --check
-cargo clippy --workspace --exclude open_pencil --exclude open-pencil-html-engine \
+cargo clippy --workspace --exclude open-pencil --exclude open-pencil-html-engine \
   --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings
-cargo deny --manifest-path desktop/Cargo.toml check
+cargo deny --manifest-path Cargo.toml --config deny.toml --workspace check
 ```
 
 Several `tests/fixtures/*.fig` and font fixtures are Git LFS pointers unless `git lfs pull` has

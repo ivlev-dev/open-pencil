@@ -1,1 +1,0 @@
-export { useShapeWithText } from './use'

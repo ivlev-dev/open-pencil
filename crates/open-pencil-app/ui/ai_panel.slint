@@ -1,0 +1,857 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Icon, IconName } from "icons.slint";
+import { AppActions, AppState } from "state.slint";
+import { I18n } from "i18n.slint";
+import { ChatBlockItem, ChatMessageItem } from "types.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "components/app_button.slint";
+import { IconButton, IconButtonSize } from "components/icon_button.slint";
+import { UiFocus } from "ui_focus.slint";
+import { QuestionCard } from "question_dialog.slint";
+
+component Spinner inherits Rectangle {
+    in property <length> glyph-size: 12px;
+    in property <brush> tint: Theme.color-primary;
+    in property <bool> active: true;
+    property <angle> turn: 0deg;
+    property <bool> moving: root.active && !Theme.reduced-motion;
+
+    width: root.glyph-size;
+    height: root.glyph-size;
+    background: transparent;
+
+    Timer {
+        interval: 80ms;
+        running: root.moving;
+        triggered => {
+            root.turn = root.turn >= 330deg ? 0deg : root.turn + 30deg;
+        }
+    }
+
+    Icon {
+        x: 0px;
+        y: 0px;
+        name: IconName.Loader2;
+        icon-size: root.glyph-size;
+        colorize: root.tint;
+        transform-origin: { x: self.width / 2, y: self.height / 2 };
+        transform-rotation: root.moving ? root.turn : 0deg;
+    }
+}
+
+component TypingIndicator inherits Rectangle {
+    property <int> phase: 0;
+    property <bool> moving: !Theme.reduced-motion;
+
+    width: 23px;
+    height: 6px;
+    background: transparent;
+
+    Timer {
+        interval: 320ms;
+        running: root.moving;
+        triggered => {
+            root.phase = root.phase >= 2 ? 0 : root.phase + 1;
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 5px;
+        height: 5px;
+        border-radius: Theme.radius-full;
+        background: Theme.color-muted;
+        opacity: root.phase == 0 ? 1.0 : 0.3;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+    Rectangle {
+        x: 9px;
+        y: 0px;
+        width: 5px;
+        height: 5px;
+        border-radius: Theme.radius-full;
+        background: Theme.color-muted;
+        opacity: root.phase == 1 ? 1.0 : 0.3;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+    Rectangle {
+        x: 18px;
+        y: 0px;
+        width: 5px;
+        height: 5px;
+        border-radius: Theme.radius-full;
+        background: Theme.color-muted;
+        opacity: root.phase == 2 ? 1.0 : 0.3;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+}
+
+component ChatBlockView inherits Rectangle {
+    in property <ChatBlockItem> block;
+    in property <bool> muted: false;
+    in property <bool> mono: false;
+    property <bool> shown: false;
+    init => { root.shown = true; }
+
+    horizontal-stretch: 1;
+    height: block-content.preferred-height;
+    background: transparent;
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-reveal; }
+
+    block-content := VerticalLayout {
+        spacing: 0px;
+
+        if root.block.kind == 1 : Rectangle {
+            width: 100%;
+            height: code-layout.preferred-height;
+            border-radius: Theme.radius-md;
+            background: Theme.color-canvas;
+            border-width: 1px;
+            border-color: Theme.color-border;
+
+            code-layout := VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+
+                if root.block.language != "" : Text {
+                    text: root.block.language;
+                    color: Theme.color-muted;
+                    font-size: Theme.text-4xs;
+                    font-weight: 600;
+                    horizontal-alignment: start;
+                }
+                Text {
+                    text: root.block.text;
+                    color: root.muted ? Theme.color-muted : Theme.color-surface;
+                    font-size: Theme.text-2xs;
+                    font-family: "monospace";
+                    line-height-factor: 1.45;
+                    horizontal-alignment: start;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.block.kind != 1 : Text {
+            text: root.block.text;
+            color: root.muted ? Theme.color-muted : Theme.color-surface;
+            font-family: root.mono ? "monospace" : Theme.font-family;
+            font-size: root.mono ? Theme.text-2xs : root.block.kind == 2 ? Theme.text-sm : Theme.text-xs;
+            font-weight: root.block.kind == 2 ? 600 : 400;
+            line-height-factor: 1.5;
+            horizontal-alignment: start;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component UserBubble inherits Rectangle {
+    in property <string> message-text;
+    in property <length> bubble-max-width: 200px;
+    property <bool> shown: false;
+    init => { root.shown = true; }
+
+    width: min(user-text.preferred-width + 24px, root.bubble-max-width);
+    height: user-text.preferred-height + 16px;
+    border-radius: Theme.radius-xl;
+    border-bottom-right-radius: I18n.rtl ? Theme.radius-xl : Theme.radius-sm;
+    border-bottom-left-radius: I18n.rtl ? Theme.radius-sm : Theme.radius-xl;
+    background: Theme.color-accent;
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-reveal; }
+
+    user-text := Text {
+        x: 12px;
+        y: 8px;
+        width: parent.width - 24px;
+        text: root.message-text;
+        color: Theme.color-on-accent;
+        font-size: Theme.text-xs;
+        line-height-factor: 1.5;
+        horizontal-alignment: start;
+        wrap: word-wrap;
+    }
+}
+
+component AssistantReply inherits Rectangle {
+    in property <ChatMessageItem> item;
+
+    horizontal-stretch: 1;
+    height: reply-layout.preferred-height;
+    border-radius: Theme.radius-xl;
+    border-top-left-radius: I18n.rtl ? Theme.radius-xl : Theme.radius-sm;
+    border-top-right-radius: I18n.rtl ? Theme.radius-sm : Theme.radius-xl;
+    background: Theme.color-hover;
+
+    reply-layout := VerticalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
+
+        for block in root.item.blocks : ChatBlockView {
+            block: block;
+        }
+    }
+}
+
+component ReasoningCard inherits Rectangle {
+    in property <ChatMessageItem> item;
+    in property <int> message-index: 0;
+    in property <bool> streaming: root.item.streaming;
+    property <bool> expanded: false;
+    property <bool> shown: false;
+    property <string> summary-label:
+        root.streaming
+            ? I18n.t("Thinking…")
+            : root.item.reasoning-seconds > 0
+                ? I18n.tf("Thought for {0}s", "\{root.item.reasoning-seconds}")
+                : I18n.t("Reasoning");
+
+    init => { root.shown = true; }
+
+    horizontal-stretch: 1;
+    height: card-layout.preferred-height;
+    border-radius: Theme.radius-lg;
+    background: Theme.color-canvas;
+    border-width: 1px;
+    border-color: Theme.color-border;
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-reveal; }
+
+    card-layout := VerticalLayout {
+        spacing: 0px;
+
+        header := Rectangle {
+            height: header-layout.preferred-height;
+            border-radius: Theme.radius-lg;
+            background: header-ta.has-hover ? Theme.color-hover : transparent;
+            animate background { duration: Theme.motion-colors; }
+
+            header-layout := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                Icon {
+                    name: IconName.Sparkles;
+                    icon-size: Theme.icon-sm;
+                    colorize: Theme.color-primary;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: root.summary-label;
+                    color: header-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    font-size: Theme.text-2xs;
+                    font-weight: 500;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    animate color { duration: Theme.motion-colors; }
+                }
+                if root.streaming : Spinner {
+                    glyph-size: 12px;
+                    tint: Theme.color-muted;
+                }
+                if !root.streaming : Icon {
+                    name: IconName.ChevronDown;
+                    icon-size: 12px;
+                    colorize: Theme.color-muted;
+                    vertical-alignment: center;
+                    transform-origin: { x: self.width / 2, y: self.height / 2 };
+                    transform-rotation: root.expanded ? 180deg : 0deg;
+                    animate transform-rotation { duration: Theme.motion-normal; }
+                }
+            }
+
+            header-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.expanded = !root.expanded;
+                }
+            }
+        }
+
+        Rectangle {
+            height: root.expanded ? reasoning-body.preferred-height : 0px;
+            clip: true;
+            background: transparent;
+            opacity: root.expanded ? 1.0 : 0.0;
+            animate height { duration: Theme.motion-normal; }
+            animate opacity { duration: Theme.motion-normal; }
+
+            reasoning-body := VerticalLayout {
+                width: 100%;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 2px;
+                spacing: 6px;
+
+                Rectangle {
+                    height: 1px;
+                    width: 100%;
+                    background: Theme.color-border;
+                }
+
+                for block in root.item.blocks : ChatBlockView {
+                    muted: true;
+                    mono: true;
+                    block: block;
+                }
+            }
+        }
+    }
+}
+
+component ToolCallCard inherits Rectangle {
+    in property <ChatMessageItem> item;
+    property <int> state: root.item.tool-state;
+    property <bool> running: root.state <= 1;
+    property <string> title-text:
+        root.item.tool-title != "" ? root.item.tool-title : I18n.t("Tool call");
+    property <string> status-label:
+        root.state == 2 ? I18n.t("Completed")
+        : root.state == 3 ? I18n.t("Failed")
+        : I18n.t("Running");
+
+    horizontal-stretch: 1;
+    height: tool-layout.preferred-height;
+    border-radius: Theme.radius-lg;
+    background: Theme.color-canvas;
+    border-width: 1px;
+    border-color: root.state == 3 ? Theme.color-error-border : Theme.color-border;
+
+    tool-layout := HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: Theme.radius-full;
+            background: root.state == 2
+                ? Theme.color-success.with-alpha(0.16)
+                : root.state == 3 ? Theme.color-error-bg : Theme.color-accent.with-alpha(0.15);
+
+            if root.running : Spinner {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph-size: 12px;
+                tint: Theme.color-primary;
+            }
+            if root.state == 2 : Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.Check;
+                icon-size: 12px;
+                colorize: Theme.color-success;
+            }
+            if root.state == 3 : Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.CircleAlert;
+                icon-size: 12px;
+                colorize: Theme.color-error;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+
+            Text {
+                text: root.title-text;
+                color: Theme.color-surface;
+                font-size: Theme.text-2xs;
+                font-weight: 500;
+                horizontal-alignment: start;
+                overflow: elide;
+            }
+            Text {
+                text: root.status-label;
+                color: root.state == 3 ? Theme.color-error : Theme.color-muted;
+                font-size: Theme.text-3xs;
+                horizontal-alignment: start;
+            }
+        }
+    }
+}
+
+component ErrorBubble inherits Rectangle {
+    in property <string> message-text;
+
+    horizontal-stretch: 1;
+    height: error-layout.preferred-height;
+    border-radius: Theme.radius-lg;
+    background: Theme.color-error-bg;
+    border-width: 1px;
+    border-color: Theme.color-error-border;
+
+    error-layout := HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        cross-axis-alignment: start;
+
+        Icon {
+            name: IconName.CircleAlert;
+            icon-size: Theme.icon-sm;
+            colorize: Theme.color-error;
+        }
+        Text {
+            text: root.message-text;
+            color: Theme.color-error;
+            font-size: Theme.text-xs;
+            line-height-factor: 1.45;
+            horizontal-alignment: start;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component InfoRow inherits Rectangle {
+    in property <string> message-text;
+
+    horizontal-stretch: 1;
+    height: info-layout.preferred-height;
+    background: transparent;
+
+    info-layout := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: 6px;
+        cross-axis-alignment: start;
+
+        Icon {
+            name: IconName.Info;
+            icon-size: 12px;
+            colorize: Theme.color-muted;
+        }
+        Text {
+            text: root.message-text;
+            color: Theme.color-muted;
+            font-size: Theme.text-2xs;
+            line-height-factor: 1.45;
+            horizontal-alignment: start;
+            horizontal-stretch: 1;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component ChatRow inherits Rectangle {
+    in property <ChatMessageItem> item;
+    in property <int> message-index: 0;
+    property <bool> shown: false;
+    init => { root.shown = true; }
+
+    horizontal-stretch: 1;
+    height: row-layout.preferred-height;
+    background: transparent;
+    opacity: root.shown ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-reveal; }
+
+    row-layout := VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        spacing: 0px;
+
+        if root.item.role == 0 : HorizontalLayout {
+            alignment: end;
+            horizontal-stretch: 1;
+            spacing: 0px;
+
+            UserBubble {
+                message-text: root.item.text;
+                bubble-max-width: root.width * 0.85;
+            }
+        }
+        if root.item.role == 1 : AssistantReply {
+            item: root.item;
+        }
+        if root.item.role == 2 : ReasoningCard {
+            item: root.item;
+            message-index: root.message-index;
+            streaming: root.item.streaming;
+        }
+        if root.item.role == 3 : ToolCallCard {
+            item: root.item;
+        }
+        if root.item.role == 4 : ErrorBubble {
+            message-text: root.item.text;
+        }
+        if root.item.role == 5 : InfoRow {
+            message-text: root.item.text;
+        }
+    }
+}
+
+export component AiPanel inherits Rectangle {
+    callback closed();
+    property <string> draft: "";
+    property <int> message-count: AppState.ai-messages.length;
+    property <bool> follow-bottom: true;
+    property <string> status-label:
+        AppState.ai-status != ""
+            ? AppState.ai-status
+            : AppState.ai-connected ? I18n.t("Connected") : I18n.t("Not connected");
+
+    function send-current() {
+        if root.draft != "" && !AppState.ai-busy {
+            AppActions.ai-send(root.draft);
+            root.draft = "";
+        }
+    }
+
+    changed message-count => {
+        root.follow-bottom = true;
+    }
+
+    background: transparent;
+    accessible-role: AccessibleRole.region;
+    accessible-label: I18n.t("AI assistant");
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 46px;
+            background: transparent;
+
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 4px;
+                cross-axis-alignment: center;
+
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-lg;
+                    background: Theme.color-panel-field;
+
+                    Icon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        name: IconName.Sparkles;
+                        icon-size: Theme.icon-sm;
+                        colorize: AppState.ai-connected ? Theme.color-primary : Theme.color-muted;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+
+                    Text {
+                        text: AppState.ai-connected ? I18n.t("AI") : I18n.t("AI assistant");
+                        color: Theme.color-surface;
+                        font-size: Theme.text-xs;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        cross-axis-alignment: center;
+
+                        if AppState.ai-busy : Spinner {
+                            glyph-size: 10px;
+                            tint: Theme.color-primary;
+                        }
+                        if !AppState.ai-busy : Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: Theme.radius-full;
+                            background: AppState.ai-connected ? Theme.color-success : Theme.color-muted;
+                        }
+                        Text {
+                            text: root.status-label;
+                            color: Theme.color-muted;
+                            font-size: Theme.text-3xs;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                if !AppState.ai-connected : AppButton {
+                    label: I18n.t("Connect");
+                    tone: ButtonColor.primary;
+                    variant: ButtonVariant.soft;
+                    size: ButtonSize.xs;
+                    enabled: !AppState.ai-busy;
+                    clicked => { AppActions.ai-connect(); }
+                }
+                IconButton {
+                    icon: IconName.Settings;
+                    label: AppState.ai-connected ? I18n.t("Reconnect") : I18n.t("Settings");
+                    size: IconButtonSize.xs;
+                    enabled: !AppState.ai-busy;
+                    clicked => { AppActions.ai-connect(); }
+                }
+                IconButton {
+                    icon: IconName.X;
+                    label: I18n.t("Close");
+                    size: IconButtonSize.xs;
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            width: 100%;
+            background: Theme.color-border;
+        }
+
+        if AppState.ai-messages.length == 0 && !AppState.question-open : VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: Theme.radius-full;
+                background: Theme.color-panel-field;
+
+                Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: IconName.MessageCircle;
+                    icon-size: Theme.icon-lg;
+                    colorize: Theme.color-muted;
+                }
+            }
+            Text {
+                text: AppState.ai-connected
+                    ? I18n.t("Ask opencode to edit this design.")
+                    : I18n.t("Connect opencode to edit the canvas with AI.");
+                color: Theme.color-muted;
+                font-size: Theme.text-xs;
+                line-height-factor: 1.45;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        if AppState.ai-messages.length > 0 : chat-scroll := ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+
+            changed content-height => {
+                if (root.follow-bottom) {
+                    chat-scroll.content-y = min(0px, chat-scroll.visible-height - chat-scroll.content-height);
+                }
+            }
+            scrolled => {
+                let bottom = min(0px, chat-scroll.visible-height - chat-scroll.content-height);
+                root.follow-bottom = chat-scroll.content-y <= bottom + 32px;
+            }
+
+            VerticalLayout {
+                spacing: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                alignment: start;
+
+                for message[message-index] in AppState.ai-messages : ChatRow {
+                    item: message;
+                    message-index: message-index;
+                    horizontal-stretch: 1;
+                }
+
+                if AppState.ai-busy : HorizontalLayout {
+                    spacing: 8px;
+                    padding-left: 2px;
+                    padding-top: 2px;
+                    cross-axis-alignment: center;
+
+                    Rectangle {
+                        width: 20px;
+                        height: 20px;
+                        border-radius: Theme.radius-full;
+                        background: Theme.color-panel-field;
+
+                        Text {
+                            text: I18n.t("AI");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-4xs;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TypingIndicator {}
+                }
+            }
+        }
+
+        if AppState.ai-messages.length == 0 && AppState.question-open : Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+        }
+
+        Rectangle {
+            height: 1px;
+            width: 100%;
+            background: Theme.color-border;
+        }
+
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+
+            Rectangle {
+                horizontal-stretch: 1;
+                height: composer-layout.preferred-height;
+                border-radius: Theme.radius-xl;
+                background: Theme.color-input;
+                border-width: 1px;
+                border-color: composer-input.has-focus ? Theme.color-panel-focus : Theme.color-border;
+                drop-shadow-color: Theme.composer-shadow-color;
+                drop-shadow-offset-y: Theme.composer-shadow-y;
+                drop-shadow-blur: Theme.composer-shadow-blur;
+                animate border-color { duration: Theme.motion-colors; }
+
+                composer-layout := VerticalLayout {
+                    spacing: 0px;
+
+                    Rectangle {
+                        height: 52px;
+                        background: transparent;
+
+                        composer-input := TextInput {
+                            x: 12px;
+                            y: 10px;
+                            width: parent.width - 24px;
+                            height: parent.height - 12px;
+                            text <=> root.draft;
+                            accessible-label: I18n.t("Message opencode");
+                            single-line: false;
+                            wrap: TextWrap.word-wrap;
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            vertical-alignment: top;
+                            selection-background-color: Theme.color-accent.with-alpha(0.3);
+                            selection-foreground-color: Theme.color-surface;
+                            edited => { root.draft = self.text; }
+                            accepted => {
+                                root.draft = self.text;
+                                root.send-current();
+                            }
+                            key-pressed(event) => {
+                                if event.text == Key.Return {
+                                    if event.modifiers.shift {
+                                        return reject;
+                                    }
+                                    root.draft = self.text;
+                                    root.send-current();
+                                    return accept;
+                                }
+                                return reject;
+                            }
+                            changed has-focus => {
+                                if (self.has-focus) {
+                                    UiFocus.text-input-focus-count += 1;
+                                } else if (UiFocus.text-input-focus-count > 0) {
+                                    UiFocus.text-input-focus-count -= 1;
+                                }
+                            }
+                        }
+                        if root.draft.is-empty : Text {
+                            x: 12px;
+                            y: 10px;
+                            width: parent.width - 24px;
+                            text: I18n.t("Ask opencode…");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-xs;
+                            wrap: word-wrap;
+                            opacity: AppState.ai-busy ? 0.75 : 1.0;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        height: 34px;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        cross-axis-alignment: center;
+
+                        IconButton {
+                            icon: IconName.ImagePlus;
+                            label: I18n.t("Attach images");
+                            size: IconButtonSize.sm;
+                            enabled: false;
+                        }
+                        IconButton {
+                            icon: IconName.MousePointer2;
+                            label: I18n.t("Mention selection");
+                            size: IconButtonSize.sm;
+                            enabled: false;
+                        }
+
+                        Rectangle { horizontal-stretch: 1; }
+
+                        if AppState.ai-busy : AppButton {
+                            label: I18n.t("Stop");
+                            tone: ButtonColor.neutral;
+                            variant: ButtonVariant.outline;
+                            size: ButtonSize.xs;
+                            has-icon: true;
+                            icon: IconName.Square;
+                            clicked => { AppActions.ai-stop(); }
+                        }
+                        if !AppState.ai-busy : IconButton {
+                            icon: IconName.Send;
+                            label: I18n.t("Send message");
+                            size: IconButtonSize.sm;
+                            selected: root.draft != "";
+                            filled: root.draft != "";
+                            enabled: root.draft != "";
+                            clicked => { root.send-current(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if AppState.question-open : Rectangle {
+        x: 6px;
+        y: 50px;
+        width: root.width - 12px;
+        height: max(140px, root.height - 50px - 116px);
+        background: transparent;
+
+        QuestionCard {
+            x: 0px;
+            y: parent.height - self.height;
+            width: 100%;
+            card-max-height: parent.height;
+        }
+    }
+}

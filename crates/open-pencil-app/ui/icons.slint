@@ -20,6 +20,9 @@ export component Icon inherits Image {
         || name == IconName.Send;
     width: icon-size;
     height: icon-size;
+    image-fit: contain;
+    horizontal-alignment: center;
+    vertical-alignment: center;
     colorize: Theme.color-surface;
     transform-scale-x: I18n.rtl && directional ? -100% : 100%;
     transform-origin: { x: self.width / 2, y: self.height / 2 };

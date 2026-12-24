@@ -30,7 +30,6 @@ export component Dialog inherits Rectangle {
         : root.dialog-size == DialogSize.lg ? min(736px, root.width * 0.94)
         : root.dialog-size == DialogSize.xl ? min(1024px, root.width * 0.96)
         : min(512px, root.width * 0.94);
-
     visible: root.open;
     background: transparent;
 
@@ -42,16 +41,16 @@ export component Dialog inherits Rectangle {
     Rectangle {
         background: Theme.scrim;
         opacity: root.open ? 1.0 : 0.0;
-        animate opacity { duration: Theme.motion-normal; }
+        animate opacity { duration: Theme.motion-normal; easing: ease-out; }
     }
 
     card := Rectangle {
         width: root.card-width;
-        height: min(card-layout.preferred-height, root.height * 0.9);
+        height: min(card-layout.preferred-height, min(root.height * 0.9, 768px));
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         border-radius: Theme.radius-xl;
-        background: Theme.color-panel;
+        background: Theme.color-panel-elevated;
         drop-shadow-color: Theme.floating-shadow-color;
         drop-shadow-offset-y: Theme.floating-shadow-y;
         drop-shadow-blur: Theme.floating-shadow-blur;
@@ -59,9 +58,9 @@ export component Dialog inherits Rectangle {
         transform-scale-x: root.open ? 100% : 98%;
         transform-scale-y: root.open ? 100% : 98%;
         transform-origin: { x: self.width / 2, y: self.height / 2 };
-        animate opacity { duration: Theme.motion-normal; }
-        animate transform-scale-x { duration: Theme.motion-normal; }
-        animate transform-scale-y { duration: Theme.motion-normal; }
+        animate opacity { duration: Theme.motion-normal; easing: ease-out; }
+        animate transform-scale-x { duration: Theme.motion-normal; easing: ease-out; }
+        animate transform-scale-y { duration: Theme.motion-normal; easing: ease-out; }
 
         TouchArea {
             clicked => {}
@@ -71,22 +70,24 @@ export component Dialog inherits Rectangle {
             spacing: 0;
 
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 12px;
-                padding-top: 12px;
-                padding-bottom: 12px;
-                spacing: 12px;
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
+                spacing: Theme.space-3;
                 cross-axis-alignment: start;
 
                 VerticalLayout {
-                    spacing: 2px;
                     horizontal-stretch: 1;
+                    spacing: Theme.space-0-5;
 
                     Text {
                         text: root.title;
                         font-size: Theme.text-sm;
                         font-weight: 600;
                         color: Theme.color-surface;
+                        horizontal-alignment: I18n.rtl ? right : left;
+                        vertical-alignment: top;
                         wrap: word-wrap;
                     }
 
@@ -94,6 +95,8 @@ export component Dialog inherits Rectangle {
                         text: root.message;
                         font-size: Theme.text-xs;
                         color: Theme.color-muted;
+                        horizontal-alignment: I18n.rtl ? right : left;
+                        vertical-alignment: top;
                         wrap: word-wrap;
                     }
                 }
@@ -115,6 +118,32 @@ export component Dialog inherits Rectangle {
                         icon-size: Theme.icon-md;
                         colorize: close-ta.has-hover ? Theme.color-surface : Theme.color-muted;
                     }
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.color-panel-focus;
+                        background: transparent;
+                        opacity: close-focus.has-focus ? 1.0 : 0.0;
+                        animate opacity { duration: Theme.motion-fast; }
+                    }
+                    close-focus := FocusScope {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        focus-on-click: false;
+                        key-pressed(event) => {
+                            if (event.text == Key.Space || event.text == Key.Return) {
+                                root.cancelled();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
                     close-ta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.cancelled(); }
@@ -122,32 +151,20 @@ export component Dialog inherits Rectangle {
                 }
             }
 
-            Rectangle {
-                height: 1px;
-                width: 100%;
-                background: Theme.color-border;
-            }
-
             VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
                 @children
             }
 
-            Rectangle {
-                height: 1px;
-                width: 100%;
-                background: Theme.color-border;
-            }
-
             HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 12px;
-                padding-bottom: 12px;
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                padding-top: Theme.space-3;
+                padding-bottom: Theme.space-3;
                 alignment: end;
                 cross-axis-alignment: center;
-                spacing: 8px;
+                spacing: Theme.space-2;
 
                 if root.show-cancel : AppButton {
                     label: root.cancel-label;

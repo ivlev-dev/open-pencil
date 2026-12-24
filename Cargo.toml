@@ -1,6 +1,5 @@
-# Every Rust crate in the repository: the desktop app, the crates npm packages build to
-# WebAssembly, each in its package's `crate/`, `crates/open-pencil`, which gathers the crates
-# published to crates.io, and `packages/fig/model-gen`, which writes the fig crate's model.
+# Every Rust crate in the repository, including the app, format crates, published crate
+# re-exports, and the fig model generator.
 # One lockfile, one toolchain (`rust-toolchain.toml`), and one `target/`.
 [workspace]
 resolver = "3"
@@ -22,7 +21,6 @@ members = [
   "crates/open-pencil-store",
   "crates/open-pencil-text",
   "crates/open-pencil-tools",
-  "desktop",
   "packages/fig/crate",
   "packages/fig/model-gen",
   "packages/html-engine/crate",
@@ -141,10 +139,17 @@ print_stdout = "warn"
 undocumented_unsafe_blocks = "warn"
 tests_outside_test_module = "warn"
 
-# Cargo reads profiles only here, never from a member's manifest. The desktop app builds with the
-# release profile: one codegen unit, LTO, and no symbols take its binary down by a third, at the
-# default speed-first optimization level. A panic must unwind: `access_state` in
-# `desktop/src/credentials.rs` recovers the lock a panic poisons, so no `panic = "abort"`.
+# Cargo reads profiles only here, never from a member's manifest. Release builds use one codegen
+# unit, LTO, and stripped symbols to keep the app binary small.
+# Keep the shared target/ directory bounded (no multi-gigabyte incremental caches and debug info).
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false
+
 [profile.release]
 codegen-units = 1
 lto = true
@@ -161,7 +166,7 @@ panic = "abort"
 
 # Taffy from open-pencil/taffy's `openpencil/taffy` branch: Taffy v0.16.1 with the table layout and
 # requested baselines Blitz needs, plus the layout fixes that wait on upstream (its OPENPENCIL.md), so HTML import and auto layout, which runs on
-# that branch's release in packages/taffy, share one Taffy. Move `rev` with packages/taffy's pin.
+# that branch's release, share one Taffy. Update this revision with the Taffy fork.
 [patch."https://github.com/DioxusLabs/taffy"]
 taffy = { git = "https://github.com/open-pencil/taffy", rev = "15f262bc037c8d91ec6b6cebdb1a736e65d68389" }
 

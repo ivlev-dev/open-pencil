@@ -51,8 +51,14 @@ pub struct CanvasEngine {
 #[cfg(feature = "wgpu")]
 struct GpuState {
     renderer: GpuRenderer,
-    surface: Option<GpuSurface>,
+    target: Option<GpuTarget>,
     failed: bool,
+}
+
+#[cfg(feature = "wgpu")]
+struct GpuTarget {
+    surface: GpuSurface,
+    image: Image,
 }
 
 impl Default for CanvasEngine {
@@ -77,14 +83,27 @@ impl CanvasEngine {
 
     /// Updates the logical canvas size and device pixel scale from Slint.
     pub fn set_viewport_size(&mut self, width: f32, height: f32, pixel_scale: f32) {
+        let mut changed = false;
         if width.is_finite() && width > 0.0 {
-            self.logical_width = width.clamp(1.0, 16_384.0);
+            let value = width.clamp(1.0, 16_384.0);
+            changed |= value != self.logical_width;
+            self.logical_width = value;
         }
         if height.is_finite() && height > 0.0 {
-            self.logical_height = height.clamp(1.0, 16_384.0);
+            let value = height.clamp(1.0, 16_384.0);
+            changed |= value != self.logical_height;
+            self.logical_height = value;
         }
         if pixel_scale.is_finite() && pixel_scale > 0.0 {
-            self.pixel_scale = pixel_scale.clamp(0.25, 4.0);
+            let value = pixel_scale.clamp(0.25, 4.0);
+            changed |= value != self.pixel_scale;
+            self.pixel_scale = value;
+        }
+        if changed {
+            #[cfg(feature = "wgpu")]
+            if let Some(state) = self.gpu.as_mut() {
+                state.failed = false;
+            }
         }
     }
 
@@ -105,7 +124,7 @@ impl CanvasEngine {
             Ok(renderer) => {
                 self.gpu = Some(GpuState {
                     renderer,
-                    surface: None,
+                    target: None,
                     failed: false,
                 });
                 Ok(())
@@ -154,14 +173,15 @@ impl CanvasEngine {
         let scene = self.cpu.build_scene(document, page, viewport, background)?;
 
         #[cfg(feature = "wgpu")]
-        if let Some(state) = self.gpu.as_mut()
+        if !scene.requires_cpu()
+            && let Some(state) = self.gpu.as_mut()
             && !state.failed
         {
             match render_gpu(state, &scene) {
                 Ok(frame) => return Ok(frame),
                 Err(_error) => {
                     state.failed = true;
-                    state.surface = None;
+                    state.target = None;
                 }
             }
         }
@@ -182,27 +202,27 @@ fn render_gpu(
     scene: &open_pencil_render::FrameScene,
 ) -> Result<CanvasFrame, RenderError> {
     let (width, height) = scene.pixel_size()?;
-    let needs_surface = state
-        .surface
+    let needs_target = state
+        .target
         .as_ref()
-        .is_none_or(|surface| surface.size() != (width, height));
-    if needs_surface {
+        .is_none_or(|target| target.surface.size() != (width, height));
+    if needs_target {
         let surface = GpuSurface::new(state.renderer.device(), width, height)?;
-        state.surface = Some(surface);
+        let image = Image::try_from(surface.clone_texture()).map_err(|_| {
+            RenderError::GpuResource("could not import the rendered texture into Slint")
+        })?;
+        state.target = Some(GpuTarget { surface, image });
     }
-    let Some(surface) = state.surface.as_ref() else {
+    let Some(target) = state.target.as_ref() else {
         return Err(RenderError::InvalidImage {
             width,
             height,
             reason: "GPU surface is unavailable",
         });
     };
-    state.renderer.render_to_surface(scene, surface)?;
-    let image = Image::try_from(surface.clone_texture()).map_err(|_| {
-        RenderError::GpuResource("could not import the rendered texture into Slint")
-    })?;
+    state.renderer.render_to_surface(scene, &target.surface)?;
     Ok(CanvasFrame {
-        image,
+        image: target.image.clone(),
         width,
         height,
         backend: CanvasBackend::Gpu,

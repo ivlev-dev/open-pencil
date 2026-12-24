@@ -223,12 +223,11 @@ fn ipc_flow_serves_document_tree_selection_tools_history_save_and_export() {
         IpcRequest::Save,
     ));
     assert_eq!(saved["name"], "Sketch");
-    assert_eq!(
+    assert!(
         app.window()
             .global::<AppState>()
             .get_status_message()
-            .as_str(),
-        "Document saved."
+            .is_empty()
     );
 
     let png_path = dir.path().join("export.png");
@@ -246,12 +245,11 @@ fn ipc_flow_serves_document_tree_selection_tools_history_save_and_export() {
     assert_eq!(exported["path"], png_path.display().to_string());
     assert!(std::fs::read(&png_path).unwrap().starts_with(b"\x89PNG"));
     app.poll_backend();
-    assert_eq!(
+    assert!(
         app.window()
             .global::<AppState>()
             .get_status_message()
-            .as_str(),
-        format!("Exported to {}.", png_path.display())
+            .is_empty()
     );
 
     let svg_path = dir.path().join("export.svg");
@@ -385,13 +383,10 @@ fn clipboard_flow_copies_and_pastes_selection_text_and_png_in_memory() {
     assert!(content.html.is_some());
     assert!(content.svg.is_some());
     assert!(content.png.is_some());
-    assert_eq!(state.get_status_message().as_str(), "Copied to clipboard.");
+    assert!(state.get_status_message().is_empty());
 
     actions.invoke_paste_clipboard();
-    assert_eq!(
-        state.get_status_message().as_str(),
-        "Pasted from clipboard."
-    );
+    assert!(state.get_status_message().is_empty());
     let after = app.active_document().unwrap().node_count();
     assert!(after > before, "pasting nodes should add nodes");
 
@@ -422,7 +417,7 @@ fn clipboard_flow_copies_and_pastes_selection_text_and_png_in_memory() {
     assert!(document.nodes().any(|node| node.name.as_str() == "Image"));
 
     actions.invoke_cut_selection();
-    assert_eq!(state.get_status_message().as_str(), "Cut to clipboard.");
+    assert!(state.get_status_message().is_empty());
 }
 
 #[test]

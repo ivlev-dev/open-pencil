@@ -57,6 +57,40 @@ impl Editor {
         Ok(Self::from_parts(document, state))
     }
 
+    /// Builds an editor from a live document and state without serializing the document.
+    pub fn from_document_with_state(
+        document: Document,
+        mut state: EditorState,
+    ) -> Result<Self, EditorError> {
+        document.validate()?;
+        match state.current_page {
+            Some(page) if document.is_page(page) => {}
+            Some(page) => {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "current page {page} is not a page root"
+                )));
+            }
+            None => {
+                state.current_page = document.default_page();
+            }
+        }
+        let mut seen = HashSet::with_capacity(state.selection.len());
+        for id in &state.selection {
+            if !document.contains(*id) || document.is_page(*id) {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "selection contains invalid node {id}"
+                )));
+            }
+            if !seen.insert(*id) {
+                return Err(EditorError::InvalidSnapshot(format!(
+                    "selection contains duplicate node {id}"
+                )));
+            }
+        }
+        state.document_version = document.revision();
+        Ok(Self::from_parts(document, state))
+    }
+
     /// Serializes an editor snapshot to JSON.
     pub fn to_json(&self) -> Result<String, EditorError> {
         let snapshot = EditorSnapshotRef {

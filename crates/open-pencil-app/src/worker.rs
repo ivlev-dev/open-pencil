@@ -134,7 +134,7 @@ fn worker_main(
     while let Ok(command) = commands.recv() {
         let requested_open = match &command {
             Command::OpenDesign(id) => Some(Some(*id)),
-            Command::OpenDocument { .. } => Some(None),
+            Command::OpenDocument { .. } | Command::CreateDesign { open: true, .. } => Some(None),
             _ => None,
         };
         let saved = match &command {

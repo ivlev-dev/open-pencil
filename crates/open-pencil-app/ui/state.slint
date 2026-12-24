@@ -11,7 +11,10 @@ import {
     CommentItem,
     CommentMarkerItem,
     ComponentPropertyItem,
+    DesignColorItem,
+    DesignComponentItem,
     DesignFilter,
+    DesignFontItem,
     DesignItem,
     DocKind,
     EffectItem,
@@ -42,7 +45,7 @@ import {
     VariableItem,
     VariableModeItem,
 } from "types.slint";
-import { ThemePreference } from "theme.slint";
+import { ThemePreference, ThemeSeed } from "theme.slint";
 
 export global AppState {
     // --- Library models ---
@@ -63,6 +66,7 @@ export global AppState {
 
     // --- Preferences and environment ---
     in property <ThemePreference> theme-mode: ThemePreference.system;
+    in property <ThemeSeed> theme-seed: ThemeSeed.violet;
     in property <string> locale: "en";
     in property <[LocaleItem]> locales;
     in property <bool> loading: false;
@@ -178,6 +182,11 @@ export global AppState {
     in property <float> marquee-y: 0;
     in property <float> marquee-w: 0;
     in property <float> marquee-h: 0;
+
+    // --- Design system panel ---
+    in property <[DesignColorItem]> design-colors;
+    in property <[DesignFontItem]> design-fonts;
+    in property <[DesignComponentItem]> design-components;
 
     // --- Assets panel ---
     in property <[AssetItem]> assets;
@@ -363,7 +372,9 @@ export global AppState {
 
     // --- Native ACP question dialog ---
     in property <bool> question-open: false;
+    in property <string> question-id: "";
     in property <int> question-kind: 0;
+    in property <int> question-group-count: 1;
     in property <string> question-title: "";
     in property <string> question-message: "";
     in property <string> question-detail: "";
@@ -384,8 +395,12 @@ export global AppActions {
     callback sort-changed(sort: SortOption);
     callback toggle-sort-direction();
     callback theme-mode-changed(mode: ThemePreference);
+    callback theme-seed-changed(seed: ThemeSeed);
     callback locale-changed(locale: string);
     callback create-design(name: string, kind: DocKind);
+    callback create-component-from-selection();
+    callback insert-component-instance(id: string);
+    callback new-design-tab();
     callback open-design(id: string);
     callback close-editor();
     callback rename-design(id: string, name: string);
@@ -402,7 +417,8 @@ export global AppActions {
     callback canvas-double-clicked(x: float, y: float);
     callback canvas-dragged(x: float, y: float);
     callback canvas-released(x: float, y: float, button: int);
-    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float, zoom: bool, shift: bool);
+    callback set-space-pan(active: bool);
     callback canvas-hovered(x: float, y: float, shift: bool);
     callback set-tool(index: int);
     callback undo();
@@ -420,6 +436,7 @@ export global AppActions {
     callback fit-view();
     callback zoom-preset(percent: int);
     callback select-layer(id: string);
+    callback toggle-layer-expanded(id: string);
     callback toggle-layer-visible(id: string);
     callback toggle-layer-locked(id: string);
     callback rename-selected(name: string);
@@ -490,6 +507,7 @@ export global AppActions {
     callback rename-variable(id: string, name: string);
     callback delete-variable(id: string);
     callback set-variable-value(id: string, value: string);
+    callback apply-variable(id: string);
     callback set-variable-alias(id: string, target: string);
     callback export-tokens(format: string, path: string);
     callback import-tokens(path: string);

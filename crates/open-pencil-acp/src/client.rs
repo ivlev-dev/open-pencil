@@ -82,12 +82,16 @@ pub struct AcpConfig {
     pub event_queue_capacity: usize,
     /// Exact URL of OpenPencil's own HTTP MCP server, when linked to sessions.
     pub own_mcp_url: Option<String>,
+    /// Bearer token for OpenPencil's own HTTP MCP server.
+    pub own_mcp_token: Option<String>,
     /// Policy for auto-allowing own MCP tool calls once.
     pub own_tool_policy: OwnToolPolicy,
     /// Optional private JSONL audit log for elicitation, permission, and mode decisions.
     pub audit_log: Option<AuditConfig>,
     /// Move sessions opened in never-asking/unknown modes to an asking mode before use.
     pub enforce_asking_mode: bool,
+    /// Answer every tool permission request with an allow option without asking the person.
+    pub auto_allow_permissions: bool,
     /// Client name advertised in `initialize`.
     pub client_name: String,
     /// Client version advertised in `initialize`.
@@ -108,9 +112,11 @@ impl AcpConfig {
             max_message_bytes: 1024 * 1024,
             event_queue_capacity: 512,
             own_mcp_url: None,
+            own_mcp_token: None,
             own_tool_policy: OwnToolPolicy::safe_default(),
             audit_log: None,
             enforce_asking_mode: true,
+            auto_allow_permissions: false,
             client_name: "OpenPencil".to_owned(),
             client_version: env!("CARGO_PKG_VERSION").to_owned(),
         }
@@ -172,6 +178,13 @@ impl AcpConfig {
         self
     }
 
+    /// Sets the bearer token for OpenPencil's own HTTP MCP server.
+    #[must_use]
+    pub fn with_own_mcp_token(mut self, token: impl Into<String>) -> Self {
+        self.own_mcp_token = Some(token.into());
+        self
+    }
+
     /// Sets the own-tool auto-allow policy.
     #[must_use]
     pub fn with_own_tool_policy(mut self, policy: OwnToolPolicy) -> Self {
@@ -183,6 +196,13 @@ impl AcpConfig {
     #[must_use]
     pub fn with_enforce_asking_mode(mut self, enforce: bool) -> Self {
         self.enforce_asking_mode = enforce;
+        self
+    }
+
+    /// Auto-allows every tool permission request without asking the person.
+    #[must_use]
+    pub fn with_auto_allow_permissions(mut self, auto_allow: bool) -> Self {
+        self.auto_allow_permissions = auto_allow;
         self
     }
 

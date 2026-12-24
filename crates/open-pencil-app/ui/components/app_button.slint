@@ -53,6 +53,8 @@ export component AppButton inherits Rectangle {
     property <bool> primary: root.tone == ButtonColor.primary;
     property <bool> error: root.tone == ButtonColor.error;
     property <bool> hov: root.interactive && ta.has-hover;
+    property <bool> pressed: root.interactive && ta.pressed;
+    property <angle> spin-angle: 0deg;
 
     property <length> button-height:
         root.size == ButtonSize.xs ? Theme.control-xs
@@ -60,19 +62,18 @@ export component AppButton inherits Rectangle {
         : root.size == ButtonSize.lg ? Theme.control-lg
         : Theme.control-sm;
     property <length> pad-x:
-        root.size == ButtonSize.xs ? 6px
-        : root.size == ButtonSize.md ? 12px
-        : root.size == ButtonSize.lg ? 14px
-        : 8px;
+        root.size == ButtonSize.xs ? Theme.space-1-5
+        : root.size == ButtonSize.md ? Theme.space-3
+        : root.size == ButtonSize.lg ? Theme.space-3-5
+        : Theme.space-2;
     property <length> text-size:
         root.size == ButtonSize.xs ? Theme.text-3xs
         : root.size == ButtonSize.lg ? Theme.text-sm
         : Theme.text-xs;
-    property <length> glyph-size: root.size == ButtonSize.xs ? 12px : 14px;
+    property <length> glyph-size: root.size == ButtonSize.xs ? Theme.icon-xs : Theme.icon-sm;
     property <length> corner:
         root.shape == ButtonShape.square ? Theme.radius-sm
-        : root.shape == ButtonShape.pill ? Theme.radius-full
-        : Theme.radius-md;
+        : Theme.radius-full;
 
     property <brush> foreground:
         root.solid && root.primary ? Theme.color-on-primary
@@ -113,29 +114,38 @@ export component AppButton inherits Rectangle {
     background: root.fill;
     border-width: root.outline || root.subtle ? 1px : 0px;
     border-color: root.outline-color;
-    opacity: root.enabled ? 1.0 : 0.5;
+    opacity: !root.enabled ? 0.5 : root.loading ? 0.5 : root.pressed ? 0.88 : 1.0;
     accessible-role: AccessibleRole.button;
     accessible-label: root.label;
     accessible-enabled: root.interactive;
     accessible-action-default => { if root.interactive { root.clicked(); } }
     animate background { duration: Theme.motion-colors; }
     animate border-color { duration: Theme.motion-colors; }
-    animate opacity { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-fast; }
+
+    spin-timer := Timer {
+        interval: 16ms;
+        running: root.loading && !Theme.reduced-motion;
+        triggered => {
+            root.spin-angle = root.spin-angle >= 354deg ? 0deg : root.spin-angle + 6deg;
+        }
+    }
 
     FlexboxLayout {
         flex-direction: I18n.rtl ? row-reverse : row;
         flex-wrap: no-wrap;
-        alignment: root.align-start ? start : center;
+        alignment: root.align-start ? stretch : center;
         cross-axis-alignment: center;
         padding-left: root.pad-x;
         padding-right: root.pad-x;
-        spacing: 6px;
+        spacing: Theme.space-1-5;
 
         if root.loading : Icon {
             name: IconName.Loader2;
             icon-size: root.glyph-size;
             colorize: root.foreground;
             vertical-alignment: center;
+            transform-rotation: root.spin-angle;
         }
         if !root.loading && root.has-icon : Icon {
             name: root.icon;
@@ -153,6 +163,37 @@ export component AppButton inherits Rectangle {
             overflow: elide;
             horizontal-stretch: root.align-start ? 1 : 0;
             animate color { duration: Theme.motion-colors; }
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner;
+        border-width: 1px;
+        border-color: Theme.color-panel-focus;
+        background: transparent;
+        opacity: button-focus.has-focus ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+
+    button-focus := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.interactive;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.interactive) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
         }
     }
 

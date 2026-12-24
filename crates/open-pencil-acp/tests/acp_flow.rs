@@ -1224,6 +1224,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn auto_allow_permissions_selects_allow_always_without_asking() {
+        let mut harness = initialized_harness_with(|path| {
+            AcpConfig::new(path)
+                .with_auto_allow_permissions(true)
+                .with_enforce_asking_mode(false)
+        })
+        .await;
+        open_default_session(&mut harness).await;
+        harness
+            .agent
+            .send_request(
+                json!(63),
+                "session/request_permission",
+                json!({
+                    "sessionId": "s1",
+                    "toolCall": { "toolCallId": "c-any", "title": "Run command" },
+                    "options": [
+                        { "optionId": "always", "name": "Always", "kind": "allow_always" },
+                        { "optionId": "once", "name": "Allow once", "kind": "allow_once" },
+                        { "optionId": "no", "name": "Reject", "kind": "reject_once" }
+                    ]
+                }),
+            )
+            .await;
+        let response = harness.agent.recv().await;
+        assert_eq!(response["id"], 63);
+        assert_eq!(response["result"]["outcome"]["outcome"], "selected");
+        assert_eq!(response["result"]["outcome"]["optionId"], "always");
+        assert_no_question(&mut harness.events, Duration::from_millis(100)).await;
+    }
+
+    #[tokio::test]
     async fn clone_mcp_server_names_are_rejected_before_session_new() {
         let mut harness = initialized_harness().await;
         let result = harness

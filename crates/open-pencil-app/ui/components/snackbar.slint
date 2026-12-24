@@ -1,8 +1,8 @@
 import { Theme } from "../theme.slint";
 import { I18n } from "../i18n.slint";
 import { Icon, IconName } from "../icons.slint";
-import { Tip } from "tooltip.slint";
 import { IconButton, IconButtonSize } from "icon_button.slint";
+import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "app_button.slint";
 
 export component Snackbar inherits Rectangle {
     in property <string> message;
@@ -23,35 +23,36 @@ export component Snackbar inherits Rectangle {
         root.error ? Theme.color-error
         : root.warning ? Theme.color-warning
         : Theme.color-success;
+    property <bool> shown: false;
+    init => { root.shown = true; }
 
     height: max(36px, message-text.preferred-height + 16px);
     accessible-role: AccessibleRole.region;
     accessible-label: root.message;
     accessible-live-region: AccessibleLiveness.polite;
-    border-radius: Theme.radius-lg;
-    background: Theme.color-panel;
+    border-radius: Theme.radius-md;
+    background: Theme.color-inverse-surface;
     drop-shadow-color: Theme.bar-shadow-color;
     drop-shadow-offset-y: Theme.bar-shadow-y;
     drop-shadow-blur: Theme.bar-shadow-blur;
-    property <bool> shown: false;
-    init => { root.shown = true; }
     opacity: root.shown ? 1.0 : 0.0;
     transform-scale-x: root.shown ? 100% : 98%;
     transform-scale-y: root.shown ? 100% : 98%;
     transform-origin: { x: self.width / 2, y: 0px };
-    animate opacity { duration: Theme.motion-quick; }
-    animate transform-scale-x { duration: Theme.motion-quick; }
-    animate transform-scale-y { duration: Theme.motion-quick; }
+    animate opacity { duration: Theme.motion-quick; easing: ease-out; }
+    animate transform-scale-x { duration: Theme.motion-quick; easing: ease-out; }
+    animate transform-scale-y { duration: Theme.motion-quick; easing: ease-out; }
+
 
     FlexboxLayout {
         flex-direction: I18n.rtl ? row-reverse : row;
         flex-wrap: no-wrap;
         alignment: stretch;
-        padding-left: 12px;
-        padding-right: root.dismissible || root.action-label != "" ? 4px : 12px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        spacing: 8px;
+        padding-left: Theme.space-3;
+        padding-right: root.dismissible || root.action-label != "" ? Theme.space-1 : Theme.space-3;
+        padding-top: Theme.space-1;
+        padding-bottom: Theme.space-1;
+        spacing: Theme.space-2;
         cross-axis-alignment: center;
 
         if root.has-status-icon : Icon {
@@ -63,46 +64,28 @@ export component Snackbar inherits Rectangle {
 
         Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
             height: message-text.preferred-height;
             background: transparent;
 
             message-text := Text {
                 text: root.message;
-                color: Theme.color-surface;
+                color: Theme.color-inverse-on-surface;
                 font-size: Theme.text-xs;
-                horizontal-alignment: start;
+                line-height-factor: 1.1;
+                horizontal-alignment: I18n.rtl ? right : left;
                 vertical-alignment: center;
                 wrap: word-wrap;
                 overflow: elide;
             }
         }
 
-        if root.action-label != "" : Rectangle {
-            width: action-layout.preferred-width + 16px;
-            height: 28px;
-            border-radius: Theme.radius-md;
-            background: action-ta.has-hover ? Theme.color-primary.with-alpha(0.15) : Theme.color-primary.with-alpha(0.1);
-
-            action-layout := HorizontalLayout {
-                alignment: center;
-                cross-axis-alignment: center;
-                padding-left: 8px;
-                padding-right: 8px;
-
-                Text {
-                    text: root.action-label;
-                    color: Theme.color-primary;
-                    font-size: Theme.text-xs;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    horizontal-alignment: center;
-                }
-            }
-
-            action-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.acted(); }
-            }
+        if root.action-label != "" : AppButton {
+            label: root.action-label;
+            tone: ButtonColor.primary;
+            variant: ButtonVariant.soft;
+            size: ButtonSize.sm;
+            clicked => { root.acted(); }
         }
 
         if root.dismissible : IconButton {

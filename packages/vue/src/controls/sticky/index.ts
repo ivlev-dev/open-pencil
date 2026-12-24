@@ -1,1 +1,0 @@
-export { useStickyNote } from './use'

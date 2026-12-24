@@ -9,9 +9,27 @@ use slint::PlatformError;
 /// otherwise.
 #[cfg(feature = "wgpu")]
 pub fn configure_backend() -> Result<(), PlatformError> {
-    slint::BackendSelector::new()
-        .require_wgpu_30(slint::wgpu_30::WGPUConfiguration::default())
+    let mut settings = slint::wgpu_30::WGPUSettings::default();
+    settings.power_preference = slint::wgpu_30::wgpu::PowerPreference::from_env()
+        .unwrap_or(slint::wgpu_30::wgpu::PowerPreference::HighPerformance);
+    let configuration = slint::wgpu_30::WGPUConfiguration::Automatic(settings);
+    match slint::BackendSelector::new()
+        .require_wgpu_30(configuration)
         .select()
+    {
+        Ok(()) => Ok(()),
+        Err(gpu_error) => {
+            eprintln!(
+                "OpenPencil: WGPU backend unavailable ({gpu_error}); falling back to the default Slint backend"
+            );
+            match slint::BackendSelector::new().select() {
+                Ok(()) => Ok(()),
+                Err(default_error) => Err(PlatformError::Other(format!(
+                    "WGPU backend failed: {gpu_error}; default backend failed: {default_error}"
+                ))),
+            }
+        }
+    }
 }
 
 /// Selects Slint's default backend when the `wgpu` feature is disabled.

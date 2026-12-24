@@ -8,8 +8,18 @@ export enum ThemePreference {
     dark,
 }
 
+export enum ThemeSeed {
+    violet,
+    blue,
+    green,
+    amber,
+    rose,
+    teal,
+}
+
 export global Theme {
     in property <ThemePreference> preference: ThemePreference.system;
+    in-out property <ThemeSeed> seed: ThemeSeed.violet;
     in-out property <bool> reduced-motion: false;
 
     out property <bool> dark:
@@ -18,77 +28,203 @@ export global Theme {
 
     out property <string> font-family: "Inter";
 
+    out property <color> seed-light-primary:
+        seed == ThemeSeed.blue ? #0061A4
+        : seed == ThemeSeed.green ? #386A20
+        : seed == ThemeSeed.amber ? #7A5900
+        : seed == ThemeSeed.rose ? #A8385D
+        : seed == ThemeSeed.teal ? #006A6A
+        : #6750A4;
+    out property <color> seed-dark-primary:
+        seed == ThemeSeed.blue ? #9ECAFF
+        : seed == ThemeSeed.green ? #9ED67D
+        : seed == ThemeSeed.amber ? #F2BF48
+        : seed == ThemeSeed.rose ? #FFB1C8
+        : seed == ThemeSeed.teal ? #80D5D5
+        : #D0BCFF;
+    out property <color> seed-light-on-primary:
+        seed == ThemeSeed.blue ? #FFFFFF
+        : seed == ThemeSeed.green ? #FFFFFF
+        : seed == ThemeSeed.amber ? #FFFFFF
+        : seed == ThemeSeed.rose ? #FFFFFF
+        : seed == ThemeSeed.teal ? #FFFFFF
+        : #FFFFFF;
+    out property <color> seed-dark-on-primary:
+        seed == ThemeSeed.blue ? #003258
+        : seed == ThemeSeed.green ? #0B3900
+        : seed == ThemeSeed.amber ? #412D00
+        : seed == ThemeSeed.rose ? #620635
+        : seed == ThemeSeed.teal ? #003737
+        : #381E72;
+    out property <color> seed-light-container:
+        seed == ThemeSeed.blue ? #D1E4FF
+        : seed == ThemeSeed.green ? #B9F397
+        : seed == ThemeSeed.amber ? #FFDEA6
+        : seed == ThemeSeed.rose ? #FFD9E2
+        : seed == ThemeSeed.teal ? #9CF0F0
+        : #EADDFF;
+    out property <color> seed-dark-container:
+        seed == ThemeSeed.blue ? #00497D
+        : seed == ThemeSeed.green ? #1F510F
+        : seed == ThemeSeed.amber ? #5C4200
+        : seed == ThemeSeed.rose ? #87244B
+        : seed == ThemeSeed.teal ? #004F4F
+        : #4F378B;
+    out property <color> seed-light-on-container:
+        seed == ThemeSeed.blue ? #001D36
+        : seed == ThemeSeed.green ? #042100
+        : seed == ThemeSeed.amber ? #261A00
+        : seed == ThemeSeed.rose ? #3E001C
+        : seed == ThemeSeed.teal ? #002020
+        : #21005D;
+    out property <color> seed-dark-on-container:
+        seed == ThemeSeed.blue ? #D1E4FF
+        : seed == ThemeSeed.green ? #B9F397
+        : seed == ThemeSeed.amber ? #FFDEA6
+        : seed == ThemeSeed.rose ? #FFD9E2
+        : seed == ThemeSeed.teal ? #9CF0F0
+        : #EADDFF;
+    out property <color> seed-light-secondary-container:
+        seed == ThemeSeed.blue ? #D7E3F7
+        : seed == ThemeSeed.green ? #D1E8C1
+        : seed == ThemeSeed.amber ? #F0E0C8
+        : seed == ThemeSeed.rose ? #FAD9E1
+        : seed == ThemeSeed.teal ? #CDE7E7
+        : #E8DEF8;
+    out property <color> seed-dark-secondary-container:
+        seed == ThemeSeed.blue ? #3B4858
+        : seed == ThemeSeed.green ? #344E2A
+        : seed == ThemeSeed.amber ? #524631
+        : seed == ThemeSeed.rose ? #5D3F46
+        : seed == ThemeSeed.teal ? #324B4B
+        : #4A4458;
+    out property <color> seed-light-on-secondary-container:
+        seed == ThemeSeed.blue ? #101C2B
+        : seed == ThemeSeed.green ? #0C1F05
+        : seed == ThemeSeed.amber ? #221A0C
+        : seed == ThemeSeed.rose ? #2B161B
+        : seed == ThemeSeed.teal ? #071F1F
+        : #1D192B;
+    out property <color> seed-dark-on-secondary-container:
+        seed == ThemeSeed.blue ? #D7E3F7
+        : seed == ThemeSeed.green ? #D1E8C1
+        : seed == ThemeSeed.amber ? #F0E0C8
+        : seed == ThemeSeed.rose ? #FAD9E1
+        : seed == ThemeSeed.teal ? #CDE7E7
+        : #E8DEF8;
+    out property <color> seed-light-tertiary:
+        seed == ThemeSeed.blue ? #535F70
+        : seed == ThemeSeed.green ? #4B6455
+        : seed == ThemeSeed.amber ? #6C5D3F
+        : seed == ThemeSeed.rose ? #7E5260
+        : seed == ThemeSeed.teal ? #4B6363
+        : #7D5260;
+    out property <color> seed-dark-tertiary:
+        seed == ThemeSeed.blue ? #BBC7DB
+        : seed == ThemeSeed.green ? #B0CCB8
+        : seed == ThemeSeed.amber ? #D8C5A1
+        : seed == ThemeSeed.rose ? #EBB8C7
+        : seed == ThemeSeed.teal ? #B2CCCC
+        : #EFB8C8;
+
+    out property <color> primary: dark ? seed-dark-primary : seed-light-primary;
+    out property <color> on-primary: dark ? seed-dark-on-primary : seed-light-on-primary;
+    out property <color> primary-container: dark ? seed-dark-container : seed-light-container;
+    out property <color> on-primary-container: dark ? seed-dark-on-container : seed-light-on-container;
+    out property <color> secondary-container: dark ? seed-dark-secondary-container : seed-light-secondary-container;
+    out property <color> on-secondary-container: dark ? seed-dark-on-secondary-container : seed-light-on-secondary-container;
+    out property <color> tertiary: dark ? seed-dark-tertiary : seed-light-tertiary;
+    out property <color> surface: dark ? #141218 : #FEF7FF;
+    out property <color> surface-container-lowest: dark ? #0F0D13 : #FFFFFF;
+    out property <color> surface-container-low: dark ? #1D1B20 : #F7F2FA;
+    out property <color> surface-container: dark ? #211F26 : #F3EDF7;
+    out property <color> surface-container-high: dark ? #2B2930 : #ECE6F0;
+    out property <color> surface-container-highest: dark ? #36343B : #E6E0E9;
+    out property <color> on-surface: dark ? #E6E0E9 : #1D1B20;
+    out property <color> on-surface-variant: dark ? #CAC4D0 : #49454F;
+    out property <color> outline: dark ? #938F99 : #79747E;
+    out property <color> outline-variant: dark ? #49454F : #CAC4D0;
+    out property <color> error-color: dark ? #F2B8B5 : #B3261E;
+    out property <color> on-error-color: dark ? #601410 : #FFFFFF;
+
     out property <brush> color-white: #ffffff;
     out property <brush> color-black: #000000;
-    out property <brush> color-panel: dark ? #2a2a2a : #ffffff;
-    out property <brush> color-panel-secondary: dark ? #242424 : #f7f8fa;
-    out property <brush> color-panel-field: dark ? #383838 : #f0f1f3;
-    out property <brush> color-panel-field-hover: dark ? #404040 : #e4e7ea;
-    out property <brush> color-panel-focus: dark ? #3b82f6 : #2563eb;
-    out property <brush> color-panel-selected: dark ? #2f6fdd : #2563eb;
-    out property <brush> color-panel-selected-muted: dark ? #353b46 : #e5e7eb;
-    out property <brush> color-canvas: dark ? #1e1e1e : #f3f4f6;
-    out property <brush> color-border: dark ? #3a3a3a : #d8dce3;
-    out property <brush> color-hover: dark ? #353535 : #eef1f5;
-    out property <brush> color-accent: #2563eb;
-    out property <brush> color-on-accent: #ffffff;
-    out property <brush> color-on-primary: dark ? #1f2328 : #ffffff;
-    out property <brush> color-surface: dark ? #f0f0f0 : #1f2328;
-    out property <brush> color-muted: dark ? #a6a6a6 : #5f6673;
-    out property <brush> color-input: dark ? #1e1e1e : #ffffff;
-    out property <brush> color-component: dark ? #bb8cff : #7c3aed;
-    out property <brush> color-slot: dark ? #f45cc4 : #db2777;
-    out property <brush> color-heart: dark ? #fb7185 : #e11d48;
-    out property <brush> color-board: dark ? #b38cff : #8b5cf6;
-    out property <brush> color-slides: dark ? #ff9466 : #c2410c;
-    out property <brush> color-warning: dark ? #ffb314 : #8f5500;
-    out property <brush> color-warning-bg: dark ? #f59e0b.with-alpha(0.1) : #f59e0b.with-alpha(0.14);
-    out property <brush> color-warning-border: dark ? #f59e0b.with-alpha(0.3) : #f59e0b.with-alpha(0.32);
-    out property <brush> color-warning-action: dark ? #fcd34d : #78350f;
-    out property <brush> color-success: dark ? #4ade80 : #166534;
-    out property <brush> color-primary: dark ? #60a5fa : #1d4ed8;
-    out property <brush> color-inverted: dark ? #1f2328 : #ffffff;
-    out property <brush> color-error: dark ? #fa8585 : #b91c1c;
-    out property <brush> color-error-bg: dark ? #fa8585.with-alpha(0.1) : #b91c1c.with-alpha(0.08);
-    out property <brush> color-error-border: dark ? #fa8585.with-alpha(0.4) : #b91c1c.with-alpha(0.28);
-    out property <brush> color-error-fill: #dc2626;
-    out property <brush> color-success-fill: #16a34a;
-    out property <brush> color-checkerboard: dark ? #3a3a3a : #d1d5db;
-    out property <brush> color-checkerboard-muted: dark ? #4a4a4a : #e5e7eb;
-    out property <brush> color-ruler-bg: dark ? #242424 : #fafafb;
-    out property <brush> color-ruler-tick: dark ? #666666 : #a3abb6;
-    out property <brush> color-ruler-text: dark ? #8c8c8c : #5a6370;
-    out property <brush> color-code-keyword: dark ? #c4a7e7 : #7947a7;
-    out property <brush> color-code-tag: dark ? #82aaff : #145ca4;
-    out property <brush> color-code-string: dark ? #a3d9a5 : #276b3b;
-    out property <brush> color-code-number: dark ? #e5bc8b : #965212;
-    out property <brush> color-code-comment: dark ? #969eaa : #69727f;
-    out property <brush> color-chart-1: dark ? #3987e5 : #2a78d6;
-    out property <brush> color-chart-2: dark ? #d95926 : #eb6834;
-    out property <brush> color-chart-3: dark ? #199e70 : #1baf7a;
+    out property <brush> color-panel: surface-container-low;
+    out property <brush> color-panel-secondary: surface-container;
+    out property <brush> color-panel-elevated: surface-container-high;
+    out property <brush> color-primary-container: primary-container;
+    out property <brush> color-on-primary-container: on-primary-container;
+    out property <brush> color-secondary-container: secondary-container;
+    out property <brush> color-on-secondary-container: on-secondary-container;
+    out property <brush> color-outline: outline;
+    out property <brush> color-outline-variant: outline-variant;
+    out property <brush> color-inverse-surface: dark ? #E6E0E9 : #322F35;
+    out property <brush> color-inverse-on-surface: dark ? #322F35 : #F5EFF7;
+    out property <brush> color-panel-field: surface-container-highest;
+    out property <brush> color-panel-field-hover: surface-container-high;
+    out property <brush> color-panel-focus: primary;
+    out property <brush> color-panel-selected: primary;
+    out property <brush> color-panel-selected-muted: secondary-container;
+    out property <brush> color-canvas: surface;
+    out property <brush> color-border: outline-variant;
+    out property <brush> color-hover: dark ? #E6E0E9.with-alpha(0.08) : #1D1B20.with-alpha(0.08);
+    out property <brush> color-accent: primary;
+    out property <brush> color-on-accent: on-primary;
+    out property <brush> color-on-primary: on-primary;
+    out property <brush> color-surface: on-surface;
+    out property <brush> color-muted: on-surface-variant;
+    out property <brush> color-input: dark ? surface-container-high : #FFFBFE;
+    out property <brush> color-component: tertiary;
+    out property <brush> color-slot: dark ? #F0B8C8 : #8A3A5C;
+    out property <brush> color-heart: error-color;
+    out property <brush> color-board: tertiary;
+    out property <brush> color-slides: dark ? #FFB68A : #A34A1F;
+    out property <brush> color-warning: dark ? #FFB951 : #7A5900;
+    out property <brush> color-warning-bg: dark ? #FFB951.with-alpha(0.12) : #7A5900.with-alpha(0.1);
+    out property <brush> color-warning-border: dark ? #FFB951.with-alpha(0.32) : #7A5900.with-alpha(0.28);
+    out property <brush> color-warning-action: dark ? #FFDF9E : #5C4200;
+    out property <brush> color-success: dark ? #7ADB9A : #2E6B3F;
+    out property <brush> color-primary: primary;
+    out property <brush> color-inverted: dark ? #141218 : #FFFFFF;
+    out property <brush> color-error: error-color;
+    out property <brush> color-error-bg: error-color.with-alpha(dark ? 0.14 : 0.1);
+    out property <brush> color-error-border: error-color.with-alpha(dark ? 0.42 : 0.28);
+    out property <brush> color-error-fill: dark ? #E46962 : #B3261E;
+    out property <brush> color-success-fill: #2E7D32;
+    out property <brush> color-checkerboard: dark ? #3A3740 : #D6D0D9;
+    out property <brush> color-checkerboard-muted: dark ? #4A4651 : #E6E0E9;
+    out property <brush> color-ruler-bg: dark ? #1D1B20 : #F7F2FA;
+    out property <brush> color-ruler-tick: dark ? #6B6772 : #A9A2AD;
+    out property <brush> color-ruler-text: dark ? #938F99 : #5B5660;
+    out property <brush> color-code-keyword: dark ? #D0BCFF : #6750A4;
+    out property <brush> color-code-tag: dark ? #9ECAFF : #0061A4;
+    out property <brush> color-code-string: dark ? #A8DBA0 : #386A20;
+    out property <brush> color-code-number: dark ? #F2BF48 : #7A5900;
+    out property <brush> color-code-comment: dark ? #969EAA : #69727F;
+    out property <brush> color-chart-1: dark ? #A8C7FA : #1B5FA8;
+    out property <brush> color-chart-2: dark ? #FFB68A : #A34A1F;
+    out property <brush> color-chart-3: dark ? #85D7B0 : #1E6B4F;
 
-    out property <brush> scrim: #000000.with-alpha(0.5);
+    out property <brush> scrim: #000000.with-alpha(0.45);
 
-    out property <color> floating-shadow-color: #000000.with-alpha(0.4);
-    out property <length> floating-shadow-y: 8px;
-    out property <length> floating-shadow-blur: 30px;
-    out property <color> bar-shadow-color: dark ? #000000.with-alpha(0.5) : #000000.with-alpha(0.1);
-    out property <length> bar-shadow-y: 3px;
+    out property <color> floating-shadow-color: #000000.with-alpha(dark ? 0.45 : 0.16);
+    out property <length> floating-shadow-y: 6px;
+    out property <length> floating-shadow-blur: 22px;
+    out property <color> bar-shadow-color: dark ? #000000.with-alpha(0.55) : #000000.with-alpha(0.12);
+    out property <length> bar-shadow-y: 2px;
     out property <length> bar-shadow-blur: 8px;
     out property <color> composer-shadow-color: #000000.with-alpha(0.12);
-    out property <length> composer-shadow-y: 4px;
-    out property <length> composer-shadow-blur: 14px;
+    out property <length> composer-shadow-y: 3px;
+    out property <length> composer-shadow-blur: 12px;
 
-    out property <length> radius-xs: 2px;
-    out property <length> radius-sm: 4px;
-    out property <length> radius-md: 6px;
-    out property <length> radius-lg: 8px;
-    out property <length> radius-xl: 12px;
-    out property <length> radius-2xl: 16px;
-    out property <length> radius-3xl: 24px;
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-lg: 16px;
+    out property <length> radius-xl: 28px;
+    out property <length> radius-2xl: 28px;
+    out property <length> radius-3xl: 32px;
     out property <length> radius-full: 999px;
-
-
 
     out property <length> space-1: 4px;
     out property <length> space-2: 8px;
@@ -136,11 +272,11 @@ export global Theme {
     out property <length> text-5xl: 48px;
 
     out property <duration> motion-fast: reduced-motion ? 0ms : 120ms;
-    out property <duration> motion-normal: reduced-motion ? 0ms : 180ms;
-    out property <duration> motion-quick: reduced-motion ? 0ms : 150ms;
+    out property <duration> motion-normal: reduced-motion ? 0ms : 200ms;
+    out property <duration> motion-quick: reduced-motion ? 0ms : 160ms;
     out property <duration> motion-leave: reduced-motion ? 0ms : 100ms;
     out property <duration> motion-swap: reduced-motion ? 0ms : 75ms;
-    out property <duration> motion-colors: reduced-motion ? 0ms : 150ms;
-    out property <duration> motion-reveal: reduced-motion ? 0ms : 150ms;
-    out property <duration> motion-preview: reduced-motion ? 0ms : 200ms;
+    out property <duration> motion-colors: reduced-motion ? 0ms : 160ms;
+    out property <duration> motion-reveal: reduced-motion ? 0ms : 160ms;
+    out property <duration> motion-preview: reduced-motion ? 0ms : 220ms;
 }

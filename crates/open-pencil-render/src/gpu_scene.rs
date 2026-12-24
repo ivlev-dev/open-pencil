@@ -119,6 +119,7 @@ pub(crate) struct GpuBatch {
 }
 
 /// Everything the GPU backend needs to render one scene.
+#[derive(Debug, Default)]
 pub(crate) struct GpuFrameData {
     pub instances: Vec<GpuInstance>,
     pub batches: Vec<GpuBatch>,
@@ -130,8 +131,7 @@ struct ActiveBatch {
     sampler: BatchSampler,
     first_instance: u32,
     stop_count: usize,
-    stop_colors: [[f32; 4]; MAX_GPU_GRADIENT_STOPS],
-    stop_positions: [[f32; 4]; MAX_GPU_GRADIENT_STOPS],
+    globals: GpuGlobals,
 }
 
 struct PaintParams<'a> {
@@ -167,24 +167,30 @@ pub(crate) fn compile_scene(
     scene: &FrameScene,
     max_texture_dimension: u32,
     atlas: &GlyphAtlas,
-) -> Result<GpuFrameData, RenderError> {
+    output: &mut GpuFrameData,
+) -> Result<(), RenderError> {
     let (width, height) = scene.viewport.pixel_size()?;
+    let mut instances = std::mem::take(&mut output.instances);
+    let mut batches = std::mem::take(&mut output.batches);
+    instances.clear();
+    batches.clear();
+    instances.reserve(scene.ops.len());
+    batches.reserve(scene.ops.len().min(32));
     let mut compiler = Compiler {
         scene,
         width,
         height,
         atlas,
         max_texture_dimension,
-        instances: Vec::with_capacity(scene.ops.len()),
-        batches: Vec::with_capacity(scene.ops.len().min(32)),
+        instances,
+        batches,
         active: None,
     };
     compiler.compile();
     compiler.finish();
-    Ok(GpuFrameData {
-        instances: compiler.instances,
-        batches: compiler.batches,
-    })
+    output.instances = compiler.instances;
+    output.batches = compiler.batches;
+    Ok(())
 }
 
 impl Compiler<'_> {
@@ -689,8 +695,8 @@ impl Compiler<'_> {
         let start = active.stop_count;
         for (offset, stop) in reduced.iter().enumerate() {
             let index = start + offset;
-            active.stop_colors[index] = color_array(stop.color, 1.0);
-            active.stop_positions[index] = [stop.position, 0.0, 0.0, 0.0];
+            active.globals.stop_colors[index] = color_array(stop.color, 1.0);
+            active.globals.stop_positions[index] = [stop.position, 0.0, 0.0, 0.0];
         }
         active.stop_count += reduced.len();
         (usize_to_f32(start), usize_to_f32(reduced.len()))
@@ -731,8 +737,11 @@ impl Compiler<'_> {
             sampler,
             first_instance,
             stop_count: 0,
-            stop_colors: [[0.0; 4]; MAX_GPU_GRADIENT_STOPS],
-            stop_positions: [[0.0; 4]; MAX_GPU_GRADIENT_STOPS],
+            globals: GpuGlobals {
+                viewport: [u32_to_f32(self.width), u32_to_f32(self.height), 0.0, 0.0],
+                stop_colors: [[0.0; 4]; MAX_GPU_GRADIENT_STOPS],
+                stop_positions: [[0.0; 4]; MAX_GPU_GRADIENT_STOPS],
+            },
         });
     }
 
@@ -752,11 +761,7 @@ impl Compiler<'_> {
             sampler: active.sampler,
             first_instance: active.first_instance,
             instance_count: end - active.first_instance,
-            globals: GpuGlobals {
-                viewport: [u32_to_f32(self.width), u32_to_f32(self.height), 0.0, 0.0],
-                stop_colors: active.stop_colors,
-                stop_positions: active.stop_positions,
-            },
+            globals: active.globals,
         });
     }
 

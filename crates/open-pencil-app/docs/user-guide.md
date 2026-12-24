@@ -40,9 +40,10 @@ Some tools are still placeholders and show a hint instead of performing an actio
 
 ### Canvas
 
-- Wheel scroll zooms; use the zoom menu in the properties tab row to zoom in/out, fit the page,
-  pick 50%/100%/200%, and toggle pixel grid, snapping, rulers, minimap, cursors, design issues,
-  and comments.
+- Pan with the Hand tool, middle-mouse drag, `Space` + left-mouse drag, or the wheel/trackpad
+  (two-finger scroll). `Ctrl/Cmd` + wheel zooms around the cursor; use the zoom menu in the
+  properties tab row to zoom in/out, fit the page, pick 50%/100%/200%, and toggle pixel grid,
+  snapping, rulers, minimap, cursors, design issues, and comments.
 - The top and left rulers follow the viewport pan, zoom, and selection; the selected range is
   highlighted.
 - Selected layers show an overlay with resize and rotation handles; dragging them changes the
@@ -92,7 +93,7 @@ falls back to the CPU renderer for the rest.
 
 The AI tab connects to the local `opencode acp` agent. Send a prompt to start a session, stop an
 in-progress turn, and answer permission, mode, file-consent, and elicitation questions in the
-question dialog. The transcript distinguishes user, assistant, tool, and error messages.
+inline question card in the AI panel. The transcript distinguishes user, assistant, reasoning, tool, and error messages.
 
 ### Command palette
 

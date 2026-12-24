@@ -7,29 +7,34 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::mpsc::{self, SyncSender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use open_pencil_acp::{AcpConfig, AcpEvent};
 #[cfg(test)]
 use open_pencil_acp::{QuestionId, QuestionRequest, QuestionResponse};
-use open_pencil_editor::{Editor, EditorError, EditorSnapshot, Tool, Viewport};
+use open_pencil_editor::{Editor, EditorError, Tool, Viewport};
 use open_pencil_graph::{
     Color, Document, DocumentError, DocumentKind as GraphDocumentKind, Node, NodeId, NodeKind,
-    Point, Rect, Size, TextAlign, TextPayload, Transform, VerticalAlign,
+    PaintKind, Point, Rect, Size, TextAlign, TextPayload, Transform, VariableCollectionId,
+    VariableId, VariableType, VariableValue, VerticalAlign,
 };
+use open_pencil_mcp::{McpConfig, McpHttpServer, ToolExecutor};
 use open_pencil_protocol::{
     INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, IpcRequest, IpcResponse,
 };
 use open_pencil_store::{DesignId, DesignKind, DesignSort, ProjectId, Store};
 use open_pencil_text::TextEngine;
 use open_pencil_tools::{
-    DEFAULT_MAX_RENDER_PIXELS, RenderOptions, ToolContext, ToolRegistry, render_document_png,
+    DEFAULT_MAX_RENDER_PIXELS, RenderOptions, ToolContext, ToolError, ToolRegistry,
+    render_document_png,
 };
 use slint::{
     ComponentHandle, DataTransfer, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel,
 };
 
-use crate::ai::{AiCommand, AiEvent, AiStatus, AiWorker, ChatTranscript};
+use crate::ai::{
+    AiCommand, AiEvent, AiStatus, AiWorker, ChatMessage, ChatRole, ChatTranscript, message_blocks,
+};
 use crate::canvas::{
     CanvasEngine, DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH, FIT_PADDING, hit_test,
     hit_test_rect, normalize_rect,
@@ -46,7 +51,9 @@ use crate::inline_text::{InlineTextSession, world_to_node_local};
 use crate::inspector::{self, FillMode, color_to_slint, parse_hex_color, parse_weight};
 use crate::integration;
 use crate::ipc::{IpcJob, IpcService};
-use crate::model::{self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode};
+use crate::model::{
+    self, DesignFilter, DesignRow, LibrarySnapshot, ProjectRow, ThemeMode, ThemeSeed,
+};
 use crate::questions::{PendingAnswer, QuestionQueue};
 use crate::selection::{self, ParentOffset, ResizeCursor, ResizeHandle, SelectionHandle};
 use crate::session::{
@@ -56,14 +63,20 @@ use crate::session::{
 };
 use crate::worker::{BackendEvent, StoreWorker};
 use crate::{
-    AppActions, AppState, AppWindow, ChatMessageItem, DesignFilter as UiDesignFilter, DesignItem,
-    DocKind, ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, I18n, IconName,
+    AppActions, AppState, AppWindow, ChatBlockItem, ChatMessageItem, DesignColorItem,
+    DesignComponentItem, DesignFilter as UiDesignFilter, DesignFontItem, DesignItem, DocKind,
+    ElicitationFieldItem, ElicitationOptionItem, FillKind as UiFillKind, I18n, IconName,
     InlineSelectionRect, LayerItem, LocaleItem, PageItem, PaletteCommandItem, ProjectItem,
-    QuestionOptionItem, RulerTick, SortOption, Theme, ThemePreference,
+    QuestionOptionItem, RulerTick, SortOption, Theme, ThemePreference, ThemeSeed as UiThemeSeed,
+    VariableCollectionItem, VariableItem,
 };
 
 /// How often the UI thread polls background workers for completed work.
 const EVENT_PUMP_INTERVAL: Duration = Duration::from_millis(16);
+/// Minimum interval between deferred canvas refreshes while the AI agent is working.
+const DEFERRED_REFRESH_INTERVAL: Duration = Duration::from_millis(66);
+/// Minimum interval between streaming transcript model updates while the AI is busy.
+const AI_STREAM_SYNC_INTERVAL: Duration = Duration::from_millis(33);
 /// Zoom multiplier for the toolbar zoom buttons.
 const ZOOM_STEP: f32 = 1.2;
 /// Screen-space movement below which a press/release counts as a click, not a drag.
@@ -202,6 +215,12 @@ struct CompoundUndo {
     steps: usize,
 }
 
+struct CachedBlocks {
+    text: String,
+    model: Rc<VecModel<ChatBlockItem>>,
+    snapshot: Vec<ChatBlockItem>,
+}
+
 #[derive(Default)]
 struct AiState {
     worker: Option<AiWorker>,
@@ -210,6 +229,9 @@ struct AiState {
     status: String,
     connected: bool,
     busy: bool,
+    messages_model: Option<Rc<VecModel<ChatMessageItem>>>,
+    messages_snapshot: Vec<ChatMessageItem>,
+    block_models: std::collections::HashMap<u64, CachedBlocks>,
     #[cfg(test)]
     answers: Vec<(QuestionId, QuestionResponse)>,
 }
@@ -284,7 +306,6 @@ struct InlineEditUi {
 }
 
 enum UiNotice {
-    ExportOk(String),
     ExportErr(String),
 }
 
@@ -332,6 +353,7 @@ struct EditorUi {
 struct EditorUiKey {
     design_id: DesignId,
     revision: u64,
+    tree_version: u64,
     current_page: Option<NodeId>,
     selection: Vec<NodeId>,
     locale: Locale,
@@ -343,6 +365,7 @@ impl EditorUiKey {
         Self {
             design_id: active.design_id,
             revision: active.editor.document().revision(),
+            tree_version: active.tree_version,
             current_page: state.current_page,
             selection: state.selection.clone(),
             locale,
@@ -359,6 +382,7 @@ struct CachedLayer {
     visible: bool,
     locked: bool,
     page: bool,
+    expanded: bool,
 }
 
 struct CachedPage {
@@ -392,6 +416,7 @@ fn layers_match(active: &ActiveEditor, cached: &[CachedLayer]) -> bool {
             || cached.visible != row.visible
             || cached.locked != row.locked
             || cached.page != row.page
+            || cached.expanded != row.expanded
         {
             matches = false;
             return;
@@ -450,6 +475,7 @@ fn build_layers(active: &ActiveEditor) -> (Vec<LayerItem>, Vec<CachedLayer>) {
             visible: row.visible,
             locked: row.locked,
             page: row.page,
+            expanded: row.expanded,
         });
     });
     (items, cached)
@@ -604,7 +630,7 @@ impl EditorUi {
             DragMode::Resize {
                 handle, start_abs, ..
             } => resize_cursor_code(handle, start_abs.rotation),
-            DragMode::Rotate { .. } => CURSOR_GRABBING,
+            DragMode::Rotate { .. } | DragMode::Pan { .. } => CURSOR_GRABBING,
             DragMode::None if pointer.hover_cursor >= 0 => pointer.hover_cursor,
             _ => tool_cursor(editor.active_tool()),
         };
@@ -648,11 +674,20 @@ struct ControllerInner {
     compound_undo: RefCell<Vec<CompoundUndo>>,
     compound_redo: RefCell<Vec<CompoundUndo>>,
     shift_held: Cell<bool>,
+    space_pan: Cell<bool>,
     ai: RefCell<AiState>,
     ai_workspace: PathBuf,
     last_render_error: RefCell<Option<String>>,
     pending_close: Cell<bool>,
+    render_dirty: Cell<bool>,
+    ui_sync_dirty: Cell<bool>,
+    ai_sync_dirty: Cell<bool>,
+    last_deferred_refresh: RefCell<Option<Instant>>,
+    last_ai_sync: RefCell<Option<Instant>>,
+    design_system_key: RefCell<Option<(DesignId, u64, Locale, String)>>,
+    active_variable_collection: RefCell<Option<String>>,
     ipc: RefCell<Option<Arc<IpcService>>>,
+    mcp: RefCell<Option<McpHttpServer>>,
     clipboard: RefCell<Box<dyn ClipboardBackend>>,
     tool_undo: RefCell<Vec<Editor>>,
     tool_redo: RefCell<Vec<Editor>>,
@@ -726,6 +761,7 @@ impl ControllerInner {
             _ => None,
         };
         let imported = matches!(command, Command::ImportDesign { .. });
+        let create_open = matches!(command, Command::CreateDesign { open: true, .. });
         let applied = {
             let mut backend = self.backend.borrow_mut();
             let Backend::Inline(core) = &mut *backend else {
@@ -738,18 +774,13 @@ impl ControllerInner {
         match applied {
             (Ok(snapshot), is_new) => {
                 let opened = direct_opened.or_else(|| {
-                    open_document
+                    (open_document || create_open)
                         .then(|| snapshot.editor.as_ref().map(|session| session.design_id))
                         .flatten()
                 });
+                let _ = (imported, open_document);
                 self.apply_snapshot(snapshot);
-                if imported {
-                    self.show_info(self.tr("Design imported."));
-                } else if open_document {
-                    self.show_info(self.tr("Document opened."));
-                } else {
-                    self.clear_status();
-                }
+                self.clear_status();
                 if let Some(design_id) = opened {
                     let loaded = {
                         let mut backend = self.backend.borrow_mut();
@@ -786,6 +817,48 @@ impl ControllerInner {
             self.handle_event(event);
         }
         self.pump_ai_events();
+        self.flush_deferred_editor_ui();
+    }
+
+    fn flush_deferred_editor_ui(&self) {
+        let sync = self.ui_sync_dirty.get();
+        let render = self.render_dirty.get();
+        if !sync && !render {
+            return;
+        }
+        if self.ai.borrow().busy {
+            let now = Instant::now();
+            if let Some(last) = *self.last_deferred_refresh.borrow()
+                && now.duration_since(last) < DEFERRED_REFRESH_INTERVAL
+            {
+                return;
+            }
+        }
+        self.ui_sync_dirty.set(false);
+        self.render_dirty.set(false);
+        if sync {
+            self.sync_editor_ui();
+        }
+        if render {
+            self.render_canvas();
+        }
+        *self.last_deferred_refresh.borrow_mut() = Some(Instant::now());
+    }
+
+    fn flush_ai_sync(&self) {
+        if !self.ai_sync_dirty.get() {
+            return;
+        }
+        if self.ai.borrow().busy {
+            let now = Instant::now();
+            if let Some(last) = *self.last_ai_sync.borrow()
+                && now.duration_since(last) < AI_STREAM_SYNC_INTERVAL
+            {
+                return;
+            }
+        }
+        self.ai_sync_dirty.set(false);
+        self.sync_ai_ui();
     }
 
     fn pump_notices(&self) {
@@ -793,15 +866,8 @@ impl ControllerInner {
             let receiver = self.notices_rx.borrow();
             receiver.try_iter().collect()
         };
-        for notice in notices {
-            match notice {
-                UiNotice::ExportOk(path) => {
-                    self.show_info(self.trf("Exported to {0}.", &[&path]));
-                }
-                UiNotice::ExportErr(message) => {
-                    self.show_error(self.trf("Could not export the document: {0}", &[&message]));
-                }
-            }
+        for UiNotice::ExportErr(message) in notices {
+            self.show_error(self.trf("Could not export the document: {0}", &[&message]));
         }
     }
 
@@ -936,7 +1002,6 @@ impl ControllerInner {
         }
         if changed {
             self.sync_editor_ui();
-            self.show_info(self.tr("Document saved."));
             if self.pending_close.replace(false) {
                 self.dispatch(Command::CloseEditor);
             }
@@ -985,6 +1050,7 @@ impl ControllerInner {
         let sort_option = ui_sort(snapshot.sort);
         let sort_label = SharedString::from(snapshot.sort_label);
         let theme = ui_theme(snapshot.theme);
+        let theme_seed = ui_theme_seed(snapshot.theme_seed);
         let editor_fields = snapshot.editor.as_ref().map(|session| {
             (
                 model::shared_display(session.design_id),
@@ -1014,7 +1080,9 @@ impl ControllerInner {
         state.set_sort_label(sort_label);
         state.set_sort_descending(descending);
         state.set_theme_mode(theme);
+        state.set_theme_seed(theme_seed);
         window.global::<Theme>().set_preference(theme);
+        window.global::<Theme>().set_seed(theme_seed);
         state.set_library_error(SharedString::new());
         state.set_loading(false);
 
@@ -1030,6 +1098,8 @@ impl ControllerInner {
                 let had_editor = self.editor.borrow_mut().take().is_some();
                 *self.inline_edit.borrow_mut() = None;
                 *self.editor_ui_cache.borrow_mut() = None;
+                *self.design_system_key.borrow_mut() = None;
+                *self.active_variable_collection.borrow_mut() = None;
                 *self.pointer.borrow_mut() = PointerState::default();
                 self.tool_undo.borrow_mut().clear();
                 self.tool_redo.borrow_mut().clear();
@@ -1068,6 +1138,7 @@ impl ControllerInner {
     }
 
     fn sync_editor_ui(&self) {
+        self.ui_sync_dirty.set(false);
         let Some(window) = self.window.upgrade() else {
             return;
         };
@@ -1087,9 +1158,11 @@ impl ControllerInner {
                     let same_design_page = cached.key.design_id == key.design_id
                         && cached.key.current_page == key.current_page;
                     let revision_changed = cached.key.revision != key.revision;
+                    let tree_changed = cached.key.tree_version != key.tree_version;
                     let selection_changed = cached.key.selection != key.selection;
                     let layers_changed = !same_design_page
                         || selection_changed
+                        || tree_changed
                         || (revision_changed && !layers_match(active, &cached.layers));
                     let pages_changed = !same_design_page
                         || (revision_changed && !pages_match(active, &cached.pages));
@@ -1324,7 +1397,283 @@ impl ControllerInner {
             state.set_selection_overlay_active(false);
             state.set_selection_overlay_rotation(0.0);
         }
+        self.sync_design_system_ui(false);
         self.sync_command_palette(false);
+    }
+
+    fn sync_design_system_ui(&self, force: bool) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let state = window.global::<AppState>();
+        let (colors, fonts, components, collections, variables, variable_count, active_label) = {
+            let editor = self.editor.borrow();
+            let Some(active) = editor.as_ref() else {
+                return;
+            };
+            let document = active.editor.document();
+            let active_id = self.active_variable_collection.borrow().clone();
+            let selected_collection = active_id
+                .as_deref()
+                .and_then(|id| {
+                    document
+                        .get_variable_collection(&VariableCollectionId::new(id))
+                        .map(|collection| collection.id.clone())
+                })
+                .or_else(|| document.variable_collections().keys().next().cloned());
+            let active_key = selected_collection
+                .as_ref()
+                .map_or_else(String::new, ToString::to_string);
+            let key = (
+                active.design_id,
+                document.revision(),
+                self.locale.get(),
+                active_key.clone(),
+            );
+            if !force && self.design_system_key.borrow().as_ref() == Some(&key) {
+                return;
+            }
+            if active_id.as_deref() != Some(active_key.as_str()) {
+                *self.active_variable_collection.borrow_mut() = if active_key.is_empty() {
+                    None
+                } else {
+                    Some(active_key.clone())
+                };
+            }
+            let mut color_map: std::collections::BTreeMap<String, (Color, usize)> =
+                std::collections::BTreeMap::new();
+            let mut font_map: std::collections::BTreeMap<
+                String,
+                (usize, std::collections::BTreeSet<u16>),
+            > = std::collections::BTreeMap::new();
+            let mut component_map: std::collections::BTreeMap<
+                NodeId,
+                (String, &'static str, usize),
+            > = std::collections::BTreeMap::new();
+            for node in document.nodes() {
+                for paint in node
+                    .fills
+                    .iter()
+                    .chain(node.strokes.iter().map(|s| &s.paint))
+                {
+                    if paint.visible
+                        && let PaintKind::Solid(color) = &paint.kind
+                    {
+                        let hex = inspector::color_hex(*color);
+                        color_map
+                            .entry(hex)
+                            .and_modify(|(_, count)| *count += 1)
+                            .or_insert((*color, 1));
+                    }
+                }
+                if let Some(text) = node.text.as_deref() {
+                    font_map
+                        .entry(text.font_family.to_string())
+                        .and_modify(|(count, weights)| {
+                            *count += 1;
+                            weights.insert(text.font_weight);
+                        })
+                        .or_insert_with(|| {
+                            let mut weights = std::collections::BTreeSet::new();
+                            weights.insert(text.font_weight);
+                            (1, weights)
+                        });
+                }
+                match node.kind {
+                    NodeKind::Component => {
+                        component_map.insert(node.id, (node.name.to_string(), "Component", 0));
+                    }
+                    NodeKind::ComponentSet => {
+                        component_map.insert(node.id, (node.name.to_string(), "Component set", 0));
+                    }
+                    _ => {}
+                }
+            }
+            for node in document.nodes() {
+                if node.kind == NodeKind::Instance
+                    && let Some(component) = node.component_id
+                {
+                    if let Some(entry) = component_map.get_mut(&component) {
+                        entry.2 += 1;
+                    } else {
+                        component_map
+                            .insert(component, (String::from("Component"), "Component", 1));
+                    }
+                }
+            }
+            let mut colors: Vec<DesignColorItem> = color_map
+                .into_iter()
+                .map(|(hex, (color, count))| DesignColorItem {
+                    hex: hex.into(),
+                    swatch: inspector::color_to_slint(color),
+                    usage: count.to_string().into(),
+                })
+                .collect();
+            colors
+                .sort_by(|left, right| right.usage.cmp(&left.usage).then(left.hex.cmp(&right.hex)));
+            let fonts: Vec<DesignFontItem> = font_map
+                .into_iter()
+                .map(|(family, (count, weights))| DesignFontItem {
+                    family: family.into(),
+                    usage: count.to_string().into(),
+                    styles: weights
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                        .into(),
+                })
+                .collect();
+            let components: Vec<DesignComponentItem> = component_map
+                .into_iter()
+                .map(|(id, (name, kind_label, instances))| DesignComponentItem {
+                    id: model::shared_display(id),
+                    name: name.into(),
+                    kind_label: kind_label.into(),
+                    instances: instances.to_string().into(),
+                })
+                .collect();
+            let variable_collections: Vec<VariableCollectionItem> = document
+                .variable_collections()
+                .values()
+                .map(|collection| {
+                    let mode = document
+                        .active_variable_mode(&collection.id)
+                        .unwrap_or(&collection.default_mode);
+                    VariableCollectionItem {
+                        id: collection.id.to_string().into(),
+                        name: collection.name.as_str().into(),
+                        active_mode_id: mode.to_string().into(),
+                        active_mode_label: collection.mode_name(mode).unwrap_or("Default").into(),
+                        variable_count: document
+                            .collection_variables(&collection.id)
+                            .len()
+                            .to_string()
+                            .into(),
+                        active: selected_collection.as_ref() == Some(&collection.id),
+                    }
+                })
+                .collect();
+            let mut variables = Vec::new();
+            let mut active_label = String::new();
+            if let Some(collection_id) = selected_collection.as_ref()
+                && let Some(collection) = document.get_variable_collection(collection_id)
+            {
+                active_label = collection.name.to_string();
+                let mode = document
+                    .active_variable_mode(&collection.id)
+                    .unwrap_or(&collection.default_mode)
+                    .clone();
+                for variable in document.collection_variables(&collection.id) {
+                    let value = variable
+                        .values_by_mode
+                        .get(&mode)
+                        .or_else(|| variable.values_by_mode.get(&collection.default_mode));
+                    let is_alias = value.is_some_and(VariableValue::is_alias);
+                    let (value_text, swatch, swatch_visible) = match value {
+                        Some(VariableValue::Color(color)) => (
+                            inspector::color_hex(*color),
+                            inspector::color_to_slint(*color),
+                            true,
+                        ),
+                        Some(VariableValue::Float(number)) => (
+                            format!("{number}"),
+                            slint::Color::from_argb_u8(0, 0, 0, 0),
+                            false,
+                        ),
+                        Some(VariableValue::String(text)) => (
+                            text.to_string(),
+                            slint::Color::from_argb_u8(0, 0, 0, 0),
+                            false,
+                        ),
+                        Some(VariableValue::Boolean(flag)) => (
+                            flag.to_string(),
+                            slint::Color::from_argb_u8(0, 0, 0, 0),
+                            false,
+                        ),
+                        Some(VariableValue::Alias(alias)) => (
+                            format!("→ {}", alias.variable_id),
+                            slint::Color::from_argb_u8(0, 0, 0, 0),
+                            false,
+                        ),
+                        None => (String::new(), slint::Color::from_argb_u8(0, 0, 0, 0), false),
+                    };
+                    let type_label = match variable.variable_type {
+                        VariableType::Color => "Color",
+                        VariableType::Float => "Number",
+                        VariableType::String => "Text",
+                        VariableType::Boolean => "Boolean",
+                    };
+                    variables.push(VariableItem {
+                        id: variable.id.to_string().into(),
+                        collection_id: variable.collection_id.to_string().into(),
+                        name: variable.name.as_str().into(),
+                        r#type: match variable.variable_type {
+                            VariableType::Color => 0,
+                            VariableType::Float => 1,
+                            VariableType::String => 2,
+                            VariableType::Boolean => 3,
+                        },
+                        type_label: type_label.into(),
+                        value: value_text.clone().into(),
+                        active_mode_value: value_text.into(),
+                        is_alias,
+                        swatch,
+                        swatch_visible,
+                    });
+                }
+            }
+            let variable_count = variables.len();
+            *self.design_system_key.borrow_mut() = Some(key);
+            (
+                colors,
+                fonts,
+                components,
+                variable_collections,
+                variables,
+                variable_count,
+                active_label,
+            )
+        };
+        state.set_design_colors(ModelRc::new(VecModel::from(colors)));
+        state.set_design_fonts(ModelRc::new(VecModel::from(fonts)));
+        state.set_design_components(ModelRc::new(VecModel::from(components)));
+        state.set_variable_collections(ModelRc::new(VecModel::from(collections)));
+        state.set_variables(ModelRc::new(VecModel::from(variables)));
+        state.set_variables_count(i32::try_from(variable_count).unwrap_or(i32::MAX));
+        state.set_variables_collection_label(active_label.into());
+    }
+
+    fn refresh_design_system_ui(&self) {
+        self.sync_design_system_ui(true);
+    }
+
+    fn edit_document(&self, action: impl FnOnce(&mut Document) -> Result<(), String>) -> bool {
+        let prepared = {
+            let editor = self.editor.borrow();
+            editor.as_ref().map(|active| {
+                (
+                    active.editor.document().clone(),
+                    active.editor.selection().to_vec(),
+                    active.editor.current_page().ok(),
+                )
+            })
+        };
+        let Some((mut document, selection, page)) = prepared else {
+            self.show_error(self.tr("No document is open."));
+            return false;
+        };
+        if let Err(message) = action(&mut document) {
+            self.show_error(message);
+            return false;
+        }
+        match self.replace_editor_document(document, selection, page, true, false) {
+            Ok(()) => true,
+            Err(message) => {
+                self.show_error(message);
+                false
+            }
+        }
     }
 
     fn push_inline_edit_ui(&self, state: &AppState) {
@@ -1572,16 +1921,19 @@ impl ControllerInner {
                 project_id: None,
                 name: self.tr("Untitled design"),
                 kind: DesignKind::Design,
+                open: true,
             }),
             "new-board" => self.dispatch(Command::CreateDesign {
                 project_id: None,
                 name: self.tr("Untitled board"),
                 kind: DesignKind::Board,
+                open: true,
             }),
             "new-slides" => self.dispatch(Command::CreateDesign {
                 project_id: None,
                 name: self.tr("Untitled slides"),
                 kind: DesignKind::Slides,
+                open: true,
             }),
             "open" | "back-to-library" => self.close_editor(),
             "open-file" => self.open_file_dialog(),
@@ -1681,13 +2033,14 @@ impl ControllerInner {
     }
 
     fn render_canvas(&self) {
+        self.render_dirty.set(false);
         let Some(window) = self.window.upgrade() else {
             return;
         };
         let background = if window.global::<Theme>().get_dark() {
-            Color::from_rgb8(0x1e, 0x1e, 0x1e)
+            Color::from_rgb8(0x14, 0x12, 0x18)
         } else {
-            Color::from_rgb8(0xf3, 0xf4, 0xf6)
+            Color::from_rgb8(0xfe, 0xf7, 0xff)
         };
         let scale = window.window().scale_factor();
         let (logical_w, logical_h) = self.canvas_size.get();
@@ -1742,6 +2095,21 @@ impl ControllerInner {
         action: impl FnOnce(&mut ActiveEditor) -> Result<(), EditorError>,
         render: bool,
     ) {
+        self.with_editor_internal(action, Some(render));
+    }
+
+    fn with_editor_deferred(
+        &self,
+        action: impl FnOnce(&mut ActiveEditor) -> Result<(), EditorError>,
+    ) {
+        self.with_editor_internal(action, None);
+    }
+
+    fn with_editor_internal(
+        &self,
+        action: impl FnOnce(&mut ActiveEditor) -> Result<(), EditorError>,
+        render: Option<bool>,
+    ) {
         if self.inline_edit.borrow().is_some() {
             self.finish_inline_edit(true);
         }
@@ -1757,9 +2125,17 @@ impl ControllerInner {
             return;
         }
         *self.pointer.borrow_mut() = PointerState::default();
-        self.sync_editor_ui();
-        if render {
-            self.render_canvas();
+        match render {
+            Some(render) => {
+                self.sync_editor_ui();
+                if render {
+                    self.render_canvas();
+                }
+            }
+            None => {
+                self.ui_sync_dirty.set(true);
+                self.render_dirty.set(true);
+            }
         }
     }
 
@@ -2051,7 +2427,7 @@ impl ControllerInner {
             let tool = active.editor.active_tool();
             let viewport = active.editor.viewport();
             let screen = Point::new(x, y);
-            if button == 1 || tool == Tool::Hand {
+            if button == 1 || tool == Tool::Hand || self.space_pan.get() {
                 *self.pointer.borrow_mut() = PointerState {
                     mode: DragMode::Pan {
                         last_x: x,
@@ -2158,6 +2534,7 @@ impl ControllerInner {
         let mut error = None;
         let mut changed = false;
         let mut render = false;
+        let mut deferred = false;
         match mode {
             DragMode::None => {
                 let cursor = self.hover_cursor_at(x, y);
@@ -2184,7 +2561,7 @@ impl ControllerInner {
                     error = Some(editor_error(err));
                 }
                 changed = dx != 0.0 || dy != 0.0;
-                render = changed;
+                deferred = changed;
             }
             DragMode::MoveSelection { last_world } => {
                 let mut editor = self.editor.borrow_mut();
@@ -2316,7 +2693,10 @@ impl ControllerInner {
         if let Some(message) = error {
             self.show_error(message);
         }
-        if changed {
+        if deferred {
+            self.ui_sync_dirty.set(true);
+            self.render_dirty.set(true);
+        } else if changed {
             self.sync_editor_ui();
             if render {
                 self.render_canvas();
@@ -2579,31 +2959,71 @@ impl ControllerInner {
         self.render_canvas();
     }
 
-    fn canvas_scrolled(&self, x: f32, y: f32, _delta_x: f32, delta_y: f32) {
-        if delta_y == 0.0 {
+    fn canvas_scrolled(
+        &self,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        zoom_modifier: bool,
+        shift_modifier: bool,
+    ) {
+        if !delta_x.is_finite() || !delta_y.is_finite() {
             return;
         }
-        let factor = if delta_y < 0.0 { 1.1 } else { 1.0 / 1.1 };
+        if zoom_modifier {
+            if delta_y == 0.0 {
+                return;
+            }
+            let magnitude = delta_y.abs().clamp(1.0, 160.0);
+            let scale = 1.002_f32.powf(magnitude);
+            let factor = if delta_y > 0.0 { 1.0 / scale } else { scale };
+            let mut error = None;
+            {
+                let mut editor = self.editor.borrow_mut();
+                let Some(active) = editor.as_mut() else {
+                    return;
+                };
+                let viewport = active.editor.viewport();
+                let screen = Point::new(x, y);
+                let world = viewport.screen_to_world(screen);
+                let zoom = Viewport::clamp_zoom(viewport.zoom * factor);
+                let pan = Point::new(x - world.x * zoom, y - world.y * zoom);
+                if let Err(err) = active.editor.set_viewport(pan, zoom) {
+                    error = Some(editor_error(err));
+                }
+            }
+            if let Some(message) = error {
+                self.show_error(message);
+            } else {
+                self.ui_sync_dirty.set(true);
+                self.render_dirty.set(true);
+            }
+            return;
+        }
+        let (pan_x, pan_y) = if shift_modifier {
+            (if delta_x != 0.0 { delta_x } else { delta_y }, 0.0)
+        } else {
+            (delta_x, delta_y)
+        };
+        if pan_x == 0.0 && pan_y == 0.0 {
+            return;
+        }
         let mut error = None;
         {
             let mut editor = self.editor.borrow_mut();
             let Some(active) = editor.as_mut() else {
                 return;
             };
-            let viewport = active.editor.viewport();
-            let screen = Point::new(x, y);
-            let world = viewport.screen_to_world(screen);
-            let zoom = Viewport::clamp_zoom(viewport.zoom * factor);
-            let pan = Point::new(x - world.x * zoom, y - world.y * zoom);
-            if let Err(err) = active.editor.set_viewport(pan, zoom) {
+            if let Err(err) = active.editor.pan_by(pan_x, pan_y) {
                 error = Some(editor_error(err));
             }
         }
         if let Some(message) = error {
             self.show_error(message);
         } else {
-            self.sync_editor_ui();
-            self.render_canvas();
+            self.ui_sync_dirty.set(true);
+            self.render_dirty.set(true);
         }
     }
 
@@ -2641,7 +3061,14 @@ impl ControllerInner {
             self.push_ai_error(message);
             return false;
         }
-        let config = AcpConfig::new(self.ai_workspace.clone());
+        let mut config = AcpConfig::new(self.ai_workspace.clone())
+            .with_enforce_asking_mode(false)
+            .with_auto_allow_permissions(true);
+        if let Some(server) = self.mcp.borrow().as_ref() {
+            config = config
+                .with_own_mcp_url(server.mcp_url())
+                .with_own_mcp_token(server.token());
+        }
         ai.worker = Some(AiWorker::spawn(config));
         ai.connected = false;
         ai.busy = false;
@@ -2732,15 +3159,21 @@ impl ControllerInner {
     }
 
     fn push_ai_error(&self, message: String) {
-        let message = self.localize_error(message);
-        let mut ai = self.ai.borrow_mut();
-        ai.transcript.push_error(message);
-        ai.busy = false;
-        drop(ai);
+        self.record_ai_error(message);
         self.sync_ai_ui();
     }
 
+    fn record_ai_error(&self, message: String) {
+        let message = self.localize_error(message);
+        let mut ai = self.ai.borrow_mut();
+        ai.transcript.push_error(message);
+        ai.transcript.finish_streaming();
+        ai.busy = false;
+    }
+
     fn pump_ai_events(&self) {
+        let mut messages_dirty = false;
+        let mut questions_dirty = false;
         loop {
             let event = {
                 let ai = self.ai.borrow();
@@ -2749,115 +3182,112 @@ impl ControllerInner {
             let Some(event) = event else {
                 break;
             };
-            self.handle_ai_event(event);
-        }
-    }
-
-    fn handle_ai_event(&self, event: AiEvent) {
-        match event {
-            AiEvent::Status { status, message } => {
-                {
+            match event {
+                AiEvent::Status { status, message } => {
                     let mut ai = self.ai.borrow_mut();
                     ai.connected = status == AiStatus::Connected;
                     ai.status = message;
+                    messages_dirty = true;
                 }
-                self.sync_ai_ui();
-            }
-            AiEvent::Busy(busy) => {
-                {
+                AiEvent::Busy(busy) => {
                     let mut ai = self.ai.borrow_mut();
+                    if !busy {
+                        ai.transcript.finish_streaming();
+                    }
                     ai.busy = busy;
+                    messages_dirty = true;
                 }
-                self.sync_ai_ui();
-            }
-            AiEvent::Acp(event) => self.handle_acp_event(*event),
-            AiEvent::PromptFinished { stop_reason } => {
-                if stop_reason != "end_turn" {
+                AiEvent::Acp(event) => {
+                    let (messages, questions) = self.apply_acp_event(*event);
+                    messages_dirty |= messages;
+                    questions_dirty |= questions;
+                }
+                AiEvent::PromptFinished { stop_reason } => {
                     let mut ai = self.ai.borrow_mut();
-                    ai.transcript
-                        .push_info(self.trf("Turn finished: {0}", &[&stop_reason]));
+                    ai.transcript.finish_streaming();
+                    if stop_reason != "end_turn" {
+                        ai.transcript
+                            .push_info(self.trf("Turn finished: {0}", &[&stop_reason]));
+                    }
                     ai.busy = false;
-                } else {
-                    self.ai.borrow_mut().busy = false;
+                    messages_dirty = true;
                 }
-                self.sync_ai_ui();
+                AiEvent::Error(message) => {
+                    self.record_ai_error(message);
+                    messages_dirty = true;
+                }
             }
-            AiEvent::Error(message) => self.push_ai_error(message),
+        }
+        if messages_dirty {
+            self.ai_sync_dirty.set(true);
+        }
+        self.flush_ai_sync();
+        if questions_dirty {
+            self.sync_question_ui();
         }
     }
 
-    fn handle_acp_event(&self, event: AcpEvent) {
+    fn apply_acp_event(&self, event: AcpEvent) -> (bool, bool) {
         match event {
             AcpEvent::Update { update, .. } => {
-                {
-                    let mut ai = self.ai.borrow_mut();
-                    ai.transcript.apply_update(&update);
-                }
-                self.sync_ai_ui();
+                let mut ai = self.ai.borrow_mut();
+                ai.transcript.apply_update(&update);
+                (true, false)
             }
             AcpEvent::Question(request) => {
-                {
-                    let mut ai = self.ai.borrow_mut();
-                    ai.questions.push(request);
-                }
-                self.sync_question_ui();
+                self.ai.borrow_mut().questions.push(request);
+                (false, true)
             }
             AcpEvent::QuestionResolved { question_id, .. } => {
-                {
-                    let mut ai = self.ai.borrow_mut();
-                    let _removed = ai.questions.remove(question_id);
-                }
-                self.sync_question_ui();
+                let _removed = self.ai.borrow_mut().questions.remove(question_id);
+                (false, true)
             }
             AcpEvent::ModeViolation { mode, reverted, .. } => {
-                {
-                    let suffix = if reverted {
-                        self.tr(" and was reverted")
-                    } else {
-                        String::new()
-                    };
-                    let message = self.trf(
-                        "Agent tried to switch to unsafe mode “{0}”{1}.",
-                        &[&mode, &suffix],
-                    );
-                    let mut ai = self.ai.borrow_mut();
-                    ai.transcript.push_error(message);
-                }
-                self.sync_ai_ui();
+                let suffix = if reverted {
+                    self.tr(" and was reverted")
+                } else {
+                    String::new()
+                };
+                let message = self.trf(
+                    "Agent tried to switch to unsafe mode “{0}”{1}.",
+                    &[&mode, &suffix],
+                );
+                let mut ai = self.ai.borrow_mut();
+                ai.transcript.finish_streaming();
+                ai.transcript.push_error(message);
+                (true, false)
             }
             AcpEvent::Error { message } => {
-                self.push_ai_error(self.trf("AI agent error: {0}", &[&message]));
+                self.record_ai_error(self.trf("AI agent error: {0}", &[&message]));
+                (true, false)
             }
             AcpEvent::Closed { code, unexpected } => {
-                {
-                    let mut ai = self.ai.borrow_mut();
-                    ai.connected = false;
-                    ai.busy = false;
-                    ai.status = self.tr("Disconnected");
-                    let exit = code.map_or_else(String::new, |code| {
-                        let code = code.to_string();
-                        self.trf(" (exit code {0})", &[&code])
-                    });
-                    let unexpected_text = if unexpected {
-                        self.tr(", unexpectedly")
-                    } else {
-                        String::new()
-                    };
-                    let message =
-                        self.trf("Agent connection closed{0}{1}.", &[&exit, &unexpected_text]);
-                    ai.transcript.push_info(message);
-                }
-                self.sync_ai_ui();
+                let exit = code.map_or_else(String::new, |code| {
+                    let code = code.to_string();
+                    self.trf(" (exit code {0})", &[&code])
+                });
+                let unexpected_text = if unexpected {
+                    self.tr(", unexpectedly")
+                } else {
+                    String::new()
+                };
+                let message =
+                    self.trf("Agent connection closed{0}{1}.", &[&exit, &unexpected_text]);
+                let mut ai = self.ai.borrow_mut();
+                ai.connected = false;
+                ai.busy = false;
+                ai.status = self.tr("Disconnected");
+                ai.transcript.finish_streaming();
+                ai.transcript.push_info(message);
+                (true, false)
             }
             AcpEvent::SessionOpened { info } => {
-                {
-                    let mut ai = self.ai.borrow_mut();
-                    let message = self.trf("Session {0} opened.", &[&info.session_id]);
-                    ai.transcript.push_info(message);
-                }
-                self.sync_ai_ui();
+                let message = self.trf("Session {0} opened.", &[&info.session_id]);
+                let mut ai = self.ai.borrow_mut();
+                ai.transcript.push_info(message);
+                (true, false)
             }
-            AcpEvent::Audit(_) => {}
+            AcpEvent::Audit(_) => (false, false),
         }
     }
 
@@ -2867,27 +3297,76 @@ impl ControllerInner {
         };
         let state = window.global::<AppState>();
         let (connected, busy, status, messages) = {
-            let ai = self.ai.borrow();
-            let messages = ai
-                .transcript
-                .messages()
-                .iter()
-                .map(|message| ChatMessageItem {
-                    role: message.role.as_i32(),
-                    text: message.text.as_str().into(),
-                })
-                .collect::<Vec<_>>();
-            (
-                ai.connected,
-                ai.busy,
-                i18n::translate(self.locale.get(), &ai.status),
-                messages,
-            )
+            let mut ai = self.ai.borrow_mut();
+            let connected = ai.connected;
+            let busy = ai.busy;
+            let status = i18n::translate(self.locale.get(), &ai.status);
+            let AiState {
+                transcript,
+                block_models,
+                ..
+            } = &mut *ai;
+            let source = transcript.messages();
+            let first_id = source.first().map_or(0, |message| message.id);
+            block_models.retain(|id, _| *id >= first_id);
+            let mut messages = Vec::with_capacity(source.len());
+            for message in source {
+                let blocks = if matches!(message.role, ChatRole::Agent | ChatRole::Thought) {
+                    let cached = block_models.entry(message.id).or_insert_with(|| {
+                        let items = chat_block_items(&message.text);
+                        CachedBlocks {
+                            text: message.text.clone(),
+                            model: Rc::new(VecModel::from(items.clone())),
+                            snapshot: items,
+                        }
+                    });
+                    if cached.text != message.text {
+                        let items = chat_block_items(&message.text);
+                        sync_vec_model_cached(
+                            &cached.model,
+                            &mut cached.snapshot,
+                            &items,
+                            chat_block_same,
+                        );
+                        cached.text.clone_from(&message.text);
+                    }
+                    ModelRc::new(Rc::clone(&cached.model))
+                } else {
+                    ModelRc::new(VecModel::from(Vec::new()))
+                };
+                let mut item = chat_message_item(message);
+                item.blocks = blocks;
+                messages.push(item);
+            }
+            (connected, busy, status, messages)
         };
         state.set_ai_connected(connected);
         state.set_ai_busy(busy);
         state.set_ai_status(status.into());
-        state.set_ai_messages(ModelRc::new(VecModel::from(messages)));
+        let (first_bind, messages_model, mut messages_prev) = {
+            let mut ai = self.ai.borrow_mut();
+            let first_bind = ai.messages_model.is_none();
+            let messages_model = Rc::clone(
+                ai.messages_model
+                    .get_or_insert_with(|| Rc::new(VecModel::from(Vec::new()))),
+            );
+            (
+                first_bind,
+                messages_model,
+                std::mem::take(&mut ai.messages_snapshot),
+            )
+        };
+        sync_vec_model_cached(
+            &messages_model,
+            &mut messages_prev,
+            &messages,
+            chat_message_same,
+        );
+        if first_bind {
+            state.set_ai_messages(ModelRc::new(messages_model));
+        }
+        self.ai.borrow_mut().messages_snapshot = messages_prev;
+        *self.last_ai_sync.borrow_mut() = Some(Instant::now());
     }
 
     fn sync_question_ui(&self) {
@@ -2898,6 +3377,8 @@ impl ControllerInner {
         let view = { self.ai.borrow().questions.view() };
         let Some(view) = view else {
             state.set_question_open(false);
+            state.set_question_id("".into());
+            state.set_question_group_count(1);
             state.set_question_options(ModelRc::new(VecModel::from(Vec::new())));
             state.set_question_fields(ModelRc::new(VecModel::from(Vec::new())));
             state.set_question_field_options(ModelRc::new(VecModel::from(Vec::new())));
@@ -2928,6 +3409,7 @@ impl ControllerInner {
                 value: field.value.as_str().into(),
                 bool_value: field.bool_value,
                 placeholder: field.placeholder.as_str().into(),
+                group: field.group,
             })
             .collect();
         let field_options: Vec<ElicitationOptionItem> = view
@@ -2941,7 +3423,9 @@ impl ControllerInner {
             })
             .collect();
         state.set_question_open(true);
+        state.set_question_id(view.id.to_string().into());
         state.set_question_kind(view.kind.as_i32());
+        state.set_question_group_count(view.groups.max(1));
         state.set_question_title(view.title.as_str().into());
         state.set_question_message(view.message.as_str().into());
         state.set_question_detail(view.detail.as_str().into());
@@ -2949,8 +3433,12 @@ impl ControllerInner {
         let position = view.position.to_string();
         let queued = view.queued.to_string();
         state.set_question_queue_label(
-            self.trf("Question {0} of {1}", &[&position, &queued])
-                .into(),
+            if view.queued > 1 {
+                self.trf("Question {0} of {1}", &[&position, &queued])
+            } else {
+                String::new()
+            }
+            .into(),
         );
         state.set_question_options(ModelRc::new(VecModel::from(options)));
         state.set_question_fields(ModelRc::new(VecModel::from(fields)));
@@ -3059,7 +3547,6 @@ impl ControllerInner {
                 ) {
                     Ok(output) => {
                         let text = output.path.display().to_string();
-                        let _notice = notices.send(UiNotice::ExportOk(text.clone()));
                         ipc_ok(serde_json::json!({
                             "path": text,
                             "format": output.format,
@@ -3297,33 +3784,27 @@ impl ControllerInner {
             Ok(value) => value,
             Err(error) => return ipc_error(error.code(), error.to_string()),
         };
-        let document = context.document().clone();
-        let current_page = context.current_page();
-        let selection = context.selection().to_vec();
+        let (document, current_page, selection) = context.into_parts();
         if document.revision() != prepared.3 {
             if let Err(message) =
-                self.replace_editor_document(&document, selection, current_page, true)
+                self.replace_editor_document(document, selection, current_page, true, true)
             {
                 return ipc_error(INTERNAL_ERROR, message);
             }
-            self.show_info(self.trf("Tool {0} completed.", &[name]));
         } else {
-            self.with_editor(
-                |active| {
-                    if let Some(page) = current_page
-                        && active.editor.current_page().ok() != Some(page)
-                    {
-                        active.editor.switch_page(page)?;
-                    }
-                    if selection.is_empty() {
-                        active.editor.select_none();
-                    } else {
-                        active.editor.select(&selection)?;
-                    }
-                    Ok(())
-                },
-                true,
-            );
+            self.with_editor_deferred(|active| {
+                if let Some(page) = current_page
+                    && active.editor.current_page().ok() != Some(page)
+                {
+                    active.editor.switch_page(page)?;
+                }
+                if selection.is_empty() {
+                    active.editor.select_none();
+                } else {
+                    active.editor.select(&selection)?;
+                }
+                Ok(())
+            });
         }
         ipc_ok(result)
     }
@@ -3387,12 +3868,7 @@ impl ControllerInner {
             }
         };
         match outcome {
-            Ok(()) => {
-                if !inline {
-                    self.show_info(self.trf("Opening {0}…", &[trimmed]));
-                }
-                ipc_ok(serde_json::json!({"path": trimmed, "queued": !inline}))
-            }
+            Ok(()) => ipc_ok(serde_json::json!({"path": trimmed, "queued": !inline})),
             Err(message) => ipc_error(INTERNAL_ERROR, message),
         }
     }
@@ -3417,7 +3893,6 @@ impl ControllerInner {
         match export_document(&snapshot.0, format, path_buf.as_deref(), snapshot.1, page) {
             Ok(output) => {
                 let text = output.path.display().to_string();
-                self.show_info(self.trf("Exported to {0}.", &[&text]));
                 ipc_ok(serde_json::json!({
                     "path": text,
                     "format": output.format,
@@ -3430,10 +3905,11 @@ impl ControllerInner {
 
     fn replace_editor_document(
         &self,
-        document: &Document,
+        document: Document,
         selection: Vec<NodeId>,
         current_page: Option<NodeId>,
         mark_dirty: bool,
+        deferred: bool,
     ) -> Result<(), String> {
         let old_editor = {
             let mut editor = self.editor.borrow_mut();
@@ -3456,11 +3932,8 @@ impl ControllerInner {
                 .into_iter()
                 .filter(|id| document.contains(*id) && !document.is_page(*id))
                 .collect();
-            let snapshot = EditorSnapshot {
-                document: document.snapshot(),
-                state,
-            };
-            let new_editor = Editor::from_snapshot(snapshot).map_err(editor_error)?;
+            let new_editor =
+                Editor::from_document_with_state(document, state).map_err(editor_error)?;
             std::mem::replace(&mut active.editor, new_editor)
         };
         {
@@ -3474,8 +3947,13 @@ impl ControllerInner {
         self.compound_undo.borrow_mut().clear();
         self.compound_redo.borrow_mut().clear();
         *self.pointer.borrow_mut() = PointerState::default();
-        self.sync_editor_ui();
-        self.render_canvas();
+        if deferred {
+            self.ui_sync_dirty.set(true);
+            self.render_dirty.set(true);
+        } else {
+            self.sync_editor_ui();
+            self.render_canvas();
+        }
         Ok(())
     }
 
@@ -3541,9 +4019,6 @@ impl ControllerInner {
                 },
                 true,
             );
-            self.show_info(self.tr("Cut to clipboard."));
-        } else {
-            self.show_info(self.tr("Copied to clipboard."));
         }
     }
 
@@ -3559,7 +4034,7 @@ impl ControllerInner {
                 paste_content(&mut document, page, content).map_err(|error| error.to_string())?;
             (document, outcome.ids(), Some(page))
         };
-        self.replace_editor_document(&document, selection, page, true)
+        self.replace_editor_document(document, selection, page, true, false)
     }
 
     fn paste_clipboard(&self) {
@@ -3580,11 +4055,8 @@ impl ControllerInner {
             self.show_error(self.tr("Clipboard is empty."));
             return;
         }
-        match self.apply_clipboard_content(&content) {
-            Ok(()) => self.show_info(self.tr("Pasted from clipboard.")),
-            Err(message) => {
-                self.show_error(self.trf("Could not paste from clipboard: {0}", &[&message]));
-            }
+        if let Err(message) = self.apply_clipboard_content(&content) {
+            self.show_error(self.trf("Could not paste from clipboard: {0}", &[&message]));
         }
     }
 
@@ -3596,9 +4068,7 @@ impl ControllerInner {
     fn open_file_dialog(&self) {
         if let Some(path) = integration::pick_open_document() {
             self.dispatch(Command::OpenDocument { path });
-        } else if integration::dialogs_available() {
-            self.show_info(self.tr("Open cancelled."));
-        } else {
+        } else if !integration::dialogs_available() {
             self.show_error(self.tr(
                 "File dialogs are unavailable in this environment. Enter a path from the home screen.",
             ));
@@ -3624,23 +4094,18 @@ impl ControllerInner {
         };
         let default_name = format!("{}.{}", prepared.2, parsed.extension());
         let Some(path) = integration::pick_save_document(&default_name, parsed.extension()) else {
-            if integration::dialogs_available() {
-                self.show_info(self.tr("Export cancelled."));
-            } else {
+            if !integration::dialogs_available() {
                 self.show_error(self.tr("File dialogs are unavailable in this environment."));
             }
             return;
         };
-        match export_document(&prepared.0, parsed.name(), Some(&path), prepared.1, None) {
-            Ok(output) => {
-                self.show_info(self.trf("Exported to {0}.", &[&output.path.display().to_string()]));
-            }
-            Err(error) => {
-                self.show_error(self.trf(
-                    "Could not export the document: {0}",
-                    &[&error.user_message()],
-                ));
-            }
+        if let Err(error) =
+            export_document(&prepared.0, parsed.name(), Some(&path), prepared.1, None)
+        {
+            self.show_error(self.trf(
+                "Could not export the document: {0}",
+                &[&error.user_message()],
+            ));
         }
     }
 
@@ -3654,13 +4119,8 @@ impl ControllerInner {
                     plain_text: Some(text.to_string()),
                     ..ClipboardContent::default()
                 };
-                match self.apply_clipboard_content(&content) {
-                    Ok(()) => self.show_info(self.tr("Pasted from clipboard.")),
-                    Err(message) => {
-                        self.show_error(
-                            self.trf("Could not paste from clipboard: {0}", &[&message]),
-                        );
-                    }
+                if let Err(message) = self.apply_clipboard_content(&content) {
+                    self.show_error(self.trf("Could not paste from clipboard: {0}", &[&message]));
                 }
             }
             return;
@@ -3678,9 +4138,8 @@ impl ControllerInner {
                             png: Some(bytes),
                             ..ClipboardContent::default()
                         };
-                        match self.apply_clipboard_content(&content) {
-                            Ok(()) => self.show_info(self.tr("Image inserted.")),
-                            Err(message) => self.show_error(message),
+                        if let Err(message) = self.apply_clipboard_content(&content) {
+                            self.show_error(message);
                         }
                     }
                     Err(error) => self.show_error(self.trf(
@@ -3739,6 +4198,91 @@ impl ControllerInner {
             state.set_status_message(SharedString::new());
             state.set_status_error(false);
         }
+    }
+}
+
+fn chat_message_item(message: &ChatMessage) -> ChatMessageItem {
+    ChatMessageItem {
+        id: message.id.to_string().into(),
+        role: message.role.as_i32(),
+        text: message.text.as_str().into(),
+        streaming: message.streaming,
+        reasoning_seconds: i32::try_from(message.reasoning_seconds.unwrap_or(0))
+            .unwrap_or(i32::MAX),
+        tool_state: message.tool_state.as_i32(),
+        tool_title: message.tool_title.as_deref().unwrap_or("").into(),
+        blocks: ModelRc::new(VecModel::from(Vec::new())),
+    }
+}
+
+fn chat_block_items(text: &str) -> Vec<ChatBlockItem> {
+    message_blocks(text)
+        .into_iter()
+        .map(|block| ChatBlockItem {
+            kind: block.kind.as_i32(),
+            text: block.text.into(),
+            language: block.language.into(),
+        })
+        .collect()
+}
+
+fn chat_message_same(left: &ChatMessageItem, right: &ChatMessageItem) -> bool {
+    left.id == right.id
+        && left.role == right.role
+        && left.text == right.text
+        && left.streaming == right.streaming
+        && left.reasoning_seconds == right.reasoning_seconds
+        && left.tool_state == right.tool_state
+        && left.tool_title == right.tool_title
+}
+
+fn chat_block_same(left: &ChatBlockItem, right: &ChatBlockItem) -> bool {
+    left.kind == right.kind && left.text == right.text && left.language == right.language
+}
+
+fn sync_vec_model_cached<T: Clone + 'static>(
+    model: &VecModel<T>,
+    previous: &mut Vec<T>,
+    items: &[T],
+    same: fn(&T, &T) -> bool,
+) {
+    for (index, item) in items.iter().enumerate() {
+        if let Some(old) = previous.get_mut(index) {
+            if !same(old, item) {
+                model.set_row_data(index, item.clone());
+                *old = item.clone();
+            }
+        } else {
+            model.push(item.clone());
+            previous.push(item.clone());
+        }
+    }
+    if previous.len() > items.len() {
+        previous.truncate(items.len());
+        for index in (items.len()..model.row_count()).rev() {
+            model.remove(index);
+        }
+    }
+}
+
+fn parse_variable_value(kind: VariableType, raw: &str) -> Result<VariableValue, String> {
+    match kind {
+        VariableType::Color => inspector::parse_hex_color(raw, "Variable value")
+            .map(VariableValue::Color)
+            .map_err(|error| error.user_message()),
+        VariableType::Float => raw
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(VariableValue::Float)
+            .ok_or_else(|| "Variable value must be a finite number.".to_owned()),
+        VariableType::String => Ok(VariableValue::String(raw.into())),
+        VariableType::Boolean => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" | "on" => Ok(VariableValue::Boolean(true)),
+            "false" | "0" | "no" | "off" => Ok(VariableValue::Boolean(false)),
+            _ => Err("Variable value must be true or false.".to_owned()),
+        },
     }
 }
 
@@ -4488,6 +5032,28 @@ const fn core_theme(mode: ThemePreference) -> ThemeMode {
     }
 }
 
+const fn ui_theme_seed(seed: ThemeSeed) -> UiThemeSeed {
+    match seed {
+        ThemeSeed::Violet => UiThemeSeed::Violet,
+        ThemeSeed::Blue => UiThemeSeed::Blue,
+        ThemeSeed::Green => UiThemeSeed::Green,
+        ThemeSeed::Amber => UiThemeSeed::Amber,
+        ThemeSeed::Rose => UiThemeSeed::Rose,
+        ThemeSeed::Teal => UiThemeSeed::Teal,
+    }
+}
+
+const fn core_theme_seed(seed: UiThemeSeed) -> ThemeSeed {
+    match seed {
+        UiThemeSeed::Violet => ThemeSeed::Violet,
+        UiThemeSeed::Blue => ThemeSeed::Blue,
+        UiThemeSeed::Green => ThemeSeed::Green,
+        UiThemeSeed::Amber => ThemeSeed::Amber,
+        UiThemeSeed::Rose => ThemeSeed::Rose,
+        UiThemeSeed::Teal => ThemeSeed::Teal,
+    }
+}
+
 fn parse_id<T: FromStr>(value: &str, what: &str) -> Result<T, AppError> {
     value
         .parse::<T>()
@@ -4526,6 +5092,7 @@ impl AppController {
         };
         let controller = Self::with_worker(data_dir, workspace)?;
         controller.ensure_ipc_from_env();
+        controller.ensure_mcp_from_env();
         Ok(controller)
     }
 
@@ -4534,7 +5101,10 @@ impl AppController {
     pub fn with_data_dir(data_dir: impl Into<PathBuf>) -> Result<Self, slint::PlatformError> {
         let data_dir = data_dir.into();
         let workspace = data_dir.join("agent-workspace");
-        Self::with_worker(Ok(data_dir), workspace)
+        let controller = Self::with_worker(Ok(data_dir), workspace)?;
+        controller.ensure_ipc_from_env();
+        controller.ensure_mcp_from_env();
+        Ok(controller)
     }
 
     /// Builds the window over a store owned synchronously by the UI thread.
@@ -4626,11 +5196,20 @@ impl AppController {
             compound_undo: RefCell::new(Vec::new()),
             compound_redo: RefCell::new(Vec::new()),
             shift_held: Cell::new(false),
+            space_pan: Cell::new(false),
             ai: RefCell::new(AiState::default()),
             ai_workspace: workspace,
             last_render_error: RefCell::new(None),
             pending_close: Cell::new(false),
+            render_dirty: Cell::new(false),
+            ui_sync_dirty: Cell::new(false),
+            ai_sync_dirty: Cell::new(false),
+            last_deferred_refresh: RefCell::new(None),
+            last_ai_sync: RefCell::new(None),
+            design_system_key: RefCell::new(None),
+            active_variable_collection: RefCell::new(None),
             ipc: RefCell::new(None),
+            mcp: RefCell::new(None),
             clipboard: RefCell::new(Box::new(FallbackClipboard::new())),
             tool_undo: RefCell::new(Vec::new()),
             tool_redo: RefCell::new(Vec::new()),
@@ -4668,6 +5247,53 @@ impl AppController {
                 );
             }
         }
+    }
+
+    fn ensure_mcp_from_env(&self) {
+        if self.inner.mcp.borrow().is_some() {
+            return;
+        }
+        let Some(ipc) = self.inner.ipc.borrow().clone() else {
+            return;
+        };
+        let workspace = self.inner.ai_workspace.clone();
+        if let Err(error) = std::fs::create_dir_all(&workspace) {
+            self.inner.show_error(self.inner.trf(
+                "Could not prepare the AI workspace: {0}",
+                &[&error.to_string()],
+            ));
+            return;
+        }
+        let config = McpConfig::new().with_root(&workspace);
+        let executor: ToolExecutor = Arc::new(move |name: &str, arguments: &serde_json::Value| {
+            match ipc.request(IpcRequest::ToolCall {
+                name: name.to_owned(),
+                arguments: arguments.clone(),
+            }) {
+                IpcResponse::Result { result } => Ok(result),
+                IpcResponse::Error { message, .. } => Err(ToolError::InvalidInput(message)),
+                IpcResponse::Pong { .. } => Err(ToolError::InvalidInput(
+                    "unexpected IPC response".to_owned(),
+                )),
+            }
+        });
+        match McpHttpServer::bind_with_executor(config, executor) {
+            Ok(server) => *self.inner.mcp.borrow_mut() = Some(server),
+            Err(error) => self.inner.show_error(
+                self.inner
+                    .trf("Could not start the MCP server: {0}", &[&error.to_string()]),
+            ),
+        }
+    }
+
+    /// Bound MCP URL of the app's own tools, when the server is running.
+    #[must_use]
+    pub fn mcp_url(&self) -> Option<String> {
+        self.inner
+            .mcp
+            .borrow()
+            .as_ref()
+            .map(|server| server.mcp_url().to_owned())
     }
 
     /// Starts the IPC server with an explicit configuration (discovery, port, limits).
@@ -4940,6 +5566,17 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
+        actions.on_theme_seed_changed(move |seed| {
+            if let Some(inner) = weak.upgrade() {
+                inner.dispatch(Command::SetThemeSeed(core_theme_seed(seed)));
+                if inner.editor.borrow().is_some() {
+                    inner.render_canvas();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
         actions.on_locale_changed(move |code| {
             if let Some(inner) = weak.upgrade()
                 && let Some(locale) = Locale::parse(code.as_str())
@@ -4956,6 +5593,20 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     project_id: None,
                     name: name.to_string(),
                     kind: core_doc_kind(kind),
+                    open: false,
+                });
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_new_design_tab(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.dispatch(Command::CreateDesign {
+                    project_id: None,
+                    name: inner.tr("Untitled design"),
+                    kind: DesignKind::Design,
+                    open: true,
                 });
             }
         });
@@ -5087,9 +5738,21 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
     }
     {
         let weak = Rc::downgrade(inner);
-        actions.on_canvas_scrolled(move |x, y, delta_x, delta_y| {
+        actions.on_canvas_scrolled(move |x, y, delta_x, delta_y, zoom, shift| {
             if let Some(inner) = weak.upgrade() {
-                inner.canvas_scrolled(x, y, delta_x, delta_y);
+                inner.canvas_scrolled(x, y, delta_x, delta_y, zoom, shift);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_space_pan(move |active| {
+            if let Some(inner) = weak.upgrade() {
+                inner.space_pan.set(active);
+                if !active && matches!(inner.pointer.borrow().mode, DragMode::Pan { .. }) {
+                    *inner.pointer.borrow_mut() = PointerState::default();
+                }
+                inner.sync_editor_ui();
             }
         });
     }
@@ -5383,6 +6046,21 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     },
                     false,
                 );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_toggle_layer_expanded(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(node_id) = parse_node_id(&id) else {
+                    inner.show_error("Unknown layer.".to_owned());
+                    return;
+                };
+                if let Some(active) = inner.editor.borrow_mut().as_mut() {
+                    active.toggle_layer_expanded(node_id);
+                }
+                inner.sync_editor_ui();
             }
         });
     }
@@ -6062,6 +6740,242 @@ fn register_callbacks(window: &AppWindow, inner: &Rc<ControllerInner>) {
                     return;
                 }
                 inner.with_editor(|active| active.editor.rename_page(page, trimmed), true);
+            }
+        });
+    }
+
+    // ----- Design system callbacks -----
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_create_component_from_selection(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.with_editor(
+                    |active| {
+                        let _component = active.editor.create_component_from_selection()?;
+                        Ok(())
+                    },
+                    true,
+                );
+                inner.refresh_design_system_ui();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_insert_component_instance(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let Some(component) = parse_node_id(&id) else {
+                    inner.show_error("Unknown component.".to_owned());
+                    return;
+                };
+                let (width, height) = inner.canvas_size.get();
+                inner.with_editor(
+                    |active| {
+                        let position = active
+                            .editor
+                            .viewport()
+                            .screen_to_world(Point::new(width / 2.0, height / 2.0));
+                        let _instance = active
+                            .editor
+                            .create_instance_on_current_page(component, position)?;
+                        Ok(())
+                    },
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_select_variable_collection(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                *inner.active_variable_collection.borrow_mut() =
+                    (!id.is_empty()).then(|| id.to_string());
+                inner.refresh_design_system_ui();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_create_variable_collection(move |name| {
+            if let Some(inner) = weak.upgrade() {
+                let trimmed = name.trim().to_owned();
+                if trimmed.is_empty() {
+                    inner.show_error(inner.tr("Variable collection name is required."));
+                    return;
+                }
+                let mut created = None;
+                let ok = inner.edit_document(|document| {
+                    let (id, _changes) = document
+                        .create_variable_collection(trimmed)
+                        .map_err(|error| error.to_string())?;
+                    created = Some(id.to_string());
+                    Ok(())
+                });
+                if ok && let Some(id) = created {
+                    *inner.active_variable_collection.borrow_mut() = Some(id);
+                    inner.refresh_design_system_ui();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_delete_variable_collection(move || {
+            if let Some(inner) = weak.upgrade() {
+                let Some(id) = inner.active_variable_collection.borrow().clone() else {
+                    return;
+                };
+                let ok = inner.edit_document(|document| {
+                    document
+                        .delete_variable_collection(&VariableCollectionId::new(id))
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                });
+                if ok {
+                    *inner.active_variable_collection.borrow_mut() = None;
+                    inner.refresh_design_system_ui();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_create_variable(move |name, vtype| {
+            if let Some(inner) = weak.upgrade() {
+                let trimmed = name.trim().to_owned();
+                if trimmed.is_empty() {
+                    inner.show_error(inner.tr("Variable name is required."));
+                    return;
+                }
+                let kind = match vtype {
+                    0 => VariableType::Color,
+                    1 => VariableType::Float,
+                    2 => VariableType::String,
+                    _ => VariableType::Boolean,
+                };
+                let active = inner.active_variable_collection.borrow().clone();
+                let mut chosen = None;
+                let ok = inner.edit_document(|document| {
+                    let collection = active
+                        .as_deref()
+                        .and_then(|id| {
+                            let id = VariableCollectionId::new(id);
+                            document
+                                .get_variable_collection(&id)
+                                .map(|collection| collection.id.clone())
+                        })
+                        .or_else(|| document.variable_collections().keys().next().cloned());
+                    let collection = match collection {
+                        Some(collection) => collection,
+                        None => {
+                            document
+                                .create_variable_collection("Design tokens")
+                                .map_err(|error| error.to_string())?
+                                .0
+                        }
+                    };
+                    chosen = Some(collection.to_string());
+                    document
+                        .create_variable(&collection, trimmed, kind)
+                        .map_err(|error| error.to_string())?;
+                    Ok(())
+                });
+                if ok {
+                    if let Some(id) = chosen {
+                        *inner.active_variable_collection.borrow_mut() = Some(id);
+                    }
+                    inner.refresh_design_system_ui();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_apply_variable(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let variable_id = VariableId::new(id.as_str());
+                let selection = {
+                    let editor = inner.editor.borrow();
+                    editor
+                        .as_ref()
+                        .and_then(|active| active.editor.primary_selection())
+                };
+                let Some(node) = selection else {
+                    inner.show_error(inner.tr("Select a layer to bind the variable."));
+                    return;
+                };
+                let variable_type = {
+                    let editor = inner.editor.borrow();
+                    editor
+                        .as_ref()
+                        .and_then(|active| active.editor.document().get_variable(&variable_id))
+                        .map(|variable| variable.variable_type)
+                };
+                let key = match variable_type {
+                    Some(VariableType::Color) => "fills.0.color",
+                    Some(VariableType::Float) => "opacity",
+                    Some(VariableType::Boolean) => "visible",
+                    Some(VariableType::String) | None => {
+                        inner.show_error(
+                            inner
+                                .tr("Only color, number, and boolean variables can be bound to a layer.")
+                                .to_owned(),
+                        );
+                        return;
+                    }
+                };
+                inner.with_editor(
+                    |active| active.editor.bind_variable(node, key, &variable_id),
+                    true,
+                );
+                inner.refresh_design_system_ui();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_delete_variable(move |id| {
+            if let Some(inner) = weak.upgrade() {
+                let id = VariableId::new(id.as_str());
+                if inner.edit_document(|document| {
+                    document
+                        .delete_variable(&id)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                }) {
+                    inner.refresh_design_system_ui();
+                }
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(inner);
+        actions.on_set_variable_value(move |id, value| {
+            if let Some(inner) = weak.upgrade() {
+                let variable_id = VariableId::new(id.as_str());
+                let raw = value.to_string();
+                if inner.edit_document(|document| {
+                    let variable = document
+                        .get_variable(&variable_id)
+                        .cloned()
+                        .ok_or_else(|| "Unknown variable.".to_owned())?;
+                    let collection = document
+                        .get_variable_collection(&variable.collection_id)
+                        .cloned()
+                        .ok_or_else(|| "Unknown variable collection.".to_owned())?;
+                    let mode = document
+                        .active_variable_mode(&variable.collection_id)
+                        .unwrap_or(&collection.default_mode)
+                        .clone();
+                    let parsed = parse_variable_value(variable.variable_type, raw.as_str())?;
+                    document
+                        .set_variable_value(&variable_id, &mode, parsed)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                }) {
+                    inner.refresh_design_system_ui();
+                }
             }
         });
     }

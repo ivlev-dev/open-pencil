@@ -28,6 +28,7 @@ open-pencil-acp.workspace = true
 open-pencil-editor.workspace = true
 open-pencil-graph.workspace = true
 open-pencil-io.workspace = true
+open-pencil-mcp.workspace = true
 open-pencil-protocol.workspace = true
 open-pencil-render.workspace = true
 open-pencil-store.workspace = true

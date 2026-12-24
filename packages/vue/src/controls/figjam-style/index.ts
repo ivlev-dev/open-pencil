@@ -1,1 +1,0 @@
-export { useFigJamStyle } from './use'

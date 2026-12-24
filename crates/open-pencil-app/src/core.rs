@@ -20,11 +20,13 @@ use serde_json::Value;
 use crate::error::AppError;
 use crate::i18n::{self, Locale};
 use crate::model::{
-    self, DesignFilter, DesignRow, EditorSession, LibrarySnapshot, ProjectRow, ThemeMode,
+    self, DesignFilter, DesignRow, EditorSession, LibrarySnapshot, ProjectRow, ThemeMode, ThemeSeed,
 };
 
 /// Catalog setting key for the persisted theme preference (`"system" | "light" | "dark"`).
 pub const SETTING_THEME: &str = "ui.theme";
+/// Catalog setting key for the persisted Material You accent seed.
+pub const SETTING_THEME_SEED: &str = "ui.theme_seed";
 /// Catalog setting key for the persisted interface locale.
 pub const SETTING_LOCALE: &str = "ui.locale";
 /// Catalog setting key for the last selected project (UUID string, removed for Recent).
@@ -52,6 +54,8 @@ pub enum Command {
     ToggleSortDirection,
     /// Selects and persists the theme preference.
     SetTheme(ThemeMode),
+    /// Selects and persists the Material You accent seed.
+    SetThemeSeed(ThemeSeed),
     /// Selects and persists the interface locale.
     SetLocale(Locale),
     /// Creates a project and selects it.
@@ -76,6 +80,8 @@ pub enum Command {
         name: String,
         /// Document kind.
         kind: DesignKind,
+        /// Open the new design in the editor immediately.
+        open: bool,
     },
     /// Opens a design in the editor and records it as recent.
     OpenDesign(DesignId),
@@ -125,6 +131,7 @@ pub struct LibraryCore {
     sort: DesignSort,
     descending: bool,
     theme: ThemeMode,
+    theme_seed: ThemeSeed,
     locale: Locale,
     editor_design: Option<DesignId>,
 }
@@ -144,6 +151,10 @@ impl LibraryCore {
         let theme = match read_setting_string(&store, SETTING_THEME)? {
             Some(value) => ThemeMode::parse(&value).unwrap_or_default(),
             None => ThemeMode::default(),
+        };
+        let theme_seed = match read_setting_string(&store, SETTING_THEME_SEED)? {
+            Some(value) => ThemeSeed::parse(&value).unwrap_or_default(),
+            None => ThemeSeed::default(),
         };
         let locale = match read_setting_string(&store, SETTING_LOCALE)? {
             Some(value) => Locale::parse(&value).unwrap_or_default(),
@@ -178,6 +189,7 @@ impl LibraryCore {
             sort: DesignSort::LastOpenedAt,
             descending: true,
             theme,
+            theme_seed,
             locale,
             editor_design,
         })
@@ -191,6 +203,11 @@ impl LibraryCore {
     /// Current theme preference.
     pub const fn theme(&self) -> ThemeMode {
         self.theme
+    }
+
+    /// Current Material You accent seed.
+    pub const fn theme_seed(&self) -> ThemeSeed {
+        self.theme_seed
     }
 
     /// Current interface locale.
@@ -207,6 +224,7 @@ impl LibraryCore {
             Command::SortChanged(sort) => self.sort = sort,
             Command::ToggleSortDirection => self.descending = !self.descending,
             Command::SetTheme(mode) => self.set_theme(mode)?,
+            Command::SetThemeSeed(seed) => self.set_theme_seed(seed)?,
             Command::SetLocale(locale) => self.set_locale(locale)?,
             Command::CreateProject { name } => {
                 self.create_project(&name)?;
@@ -219,8 +237,12 @@ impl LibraryCore {
                 project_id,
                 name,
                 kind,
+                open,
             } => {
-                self.create_design(project_id, &name, kind)?;
+                let design = self.create_design(project_id, &name, kind)?;
+                if open {
+                    self.open_design(design.id)?;
+                }
             }
             Command::OpenDesign(id) => self.open_design(id)?,
             Command::CloseEditor => self.close_editor()?,
@@ -529,6 +551,15 @@ impl LibraryCore {
         Ok(())
     }
 
+    /// Sets and persists the Material You accent seed.
+    pub fn set_theme_seed(&mut self, seed: ThemeSeed) -> Result<(), AppError> {
+        if self.theme_seed != seed {
+            self.persist_setting(SETTING_THEME_SEED, seed.as_str())?;
+            self.theme_seed = seed;
+        }
+        Ok(())
+    }
+
     /// Sets and persists the interface locale.
     pub fn set_locale(&mut self, locale: Locale) -> Result<(), AppError> {
         if self.locale != locale {
@@ -699,6 +730,7 @@ impl LibraryCore {
             descending: self.descending,
             sort_label,
             theme: self.theme,
+            theme_seed: self.theme_seed,
             locale,
             editor,
             has_projects: !all_projects.is_empty(),
@@ -939,14 +971,18 @@ mod tests {
 
         core.set_theme(ThemeMode::Dark).unwrap();
         assert_eq!(core.theme(), ThemeMode::Dark);
+        core.set_theme_seed(ThemeSeed::Teal).unwrap();
+        assert_eq!(core.theme_seed(), ThemeSeed::Teal);
         core.set_locale(Locale::Ru).unwrap();
         assert_eq!(core.locale(), Locale::Ru);
         drop(core);
         let (restored, _) = LibraryCore::open(dir.path()).unwrap();
         assert_eq!(restored.theme(), ThemeMode::Dark);
+        assert_eq!(restored.theme_seed(), ThemeSeed::Teal);
         assert_eq!(restored.locale(), Locale::Ru);
         let snapshot = restored.snapshot().unwrap();
         assert_eq!(snapshot.theme, ThemeMode::Dark);
+        assert_eq!(snapshot.theme_seed, ThemeSeed::Teal);
         assert_eq!(snapshot.locale, Locale::Ru);
         // Selected project and sort/filter were restored/kept as expected.
         assert_eq!(snapshot.selected_project_id, Some(beta.id));

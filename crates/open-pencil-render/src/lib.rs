@@ -47,7 +47,7 @@
 //! the isolated layer, rounded clip corners are approximated by the clip polygon, vector masks
 //! ignore paint opacity only on the mask root, and P3/linear color management and `SkSL` shaders
 //! remain extension points.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod builder;
 mod color;
@@ -64,6 +64,15 @@ mod image;
 mod path;
 mod scene;
 mod shader;
+#[cfg_attr(
+    target_arch = "x86_64",
+    expect(
+        unsafe_code,
+        clippy::undocumented_unsafe_blocks,
+        reason = "SIMD kernels use runtime-detected x86_64 target features behind bounds-checked slices"
+    )
+)]
+mod simd;
 
 pub use builder::{
     DEFAULT_POLYGON_SIDES, DEFAULT_STAR_INNER_RATIO, DEFAULT_STAR_POINTS, MAX_TRAVERSAL_DEPTH,

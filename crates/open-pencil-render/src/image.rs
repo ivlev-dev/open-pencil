@@ -11,6 +11,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use tiny_skia as sk;
 
 use crate::error::RenderError;
+use crate::simd;
 
 /// Maximum allowed image dimension in either axis.
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
@@ -152,13 +153,7 @@ impl DecodedImage {
                 "could not allocate a {width}x{height} image pixmap"
             ))
         })?;
-        for (target, pixel) in pixmap
-            .pixels_mut()
-            .iter_mut()
-            .zip(image.pixels().as_chunks::<4>().0)
-        {
-            *target = sk::ColorU8::from_rgba(pixel[0], pixel[1], pixel[2], pixel[3]).premultiply();
-        }
+        simd::premultiply(image.pixels(), pixmap.data_mut());
         Ok(Self {
             width,
             height,

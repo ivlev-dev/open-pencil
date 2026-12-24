@@ -5,356 +5,485 @@ import { AppActions, AppState } from "state.slint";
 import { I18n } from "i18n.slint";
 import { AppButton, ButtonColor, ButtonSize, ButtonVariant } from "components/app_button.slint";
 import { TextField, FieldSize } from "components/text_field.slint";
+import { ElicitationFieldItem, ElicitationOptionItem } from "types.slint";
 
-export component QuestionDialog inherits Rectangle {
-    visible: AppState.question-open;
+component ChoiceButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    in property <bool> has-check: false;
+    callback clicked();
+
+    property <bool> hov: choice-ta.has-hover;
+    height: choice-layout.preferred-height;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.selected ? Theme.color-primary.with-alpha(0.35) : Theme.color-border;
+    background: root.selected
+        ? (root.hov ? Theme.color-primary.with-alpha(0.15) : Theme.color-primary.with-alpha(0.1))
+        : (root.hov ? Theme.color-hover : Theme.color-input);
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    animate background { duration: Theme.motion-colors; }
+    animate border-color { duration: Theme.motion-colors; }
+
+    choice-layout := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 6px;
+        alignment: center;
+        cross-axis-alignment: center;
+
+        if root.has-check : Icon {
+            name: IconName.Check;
+            icon-size: Theme.icon-xs;
+            colorize: Theme.color-primary;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.color-primary : Theme.color-surface;
+            font-size: Theme.text-2xs;
+            line-height-factor: 1.35;
+            font-weight: root.selected ? 500 : 400;
+            horizontal-alignment: I18n.rtl ? right : center;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+
+    choice-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FieldOptionButton inherits Rectangle {
+    in property <ElicitationOptionItem> option;
+    in property <bool> active: true;
+    in property <int> field-kind: 2;
+    callback chosen(field-key: string, value: string, advance: bool);
+
+    visible: root.active;
+    width: 100%;
+    height: root.active ? option-button.height + 4px : 0px;
     background: transparent;
 
-    property <bool> stacked-options: AppState.question-kind == 0 && AppState.question-options.length > 2;
+    option-button := ChoiceButton {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        label: root.option.label;
+        selected: root.option.selected;
+        has-check: root.option.selected && root.field-kind == 6;
+        clicked => {
+            root.chosen(root.option.field-key, root.option.value, root.field-kind == 2);
+        }
+    }
+}
 
-    dialog-focus := FocusScope {
-        x: 0;
-        y: 0;
-        width: 100%;
-        height: 100%;
-        init => { dialog-focus.focus(); }
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                AppActions.question-answer-cancel();
-                return accept;
-            }
-            return reject;
+component QuestionField inherits Rectangle {
+    in property <ElicitationFieldItem> field;
+    in property <bool> active: true;
+    in property <length> spacing-after: 0px;
+    callback option-chosen(field-key: string, value: string, advance: bool);
+    callback advance();
+
+    visible: root.active;
+    horizontal-stretch: 1;
+    height: root.active ? field-layout.preferred-height + root.spacing-after : 0px;
+    background: transparent;
+
+    field-layout := VerticalLayout {
+        spacing: 4px;
+
+        Text {
+            text: root.field.required ? "\{root.field.label} *" : root.field.label;
+            color: Theme.color-surface;
+            font-size: Theme.text-2xs;
+            font-weight: 600;
+            horizontal-alignment: I18n.rtl ? right : left;
+            wrap: word-wrap;
+        }
+        if root.field.description != "" : Text {
+            text: root.field.description;
+            color: Theme.color-muted;
+            font-size: Theme.text-3xs;
+            line-height-factor: 1.4;
+            horizontal-alignment: I18n.rtl ? right : left;
+            wrap: word-wrap;
         }
 
-        TouchArea {
-            clicked => {}
+        if root.field.kind == 3 : FlexboxLayout {
+            flex-direction: I18n.rtl ? row-reverse : row;
+            flex-wrap: no-wrap;
+            alignment: start;
+            cross-axis-alignment: center;
+            spacing: 8px;
+
+            check-box := Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: Theme.radius-xs;
+                background: root.field.bool-value ? Theme.color-primary
+                    : (check-ta.has-hover ? Theme.color-hover : Theme.color-input);
+                border-width: 1px;
+                border-color: root.field.bool-value ? Theme.color-primary : Theme.color-border;
+                animate background { duration: Theme.motion-colors; }
+                animate border-color { duration: Theme.motion-colors; }
+
+                if root.field.bool-value : Icon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    name: IconName.Check;
+                    icon-size: Theme.icon-xs;
+                    colorize: Theme.color-on-primary;
+                }
+                check-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        AppActions.question-elicit-bool(root.field.key, !root.field.bool-value);
+                    }
+                }
+            }
+            Text {
+                text: root.field.bool-value ? I18n.t("Yes") : I18n.t("No");
+                color: Theme.color-muted;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        if root.field.kind == 2 || root.field.kind == 6 : VerticalLayout {
+            spacing: 0px;
+
+            for option in AppState.question-field-options : FieldOptionButton {
+                active: option.field-key == root.field.key;
+                field-kind: root.field.kind;
+                option: option;
+                chosen(field-key, value, advance) => {
+                    root.option-chosen(field-key, value, advance);
+                }
+            }
+        }
+
+        if root.field.kind != 2 && root.field.kind != 3 && root.field.kind != 6 : TextField {
+            horizontal-stretch: 1;
+            text: root.field.value;
+            placeholder: root.field.placeholder;
+            input-type: root.field.secret ? InputType.password : InputType.text;
+            clearable: !root.field.secret;
+            size: FieldSize.md;
+            edited(text) => {
+                AppActions.question-elicit-text(root.field.key, text);
+            }
+            accepted(text) => {
+                AppActions.question-elicit-text(root.field.key, text);
+                root.advance();
+            }
+        }
+    }
+}
+
+export component QuestionCard inherits Rectangle {
+    in property <length> card-max-height: 600px;
+    property <int> step: 0;
+    property <int> groups: max(1, AppState.question-group-count);
+    property <bool> multi-group: AppState.question-kind == 1 && root.groups > 1;
+    property <bool> on-last: root.step + 1 >= root.groups;
+    property <int> current-group: min(root.step, root.groups - 1);
+    property <bool> stacked-options: AppState.question-kind == 0 && AppState.question-options.length > 2;
+    property <string> question-key: AppState.question-id;
+    property <bool> shown: false;
+    property <length> natural-height: content-layout.preferred-height + footer-layout.preferred-height + 16px;
+    property <length> card-height: min(root.natural-height, root.card-max-height);
+
+    init => { root.shown = true; }
+    changed question-key => {
+        root.step = 0;
+    }
+
+    horizontal-stretch: 1;
+    height: root.card-height;
+    border-radius: Theme.radius-xl;
+    background: Theme.color-panel;
+    border-width: 1px;
+    border-color: Theme.color-border;
+    drop-shadow-color: Theme.floating-shadow-color;
+    drop-shadow-offset-y: Theme.floating-shadow-y;
+    drop-shadow-blur: Theme.floating-shadow-blur;
+    opacity: root.shown ? 1.0 : 0.0;
+    transform-scale-x: root.shown ? 100% : 98%;
+    transform-scale-y: root.shown ? 100% : 98%;
+    transform-origin: { x: self.width / 2, y: self.height };
+    animate opacity { duration: Theme.motion-normal; easing: ease-out; }
+    animate transform-scale-x { duration: Theme.motion-normal; easing: ease-out; }
+    animate transform-scale-y { duration: Theme.motion-normal; easing: ease-out; }
+
+    VerticalLayout {
+        spacing: 0;
+
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+
+            content-layout := VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 12px;
+                padding-bottom: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: start;
+
+                    Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: Theme.radius-lg;
+                        background: Theme.color-accent.with-alpha(0.12);
+
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            name: IconName.Sparkles;
+                            icon-size: Theme.icon-sm;
+                            colorize: Theme.color-primary;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+
+                        Text {
+                            text: AppState.question-title;
+                            color: Theme.color-surface;
+                            font-size: Theme.text-xs;
+                            font-weight: 600;
+                            horizontal-alignment: I18n.rtl ? right : left;
+                            wrap: word-wrap;
+                        }
+                        if AppState.question-message != "" : Text {
+                            text: AppState.question-message;
+                            color: Theme.color-muted;
+                            font-size: Theme.text-2xs;
+                            line-height-factor: 1.45;
+                            horizontal-alignment: I18n.rtl ? right : left;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.multi-group : Rectangle {
+                        width: progress-label.preferred-width + 16px;
+                        height: Theme.control-xs;
+                        border-radius: Theme.radius-full;
+                        background: Theme.color-panel-field;
+
+                        progress-label := Text {
+                            x: 8px;
+                            y: 0px;
+                            height: parent.height;
+                            text: "\{root.step + 1} / \{root.groups}";
+                            color: Theme.color-muted;
+                            font-size: Theme.text-3xs;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if AppState.question-queue-label != "" && root.multi-group : Text {
+                    text: AppState.question-queue-label;
+                    color: Theme.color-muted;
+                    font-size: Theme.text-3xs;
+                    horizontal-alignment: I18n.rtl ? right : left;
+                    overflow: elide;
+                }
+
+                if AppState.question-detail != "" : Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.color-border;
+                    background: Theme.color-input;
+                    height: detail-text.preferred-height + 18px;
+
+                    detail-text := Text {
+                        x: 9px;
+                        y: 8px;
+                        width: parent.width - 18px;
+                        text: AppState.question-detail;
+                        color: Theme.color-surface;
+                        font-size: Theme.text-2xs;
+                        line-height-factor: 1.4;
+                        font-family: "monospace";
+                        wrap: word-wrap;
+                    }
+                }
+
+                if AppState.question-kind == 1 : VerticalLayout {
+                    spacing: 0px;
+
+                    for field in AppState.question-fields : QuestionField {
+                        active: field.group == root.current-group;
+                        spacing-after: 8px;
+                        field: field;
+                        option-chosen(field-key, value, advance) => {
+                            AppActions.question-elicit-option(field-key, value);
+                            if advance && !root.on-last {
+                                root.step += 1;
+                            }
+                        }
+                        advance() => {
+                            if !root.on-last {
+                                root.step += 1;
+                            }
+                        }
+                    }
+
+                    if AppState.question-fields.length == 0 : Text {
+                        text: I18n.t("This form has no fields.");
+                        color: Theme.color-muted;
+                        font-size: Theme.text-xs;
+                        horizontal-alignment: I18n.rtl ? right : left;
+                    }
+                }
+
+                if AppState.question-kind == 2 : Text {
+                    text: I18n.t("Confirming switches the agent session mode.");
+                    color: Theme.color-muted;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: I18n.rtl ? right : left;
+                    wrap: word-wrap;
+                }
+
+                if AppState.question-kind == 3 : Text {
+                    text: I18n.t("Only the exact path shown above is requested. Decline if you did not expect this file access.");
+                    color: Theme.color-muted;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: I18n.rtl ? right : left;
+                    wrap: word-wrap;
+                }
+            }
         }
 
         Rectangle {
-            background: Theme.scrim;
+            height: 1px;
+            width: 100%;
+            background: Theme.color-border;
         }
 
-        card := Rectangle {
-            width: min(580px, root.width - 48px);
-            height: min(ledger.preferred-height, root.height * 0.9);
-            x: (root.width - self.width) / 2;
-            y: (root.height - self.height) / 2;
-            border-radius: Theme.radius-xl;
-            background: Theme.color-panel;
-            drop-shadow-color: Theme.floating-shadow-color;
-            drop-shadow-offset-y: Theme.floating-shadow-y;
-            drop-shadow-blur: Theme.floating-shadow-blur;
+        footer-layout := VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 8px;
 
-            TouchArea {
-                clicked => {}
+            if AppState.question-error != "" : Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.radius-sm;
+                background: Theme.color-error-bg;
+                border-width: 1px;
+                border-color: Theme.color-error-border;
+                height: error-text.preferred-height + 14px;
+
+                error-text := Text {
+                    x: 8px;
+                    y: 7px;
+                    width: parent.width - 16px;
+                    text: AppState.question-error;
+                    color: Theme.color-error;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: I18n.rtl ? right : left;
+                    wrap: word-wrap;
+                }
             }
 
-            ledger := VerticalLayout {
-                spacing: 0;
+            if root.stacked-options : VerticalLayout {
+                spacing: 6px;
 
-                VerticalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        padding-top: 20px;
-                        padding-bottom: 16px;
-                        spacing: 0;
-
-                        HorizontalLayout {
-                            spacing: 16px;
-                            cross-axis-alignment: start;
-
-                            Image {
-                                source: @image-url("assets/brand-mark.svg");
-                                width: 48px;
-                                height: 48px;
-                            }
-
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                spacing: 0;
-
-                                Text {
-                                    text: AppState.question-title;
-                                    color: Theme.color-surface;
-                                    font-size: Theme.text-sm;
-                                    font-weight: 600;
-                                    wrap: word-wrap;
-                                }
-                                if AppState.question-message != "" : VerticalLayout {
-                                    padding-top: 4px;
-                                    Text {
-                                        text: AppState.question-message;
-                                        color: Theme.color-muted;
-                                        font-size: Theme.text-xs;
-                                        wrap: word-wrap;
-                                    }
-                                }
-                            }
-                        }
-
-                        if AppState.question-detail != "" : VerticalLayout {
-                            padding-top: 12px;
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                border-radius: Theme.radius-lg;
-                                border-width: 1px;
-                                border-color: Theme.color-border;
-                                background: Theme.color-input;
-                                height: min(288px, detail-text.preferred-height + 16px);
-
-                                detail-text := Text {
-                                    x: 12px;
-                                    y: 8px;
-                                    width: parent.width - 24px;
-                                    text: AppState.question-detail;
-                                    color: Theme.color-surface;
-                                    font-size: Theme.text-2xs;
-                                    font-family: "monospace";
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        if AppState.question-kind == 1 : VerticalLayout {
-                            padding-top: 12px;
-                            spacing: 12px;
-
-                            for field in AppState.question-fields : VerticalLayout {
-                                spacing: 4px;
-
-                                Text {
-                                    text: field.required ? "\{field.label} *" : field.label;
-                                    color: Theme.color-surface;
-                                    font-size: Theme.text-2xs;
-                                    font-weight: 600;
-                                    wrap: word-wrap;
-                                }
-                                if field.description != "" : Text {
-                                    text: field.description;
-                                    color: Theme.color-muted;
-                                    font-size: Theme.text-2xs;
-                                    wrap: word-wrap;
-                                }
-
-                                if field.kind == 3 : HorizontalLayout {
-                                    spacing: 8px;
-                                    cross-axis-alignment: center;
-
-                                    check-box := Rectangle {
-                                        width: 16px;
-                                        height: 16px;
-                                        border-radius: Theme.radius-xs;
-                                        background: field.bool-value ? Theme.color-primary : Theme.color-input;
-                                        border-width: 1px;
-                                        border-color: field.bool-value ? Theme.color-primary : Theme.color-border;
-
-                                        if field.bool-value : Icon {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            name: IconName.Check;
-                                            icon-size: 12px;
-                                            colorize: Theme.color-on-primary;
-                                        }
-                                        TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                AppActions.question-elicit-bool(field.key, !field.bool-value);
-                                            }
-                                        }
-                                    }
-                                    Text {
-                                        text: field.bool-value ? I18n.t("Yes") : I18n.t("No");
-                                        color: Theme.color-muted;
-                                        font-size: Theme.text-xs;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                if field.kind == 2 || field.kind == 6 : VerticalLayout {
-                                    spacing: 4px;
-
-                                    for option in AppState.question-field-options : AppButton {
-                                        visible: option.field-key == field.key;
-                                        label: option.label;
-                                        tone: ButtonColor.neutral;
-                                        variant: option.selected ? ButtonVariant.soft : ButtonVariant.outline;
-                                        size: ButtonSize.xs;
-                                        has-icon: option.selected && field.kind == 6;
-                                        icon: IconName.Check;
-                                        clicked => {
-                                            AppActions.question-elicit-option(option.field-key, option.value);
-                                        }
-                                    }
-                                }
-
-                                if field.kind != 2 && field.kind != 3 && field.kind != 6 : TextField {
-                                    text: field.value;
-                                    placeholder: field.placeholder;
-                                    input-type: field.secret ? InputType.password : InputType.text;
-                                    clearable: !field.secret;
-                                    size: FieldSize.md;
-                                    edited(text) => {
-                                        AppActions.question-elicit-text(field.key, text);
-                                    }
-                                    accepted(text) => {
-                                        AppActions.question-elicit-text(field.key, text);
-                                    }
-                                }
-                            }
-
-                            if AppState.question-fields.length == 0 : Text {
-                                text: I18n.t("This form has no fields.");
-                                color: Theme.color-muted;
-                                font-size: Theme.text-xs;
-                            }
-                        }
-
-                        if AppState.question-kind == 2 : VerticalLayout {
-                            padding-top: 12px;
-                            Text {
-                                text: I18n.t("Confirming switches the agent session mode.");
-                                color: Theme.color-muted;
-                                font-size: Theme.text-2xs;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        if AppState.question-kind == 3 : VerticalLayout {
-                            padding-top: 12px;
-                            Text {
-                                text: I18n.t("Only the exact path shown above is requested. Decline if you did not expect this file access.");
-                                color: Theme.color-muted;
-                                font-size: Theme.text-2xs;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        if AppState.question-error != "" : VerticalLayout {
-                            padding-top: 12px;
-
-                            Rectangle {
-                                border-radius: Theme.radius-sm;
-                                background: Theme.color-error-bg;
-                                border-width: 1px;
-                                border-color: Theme.color-error-border;
-                                height: error-text.preferred-height + 16px;
-
-                                error-text := Text {
-                                    x: 8px;
-                                    y: 8px;
-                                    width: parent.width - 16px;
-                                    text: AppState.question-error;
-                                    color: Theme.color-error;
-                                    font-size: Theme.text-2xs;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
+                for option in AppState.question-options : AppButton {
+                    horizontal-stretch: 1;
+                    align-start: true;
+                    label: option.label;
+                    tone: option.reject ? ButtonColor.neutral
+                        : option.kind-label == "allow_always" ? ButtonColor.neutral
+                        : ButtonColor.primary;
+                    variant: option.reject ? ButtonVariant.ghost
+                        : option.kind-label == "allow_always" ? ButtonVariant.outline
+                        : ButtonVariant.solid;
+                    size: ButtonSize.sm;
+                    clicked => { AppActions.question-answer-permission(option.option-id); }
                 }
+            }
 
-                Rectangle {
-                    height: 1px;
-                    width: 100%;
-                    background: Theme.color-border;
+            if !root.stacked-options && AppState.question-kind == 0 : FlexboxLayout {
+                flex-direction: I18n.rtl ? row-reverse : row;
+                flex-wrap: wrap;
+                alignment: end;
+                spacing: 6px;
+                cross-axis-alignment: center;
+
+                for option in AppState.question-options : AppButton {
+                    label: option.label;
+                    tone: option.reject ? ButtonColor.neutral
+                        : option.kind-label == "allow_always" ? ButtonColor.neutral
+                        : ButtonColor.primary;
+                    variant: option.reject ? ButtonVariant.ghost
+                        : option.kind-label == "allow_always" ? ButtonVariant.outline
+                        : ButtonVariant.solid;
+                    size: ButtonSize.xs;
+                    clicked => { AppActions.question-answer-permission(option.option-id); }
                 }
+            }
 
-                Rectangle {
-                    min-height: 56px;
-                    background: transparent;
+            if AppState.question-kind != 0 : FlexboxLayout {
+                flex-direction: I18n.rtl ? row-reverse : row;
+                flex-wrap: wrap;
+                alignment: end;
+                spacing: 6px;
+                cross-axis-alignment: center;
 
-                    if root.stacked-options : VerticalLayout {
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        padding-top: 12px;
-                        padding-bottom: 12px;
-                        spacing: 8px;
-
-                        if AppState.question-queue-label != "" : Text {
-                            text: AppState.question-queue-label;
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                        }
-
-                        for option in AppState.question-options : AppButton {
-                            horizontal-stretch: 1;
-                            align-start: true;
-                            label: option.label;
-                            tone: option.reject ? ButtonColor.neutral
-                                : option.kind-label == "allow_always" ? ButtonColor.neutral
-                                : ButtonColor.primary;
-                            variant: option.reject ? ButtonVariant.ghost
-                                : option.kind-label == "allow_always" ? ButtonVariant.outline
-                                : ButtonVariant.solid;
-                            size: ButtonSize.md;
-                            clicked => { AppActions.question-answer-permission(option.option-id); }
-                        }
-                    }
-
-                    if !root.stacked-options : FlexboxLayout {
-                        flex-direction: I18n.rtl ? row-reverse : row;
-                        flex-wrap: no-wrap;
-                        alignment: stretch;
-                        padding-left: 20px;
-                        padding-right: 20px;
-                        padding-top: 12px;
-                        padding-bottom: 12px;
-                        spacing: 8px;
-                        cross-axis-alignment: center;
-
-                        if AppState.question-queue-label != "" : Text {
-                            text: AppState.question-queue-label;
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                            vertical-alignment: center;
-                        }
-
-                        Rectangle { horizontal-stretch: 1; }
-
-                        if AppState.question-kind == 0 : HorizontalLayout {
-                            spacing: 8px;
-                            cross-axis-alignment: center;
-
-                            for option in AppState.question-options : AppButton {
-                                label: option.label;
-                                tone: option.reject ? ButtonColor.neutral
-                                    : option.kind-label == "allow_always" ? ButtonColor.neutral
-                                    : ButtonColor.primary;
-                                variant: option.reject ? ButtonVariant.ghost
-                                    : option.kind-label == "allow_always" ? ButtonVariant.outline
-                                    : ButtonVariant.solid;
-                                size: ButtonSize.sm;
-                                clicked => { AppActions.question-answer-permission(option.option-id); }
-                            }
-                        }
-
-                        if AppState.question-kind != 0 : HorizontalLayout {
-                            spacing: 8px;
-                            cross-axis-alignment: center;
-
-                            AppButton {
-                                label: I18n.t("Cancel");
-                                tone: ButtonColor.neutral;
-                                variant: ButtonVariant.ghost;
-                                size: ButtonSize.sm;
-                                clicked => { AppActions.question-answer-cancel(); }
-                            }
-                            AppButton {
-                                label: I18n.t("Decline");
-                                tone: ButtonColor.neutral;
-                                variant: ButtonVariant.ghost;
-                                size: ButtonSize.sm;
-                                clicked => { AppActions.question-answer-decline(); }
-                            }
-                            AppButton {
-                                label: AppState.question-kind == 1 ? I18n.t("Accept") : I18n.t("Allow");
-                                tone: ButtonColor.primary;
-                                variant: ButtonVariant.solid;
-                                size: ButtonSize.sm;
-                                clicked => { AppActions.question-answer-accept(); }
-                            }
-                        }
-                    }
+                if root.multi-group && root.step > 0 : AppButton {
+                    label: I18n.t("Back");
+                    tone: ButtonColor.neutral;
+                    variant: ButtonVariant.ghost;
+                    size: ButtonSize.xs;
+                    clicked => { root.step -= 1; }
+                }
+                AppButton {
+                    label: I18n.t("Cancel");
+                    tone: ButtonColor.neutral;
+                    variant: ButtonVariant.ghost;
+                    size: ButtonSize.xs;
+                    clicked => { AppActions.question-answer-cancel(); }
+                }
+                AppButton {
+                    label: I18n.t("Decline");
+                    tone: ButtonColor.neutral;
+                    variant: ButtonVariant.ghost;
+                    size: ButtonSize.xs;
+                    clicked => { AppActions.question-answer-decline(); }
+                }
+                if root.multi-group && !root.on-last : AppButton {
+                    label: I18n.t("Next");
+                    tone: ButtonColor.primary;
+                    variant: ButtonVariant.solid;
+                    size: ButtonSize.xs;
+                    clicked => { root.step += 1; }
+                }
+                if !root.multi-group || root.on-last : AppButton {
+                    label: AppState.question-kind == 1 ? I18n.t("Accept") : I18n.t("Allow");
+                    tone: ButtonColor.primary;
+                    variant: ButtonVariant.solid;
+                    size: ButtonSize.xs;
+                    clicked => { AppActions.question-answer-accept(); }
                 }
             }
         }

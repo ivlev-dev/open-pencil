@@ -22,9 +22,9 @@ Slint/winit/wgpu stack needs fontconfig, X11, Wayland, and GL development header
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --exclude open_pencil --exclude open-pencil-html-engine \
+cargo clippy --workspace --exclude open-pencil --exclude open-pencil-html-engine \
   --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings
-cargo deny --manifest-path desktop/Cargo.toml check
+cargo deny --manifest-path Cargo.toml --config deny.toml --workspace check
 ```
 
 ## Architecture
@@ -61,7 +61,7 @@ with Arabic RTL layout.
   properties tabs, zoom menu, design inspector, AI panel, dialogs).
 - `ui/canvas_view.slint`: canvas viewport, selection resize/rotation handles, inline text editor,
   rulers and toolbar overlays.
-- `ui/question_dialog.slint`: ACP permission/elicitation/mode/file-consent prompt.
+- `ui/question_dialog.slint`: inline ACP permission/elicitation/mode/file-consent card shown in the AI panel.
 - `ui/tab_bar.slint`: Home and document tabs.
 - `ui/command_palette.slint`: `Ctrl/Cmd+K` command search and run.
 - `ui/components/`: `app_button`, `icon_button`, `text_field`, `menu`, `dialog`, `snackbar`,
@@ -79,7 +79,8 @@ spacing, horizontal/vertical alignment); solid/linear/radial fills with stops an
 geometry; stroke color/width; undo/redo; and a command palette. The CPU renderer draws images
 (PNG/JPEG/WebP), effects (shadows, blurs, glass/noise/dither), masks, blend modes, isolated
 opacity groups, and vector paths; the GPU path covers a subset and falls back to CPU where needed.
-Full UI editors for effects, variables, prototypes, motion, and code/export panels remain in
+The design system panel collects and edits document colors, fonts, variables and collections,
+and components. Full UI editors for effects, prototypes, motion, and code/export panels remain in
 progress (`TODO.md`).
 
 ## CLI, MCP, and remote IPC
@@ -133,10 +134,10 @@ workflow.
 ## Documentation
 
 - [User guide](docs/user-guide.md)
-- [Migration from the Vue/Tauri app](docs/migration.md)
+- [Migration notes](docs/migration.md)
 
 ## Migration status
 
 Current parity work is tracked in `TODO.md` at the repository root. The Slint interface has the
 canonical OpenPencil components, Home, editor shell, inspector, tab bar, dialogs, toasts, and
-question dialog; the remaining functional gaps are the checklist items in `TODO.md`.
+inline question card, and an embedded loopback MCP server for live AI tools; the remaining functional gaps are the checklist items in `TODO.md`.

@@ -22,10 +22,55 @@ import { Dialog, DialogSize } from "components/dialog.slint";
 import { SegmentedControl, SegmentedSize } from "components/segmented_control.slint";
 import { Splitter } from "components/splitter.slint";
 import { Menu } from "components/menu.slint";
-import { ZoomDropdown } from "zoom_dropdown.slint";
+import { ZoomDropdown, ZoomMenu } from "zoom_dropdown.slint";
 import { Tip } from "components/tooltip.slint";
 import { CanvasView } from "canvas_view.slint";
+import { AiPanel } from "ai_panel.slint";
 import { UiFocus } from "ui_focus.slint";
+
+component PanelPane inherits VerticalLayout {
+    property <bool> lit: false;
+    init => { root.lit = true; }
+    spacing: 0px;
+    opacity: root.lit ? 1.0 : 0.0;
+    animate opacity { duration: Theme.motion-quick; easing: ease-out; }
+    @children
+}
+
+component PlaceholderPane inherits VerticalLayout {
+    in property <IconName> icon: IconName.Blocks;
+    in property <string> title;
+    in property <string> description;
+
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    alignment: center;
+    cross-axis-alignment: center;
+    padding: Theme.space-5;
+    spacing: Theme.space-2;
+
+    Icon {
+        name: root.icon;
+        icon-size: Theme.icon-lg;
+        colorize: Theme.color-muted;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: root.title;
+        color: Theme.color-surface;
+        font-size: Theme.text-xs;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: root.description;
+        color: Theme.color-muted;
+        font-size: Theme.text-2xs;
+        horizontal-stretch: 1;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+}
 
 component InspectorSection inherits Rectangle {
     in property <string> title;
@@ -38,15 +83,15 @@ component InspectorSection inherits Rectangle {
     background: transparent;
 
     section-layout := VerticalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        padding-bottom: 12px;
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        padding-bottom: Theme.space-3;
         spacing: 0px;
 
         HorizontalLayout {
-            height: 32px;
+            height: Theme.control-md;
             cross-axis-alignment: center;
-            spacing: 6px;
+            spacing: Theme.space-1-5;
 
             Text {
                 text: root.title;
@@ -55,6 +100,7 @@ component InspectorSection inherits Rectangle {
                 font-weight: 600;
                 horizontal-stretch: 1;
                 vertical-alignment: center;
+                overflow: elide;
             }
 
             if root.show-action : IconButton {
@@ -83,7 +129,7 @@ component CanvasRuler inherits Rectangle {
     in property <bool> horizontal: true;
     in property <[RulerTick]> ticks;
 
-    property <length> origin-offset: root.horizontal ? 20px : 0px;
+    property <length> origin-offset: root.horizontal ? Theme.space-5 : 0px;
     property <float> sel-start:
         AppState.selection-overlay-active
             ? (root.horizontal ? AppState.selection-overlay-x : AppState.selection-overlay-y)
@@ -138,15 +184,15 @@ component CanvasRuler inherits Rectangle {
 component PanelSelect inherits Rectangle {
     in property <string> value;
 
-    height: 24px;
+    height: Theme.control-xs;
     border-radius: Theme.radius-sm;
     background: select-ta.has-hover ? Theme.color-panel-field-hover : Theme.color-panel-field;
     animate background { duration: Theme.motion-colors; }
 
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
-        spacing: 4px;
+        padding-left: Theme.space-1-5;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1;
         cross-axis-alignment: center;
 
         Text {
@@ -160,7 +206,7 @@ component PanelSelect inherits Rectangle {
         Icon {
             name: IconName.ChevronDown;
             icon-size: Theme.icon-xs;
-            colorize: Theme.color-muted;
+            colorize: select-ta.has-hover ? Theme.color-surface : Theme.color-muted;
             vertical-alignment: center;
         }
     }
@@ -173,20 +219,20 @@ component PanelSelect inherits Rectangle {
 component SwatchField inherits Rectangle {
     in property <string> value;
 
-    height: 24px;
+    height: Theme.control-xs;
     border-radius: Theme.radius-sm;
     background: Theme.color-panel-field;
 
     HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 6px;
-        spacing: 6px;
+        padding-left: Theme.space-1;
+        padding-right: Theme.space-1-5;
+        spacing: Theme.space-1-5;
         cross-axis-alignment: center;
 
         Rectangle {
-            width: 16px;
-            height: 16px;
-            border-radius: 4px;
+            width: Theme.icon-md;
+            height: Theme.icon-md;
+            border-radius: Theme.radius-sm;
             background: #f5f5f5;
             border-width: 1px;
             border-color: Theme.color-border;
@@ -212,13 +258,15 @@ component LayerRow inherits Rectangle {
     in property <LayerItem> item;
     in property <bool> focused: false;
     callback activated();
+    callback toggle-expanded();
     callback toggle-visible();
     callback toggle-locked();
 
     property <bool> selected: root.item.selected;
     property <bool> selected-focused: root.selected && root.focused;
-    property <bool> row-hover: row-ta.has-hover;
+    property <bool> row-hover: row-ta.has-hover || eye-ta.has-hover || lock-ta.has-hover;
     property <bool> show-actions: root.row-hover || root.item.locked || !root.item.visible;
+    property <length> action-size: Theme.space-5;
     property <brush> row-background:
         root.selected-focused ? Theme.color-panel-selected
         : root.selected ? Theme.color-panel-selected-muted
@@ -228,26 +276,36 @@ component LayerRow inherits Rectangle {
         root.selected-focused ? Theme.color-on-accent
         : Theme.color-surface;
 
-    height: 24px;
+    height: Theme.control-xs;
     border-radius: Theme.radius-sm;
     background: root.row-background;
     opacity: !root.item.visible && !root.selected ? 0.65 : 1.0;
     animate background { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-colors; }
 
     accessible-role: AccessibleRole.button;
     accessible-label: root.item.name;
     accessible-action-default => { root.activated(); }
 
+    row-ta := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+
     HorizontalLayout {
-        height: 24px;
-        padding-left: 4px + root.item.depth * 16px;
-        padding-right: 4px;
-        spacing: 4px;
+        height: Theme.control-xs;
+        padding-left: Theme.space-1 + root.item.depth * Theme.space-4;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1;
         cross-axis-alignment: center;
 
         Rectangle {
-            width: 16px;
-            height: 16px;
+            width: Theme.space-4;
+            height: Theme.space-4;
             background: transparent;
 
             if root.item.has-children : Icon {
@@ -258,6 +316,11 @@ component LayerRow inherits Rectangle {
                 transform-rotation: root.item.expanded ? 90deg : 0deg;
                 colorize: root.row-foreground;
                 opacity: 0.7;
+                animate transform-rotation { duration: Theme.motion-colors; }
+            }
+            if root.item.has-children : TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-expanded(); }
             }
         }
 
@@ -275,6 +338,7 @@ component LayerRow inherits Rectangle {
                 : root.selected-focused ? 1.0
                 : 0.7;
             vertical-alignment: center;
+            animate opacity { duration: Theme.motion-colors; }
         }
 
         Text {
@@ -285,17 +349,20 @@ component LayerRow inherits Rectangle {
             horizontal-stretch: 1;
             vertical-alignment: center;
             overflow: elide;
+            animate color { duration: Theme.motion-colors; }
         }
 
         Rectangle {
-            width: 16px;
-            height: 16px;
+            width: root.action-size;
+            height: root.action-size;
             border-radius: Theme.radius-sm;
             background: eye-ta.has-hover ? (root.selected-focused ? Theme.color-on-accent.with-alpha(0.16) : Theme.color-hover) : transparent;
             opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
             accessible-label: root.item.visible ? I18n.t("Hide layer") : I18n.t("Show layer");
             accessible-action-default => { root.toggle-visible(); }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-colors; }
 
             Icon {
                 x: (parent.width - self.width) / 2;
@@ -304,8 +371,10 @@ component LayerRow inherits Rectangle {
                 icon-size: Theme.icon-xs;
                 colorize: root.row-foreground;
                 opacity: root.item.visible ? 0.75 : 0.35;
+                animate opacity { duration: Theme.motion-colors; }
             }
             eye-ta := TouchArea {
+                enabled: root.show-actions;
                 mouse-cursor: pointer;
                 clicked => { root.toggle-visible(); }
                 Tooltip { Tip { text: root.item.visible ? I18n.t("Hide layer") : I18n.t("Show layer"); } }
@@ -313,14 +382,16 @@ component LayerRow inherits Rectangle {
         }
 
         Rectangle {
-            width: 16px;
-            height: 16px;
+            width: root.action-size;
+            height: root.action-size;
             border-radius: Theme.radius-sm;
             background: lock-ta.has-hover ? (root.selected-focused ? Theme.color-on-accent.with-alpha(0.16) : Theme.color-hover) : transparent;
             opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
             accessible-label: root.item.locked ? I18n.t("Unlock layer") : I18n.t("Lock layer");
             accessible-action-default => { root.toggle-locked(); }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-colors; }
 
             Icon {
                 x: (parent.width - self.width) / 2;
@@ -329,22 +400,15 @@ component LayerRow inherits Rectangle {
                 icon-size: Theme.icon-xs;
                 colorize: root.row-foreground;
                 opacity: root.item.locked ? 1.0 : 0.45;
+                animate opacity { duration: Theme.motion-colors; }
             }
             lock-ta := TouchArea {
+                enabled: root.show-actions;
                 mouse-cursor: pointer;
                 clicked => { root.toggle-locked(); }
                 Tooltip { Tip { text: root.item.locked ? I18n.t("Unlock layer") : I18n.t("Lock layer"); } }
             }
         }
-    }
-
-    row-ta := TouchArea {
-        x: 0;
-        y: 0;
-        width: root.width - 34px;
-        height: 100%;
-        mouse-cursor: pointer;
-        clicked => { root.activated(); }
     }
 }
 
@@ -354,92 +418,102 @@ component PageRow inherits Rectangle {
     callback rename-requested();
     callback delete-requested();
 
-    property <bool> show-actions: row-ta.has-hover;
+    property <bool> row-hover: row-ta.has-hover || rename-ta.has-hover || delete-ta.has-hover;
+    property <bool> show-actions: root.row-hover;
+    property <length> action-size: Theme.space-5;
 
-    height: 24px;
+    height: Theme.control-xs;
     border-radius: Theme.radius-sm;
-    background: root.item.active || row-ta.has-hover ? Theme.color-hover : transparent;
+    background: root.item.active || root.row-hover ? Theme.color-hover : transparent;
     animate background { duration: Theme.motion-colors; }
 
     accessible-role: AccessibleRole.button;
     accessible-label: root.item.name;
     accessible-action-default => { root.activated(); }
 
+    row-ta := TouchArea {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.activated(); }
+    }
+
     HorizontalLayout {
-        height: 24px;
-        padding-left: 8px;
-        padding-right: 4px;
-        spacing: 6px;
+        height: Theme.control-xs;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-1;
+        spacing: Theme.space-1-5;
         cross-axis-alignment: center;
 
         Icon {
             name: IconName.FileText;
-            icon-size: 12px;
+            icon-size: Theme.icon-xs;
             opacity: 0.7;
-            colorize: root.item.active ? Theme.color-surface : Theme.color-muted;
+            colorize: root.item.active || root.row-hover ? Theme.color-surface : Theme.color-muted;
             vertical-alignment: center;
+            animate opacity { duration: Theme.motion-colors; }
         }
         Text {
             text: root.item.name;
             font-size: Theme.text-2xs;
-            color: root.item.active || row-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+            color: root.item.active || root.row-hover ? Theme.color-surface : Theme.color-muted;
             horizontal-stretch: 1;
             vertical-alignment: center;
             overflow: elide;
+            animate color { duration: Theme.motion-colors; }
         }
         Rectangle {
-            width: 16px;
-            height: 16px;
+            width: root.action-size;
+            height: root.action-size;
             border-radius: Theme.radius-sm;
             background: rename-ta.has-hover ? Theme.color-panel-field : transparent;
             opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
             accessible-label: I18n.t("Rename page");
             accessible-action-default => { root.rename-requested(); }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-colors; }
             Icon {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 name: IconName.Pencil;
-                icon-size: 12px;
+                icon-size: Theme.icon-xs;
                 colorize: Theme.color-muted;
             }
             rename-ta := TouchArea {
+                enabled: root.show-actions;
                 mouse-cursor: pointer;
                 clicked => { root.rename-requested(); }
                 Tooltip { Tip { text: I18n.t("Rename page"); } }
             }
         }
         Rectangle {
-            width: 16px;
-            height: 16px;
+            width: root.action-size;
+            height: root.action-size;
             border-radius: Theme.radius-sm;
             background: delete-ta.has-hover ? Theme.color-panel-field : transparent;
             opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
             accessible-label: I18n.t("Delete page");
             accessible-action-default => { root.delete-requested(); }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-colors; }
             Icon {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
                 name: IconName.Trash2;
-                icon-size: 12px;
-                colorize: Theme.color-muted;
+                icon-size: Theme.icon-xs;
+                colorize: delete-ta.has-hover ? Theme.color-error : Theme.color-muted;
             }
             delete-ta := TouchArea {
+                enabled: root.show-actions;
                 mouse-cursor: pointer;
                 clicked => { root.delete-requested(); }
                 Tooltip { Tip { text: I18n.t("Delete page"); } }
             }
         }
-    }
-
-    row-ta := TouchArea {
-        x: 0;
-        y: 0;
-        width: root.width - 34px;
-        height: 100%;
-        mouse-cursor: pointer;
-        clicked => { root.activated(); }
     }
 }
 
@@ -451,15 +525,15 @@ component ToolbarTool inherits Rectangle {
     callback clicked();
     callback flyout-clicked();
 
-    width: root.flyout ? 44px : 32px;
-    height: 32px;
+    width: root.flyout ? Theme.control-md + Theme.space-3 : Theme.control-md;
+    height: Theme.control-md;
     background: transparent;
 
     Rectangle {
         x: 0;
         y: 0;
-        width: 32px;
-        height: 32px;
+        width: Theme.control-md;
+        height: Theme.control-md;
         border-radius: Theme.radius-lg;
         background: root.active ? Theme.color-accent
             : button-ta.has-hover ? Theme.color-hover
@@ -486,10 +560,10 @@ component ToolbarTool inherits Rectangle {
     }
 
     if root.flyout : Rectangle {
-        x: 32px;
+        x: Theme.control-md;
         y: 0;
-        width: 12px;
-        height: 32px;
+        width: Theme.space-3;
+        height: Theme.control-md;
         border-radius: Theme.radius-lg;
         background: flyout-ta.has-hover ? Theme.color-hover : transparent;
         accessible-role: AccessibleRole.button;
@@ -512,326 +586,6 @@ component ToolbarTool inherits Rectangle {
     }
 }
 
-component ChatRow inherits Rectangle {
-    in property <int> role: 0;
-    in property <string> message-text: "";
-
-    property <bool> is-user: root.role == 0;
-    property <bool> is-assistant: root.role == 1 || root.role == 2;
-    property <bool> is-error: root.role == 4;
-    property <bool> is-tool: root.role == 3;
-    property <string> content: root.message-text;
-
-    height: bubble-layout.preferred-height + 8px;
-    background: transparent;
-
-    HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        padding-top: 4px;
-        padding-bottom: 4px;
-        alignment: root.is-user ? end : start;
-
-        bubble-layout := VerticalLayout {
-            spacing: 0px;
-
-            if root.is-error : Rectangle {
-                width: 224px;
-                height: error-text.preferred-height + 16px;
-                border-radius: Theme.radius-lg;
-                background: Theme.color-error-bg;
-                border-width: 1px;
-                border-color: Theme.color-error-border;
-
-                error-text := Text {
-                    x: 8px;
-                    y: 8px;
-                    width: parent.width - 16px;
-                    text: root.content;
-                    color: Theme.color-error;
-                    font-size: Theme.text-xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            if root.is-tool : Rectangle {
-                width: 224px;
-                height: tool-text.preferred-height + 16px;
-                border-radius: Theme.radius-lg;
-                background: Theme.color-canvas;
-                border-width: 1px;
-                border-color: Theme.color-border;
-
-                tool-text := Text {
-                    x: 8px;
-                    y: 8px;
-                    width: parent.width - 16px;
-                    text: root.content;
-                    color: Theme.color-surface;
-                    font-size: Theme.text-2xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            if root.is-user : Rectangle {
-                width: 224px;
-                height: user-text.preferred-height + 16px;
-                border-radius: Theme.radius-xl;
-                background: Theme.color-accent;
-
-                user-text := Text {
-                    x: 12px;
-                    y: 8px;
-                    width: parent.width - 24px;
-                    text: root.content;
-                    color: Theme.color-on-accent;
-                    font-size: Theme.text-xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            if root.is-assistant : Rectangle {
-                width: 224px;
-                height: assistant-text.preferred-height + 16px;
-                border-radius: Theme.radius-xl;
-                background: root.role == 2 ? Theme.color-panel-field.with-alpha(0.5) : Theme.color-hover;
-
-                assistant-text := Text {
-                    x: 12px;
-                    y: 8px;
-                    width: parent.width - 24px;
-                    text: root.content;
-                    color: root.role == 2 ? Theme.color-muted : Theme.color-surface;
-                    font-size: Theme.text-xs;
-                    wrap: word-wrap;
-                }
-            }
-
-            if root.role == 5 : Text {
-                width: 224px;
-                text: root.content;
-                color: Theme.color-muted;
-                font-size: Theme.text-2xs;
-                wrap: word-wrap;
-            }
-        }
-    }
-}
-
-component AiPanel inherits Rectangle {
-    callback closed();
-    property <string> draft: "";
-
-    function send-current() {
-        if root.draft != "" && !AppState.ai-busy {
-            AppActions.ai-send(root.draft);
-            root.draft = "";
-        }
-    }
-
-    background: transparent;
-
-    VerticalLayout {
-        spacing: 0;
-
-        FlexboxLayout {
-            flex-direction: I18n.rtl ? row-reverse : row;
-            flex-wrap: no-wrap;
-            alignment: stretch;
-            height: 36px;
-            padding-left: 8px;
-            padding-right: 8px;
-            spacing: 4px;
-            cross-axis-alignment: center;
-
-            Text {
-                text: AppState.ai-connected ? I18n.t("AI") : I18n.t("AI assistant");
-                color: Theme.color-surface;
-                font-size: Theme.text-xs;
-                font-weight: 600;
-                horizontal-stretch: 1;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if !AppState.ai-connected : AppButton {
-                label: I18n.t("Connect");
-                tone: ButtonColor.neutral;
-                variant: ButtonVariant.ghost;
-                size: ButtonSize.xs;
-                enabled: !AppState.ai-busy;
-                clicked => { AppActions.ai-connect(); }
-            }
-            AppButton {
-                label: AppState.ai-connected ? I18n.t("Reconnect") : I18n.t("Settings");
-                tone: ButtonColor.neutral;
-                variant: ButtonVariant.ghost;
-                size: ButtonSize.xs;
-                enabled: !AppState.ai-busy;
-                clicked => { AppActions.ai-connect(); }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            width: 100%;
-            background: Theme.color-border;
-        }
-
-        if AppState.ai-messages.length == 0 : VerticalLayout {
-            vertical-stretch: 1;
-            alignment: center;
-            padding-left: 20px;
-            padding-right: 20px;
-            spacing: 8px;
-
-            Icon {
-                name: IconName.Sparkles;
-                icon-size: 20px;
-                colorize: Theme.color-muted;
-                opacity: 0.6;
-            }
-            Text {
-                text: AppState.ai-connected
-                    ? I18n.t("Ask opencode to edit this design.")
-                    : I18n.t("Connect opencode to edit the canvas with AI.");
-                color: Theme.color-muted;
-                font-size: Theme.text-xs;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-            }
-        }
-
-        if AppState.ai-messages.length > 0 : ScrollView {
-            vertical-stretch: 1;
-            horizontal-scrollbar-policy: always-off;
-
-            VerticalLayout {
-                spacing: 0px;
-                alignment: start;
-                for message in AppState.ai-messages : ChatRow {
-                    role: message.role;
-                    message-text: message.text;
-                    horizontal-stretch: 1;
-                }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            width: 100%;
-            background: Theme.color-border;
-        }
-
-        HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 8px;
-            padding-bottom: 10px;
-
-            Rectangle {
-                horizontal-stretch: 1;
-                height: composer-layout.preferred-height;
-                border-radius: Theme.radius-xl;
-                background: Theme.color-input;
-                border-width: 1px;
-                border-color: composer-input.has-focus ? Theme.color-panel-focus : Theme.color-border;
-                drop-shadow-color: Theme.composer-shadow-color;
-                drop-shadow-offset-y: Theme.composer-shadow-y;
-                drop-shadow-blur: Theme.composer-shadow-blur;
-
-                composer-layout := VerticalLayout {
-                spacing: 0px;
-
-                Rectangle {
-                    height: 48px;
-                    background: transparent;
-
-                    composer-input := TextInput {
-                        x: 12px;
-                        y: 10px;
-                        width: parent.width - 24px;
-                        height: parent.height - 14px;
-                        text <=> root.draft;
-                        enabled: !AppState.ai-busy;
-                        single-line: false;
-                        wrap: TextWrap.word-wrap;
-                        color: Theme.color-surface;
-                        font-size: Theme.text-xs;
-                        vertical-alignment: top;
-                        selection-background-color: Theme.color-accent.with-alpha(0.3);
-                        selection-foreground-color: Theme.color-surface;
-                        edited => { root.draft = self.text; }
-                        accepted => {
-                            root.draft = self.text;
-                            root.send-current();
-                        }
-                        changed has-focus => {
-                            if (self.has-focus) {
-                                UiFocus.text-input-focus-count += 1;
-                            } else if (UiFocus.text-input-focus-count > 0) {
-                                UiFocus.text-input-focus-count -= 1;
-                            }
-                        }
-                    }
-
-                    if root.draft.is-empty : Text {
-                        x: 12px;
-                        y: 10px;
-                        width: parent.width - 24px;
-                        text: I18n.t("Ask opencode…");
-                        color: Theme.color-muted;
-                        font-size: Theme.text-xs;
-                    }
-                }
-
-                HorizontalLayout {
-                    height: 28px;
-                    padding-left: 6px;
-                    padding-right: 6px;
-                    padding-bottom: 6px;
-                    spacing: 4px;
-                    cross-axis-alignment: center;
-
-                    IconButton {
-                        icon: IconName.ImagePlus;
-                        label: I18n.t("Attach images");
-                        size: IconButtonSize.sm;
-                        enabled: false;
-                    }
-                    IconButton {
-                        icon: IconName.MousePointer2;
-                        label: I18n.t("Mention selection");
-                        size: IconButtonSize.sm;
-                        enabled: false;
-                    }
-
-                    Rectangle { horizontal-stretch: 1; }
-
-                    if AppState.ai-busy : AppButton {
-                        label: I18n.t("Stop");
-                        tone: ButtonColor.neutral;
-                        variant: ButtonVariant.outline;
-                        size: ButtonSize.sm;
-                        has-icon: true;
-                        icon: IconName.Square;
-                        clicked => { AppActions.ai-stop(); }
-                    }
-                    IconButton {
-                        icon: IconName.Send;
-                        label: I18n.t("Send message");
-                        size: IconButtonSize.sm;
-                        selected: root.draft != "" && !AppState.ai-busy;
-                        filled: root.draft != "" && !AppState.ai-busy;
-                        enabled: !AppState.ai-busy && root.draft != "";
-                        clicked => { root.send-current(); }
-                    }
-                }
-            }
-            }
-        }
-    }
-}
-
 export component EditorView inherits Rectangle {
     property <int> left-tab: 0;
     property <int> right-tab: 0;
@@ -839,6 +593,7 @@ export component EditorView inherits Rectangle {
     property <float> right-width-px: 256;
     property <float> pages-ratio: 0.30;
     property <bool> tree-focused: false;
+    property <bool> space-pan: false;
     property <bool> header-menu-open: false;
     property <bool> zoom-menu-open: false;
     property <bool> page-rename-open: false;
@@ -862,9 +617,15 @@ export component EditorView inherits Rectangle {
         }
     }
 
-    property <length> left-width: max(root.width * 0.10, min(root.width * 0.30, root.width * root.left-fraction));
-    property <length> right-width: max(root.width * 0.10, min(root.width * 0.30, root.right-width-px * 1px));
-    property <length> pages-area-height: max(72px, (root.height - 74px) * root.pages-ratio);
+    property <float> sidebar-min-fraction: 0.10;
+    property <float> sidebar-max-fraction: 0.30;
+    property <float> pages-min-ratio: 0.10;
+    property <float> pages-max-ratio: 0.60;
+    property <length> left-top-height: left-header-bar.height + left-tabs-bar.height;
+    property <length> left-pages-space: max(1px, root.height - root.left-top-height);
+    property <length> pages-area-height: root.left-pages-space * max(root.pages-min-ratio, min(root.pages-max-ratio, root.pages-ratio));
+    property <length> left-width: max(root.width * root.sidebar-min-fraction, min(root.width * root.sidebar-max-fraction, root.width * root.left-fraction));
+    property <length> right-width: max(root.width * root.sidebar-min-fraction, min(root.width * root.sidebar-max-fraction, root.right-width-px * 1px));
 
     property <[TabItem]> left-tabs: [
         { label: I18n.t("File"), icon: IconName.FileText, has-icon: false },
@@ -876,6 +637,7 @@ export component EditorView inherits Rectangle {
         { label: I18n.t("Code"), icon: IconName.Code, has-icon: true, show-label: false, severity: 0 },
         { label: I18n.t("AI"), icon: IconName.Sparkles, has-icon: true, show-label: false, severity: 0 },
         { label: I18n.t("Lint"), icon: IconName.ListChecks, has-icon: true, show-label: false, severity: 0 },
+        { label: I18n.t("System"), icon: IconName.Library, has-icon: true, show-label: false, severity: 0 },
     ];
     property <[MenuItem]> header-menu-items: [
         { label: I18n.t("Duplicate"), icon: IconName.Copy, destructive: false, enabled: true, selected: false, shortcut: "Ctrl D", has-check: false, has-icon: true, separator-before: false },
@@ -935,6 +697,13 @@ export component EditorView inherits Rectangle {
             }
             if UiFocus.text-input-focused {
                 return reject;
+            }
+            if event.text == Key.Space {
+                if !root.space-pan {
+                    root.space-pan = true;
+                    AppActions.set-space-pan(true);
+                }
+                return accept;
             }
             if event.modifiers.control || event.modifiers.meta {
                 if event.text == "k" || event.text == "K" {
@@ -1106,6 +875,17 @@ export component EditorView inherits Rectangle {
             return reject;
         }
 
+        key-released(event) => {
+            if event.text == Key.Space {
+                if root.space-pan {
+                    root.space-pan = false;
+                    AppActions.set-space-pan(false);
+                }
+                return accept;
+            }
+            return reject;
+        }
+
         FlexboxLayout {
             flex-direction: I18n.rtl ? row-reverse : row;
             flex-wrap: no-wrap;
@@ -1124,31 +904,32 @@ export component EditorView inherits Rectangle {
                 VerticalLayout {
                     spacing: 0;
 
-                    Rectangle {
-                        height: 37px;
+                    left-header-bar := Rectangle {
+                        height: Theme.control-lg;
                         background: transparent;
 
                         FlexboxLayout {
                             flex-direction: I18n.rtl ? row-reverse : row;
                             flex-wrap: no-wrap;
                             alignment: stretch;
-                            height: 36px;
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 8px;
+                            height: Theme.control-lg;
+                            padding-left: Theme.space-2;
+                            padding-right: Theme.space-2;
+                            padding-top: Theme.space-1-5;
+                            padding-bottom: Theme.space-1-5;
+                            spacing: Theme.space-2;
                             cross-axis-alignment: center;
 
                             Image {
                                 source: @image-url("assets/brand-mark.svg");
-                                width: 24px;
-                                height: 24px;
+                                width: Theme.space-6;
+                                height: Theme.space-6;
                             }
                             Text {
                                 text: AppState.editor-design-name;
                                 color: Theme.color-surface;
                                 font-size: Theme.text-xs;
+                                font-weight: 600;
                                 horizontal-stretch: 1;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -1173,16 +954,17 @@ export component EditorView inherits Rectangle {
                         }
                     }
 
-                    Rectangle {
-                        height: 37px;
+                    left-tabs-bar := Rectangle {
+                        height: Theme.control-lg;
                         background: transparent;
 
                         HorizontalLayout {
-                            height: 36px;
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
+                            height: Theme.control-lg;
+                            padding-left: Theme.space-2;
+                            padding-right: Theme.space-2;
+                            padding-top: Theme.space-1-5;
+                            padding-bottom: Theme.space-1-5;
+                            cross-axis-alignment: center;
 
                             SegmentedControl {
                                 horizontal-stretch: 1;
@@ -1201,124 +983,130 @@ export component EditorView inherits Rectangle {
                         }
                     }
 
-                    if root.left-tab == 0 : Rectangle {
-                        horizontal-stretch: 1;
+                    if root.left-tab == 0 : PanelPane {
                         vertical-stretch: 1;
-                        background: transparent;
 
-                        VerticalLayout {
-                            spacing: 0;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            background: transparent;
 
-                            Rectangle {
-                                height: root.pages-area-height;
-                                background: transparent;
+                            VerticalLayout {
+                                spacing: 0;
 
-                                VerticalLayout {
-                                    spacing: 0;
+                                Rectangle {
+                                    height: root.pages-area-height;
+                                    background: transparent;
 
-                                    FlexboxLayout {
-                                        flex-direction: I18n.rtl ? row-reverse : row;
-                                        flex-wrap: no-wrap;
-                                        alignment: stretch;
-                                        height: 36px;
-                                        padding-left: 12px;
-                                        padding-right: 8px;
-                                        spacing: 2px;
-                                        cross-axis-alignment: center;
+                                    VerticalLayout {
+                                        spacing: 0;
 
-                                        Text {
-                                            text: I18n.t("Pages");
-                                            color: Theme.color-surface;
-                                            font-size: Theme.text-2xs;
-                                            font-weight: 600;
-                                            horizontal-stretch: 1;
-                                            vertical-alignment: center;
-                                        }
-                                        IconButton {
-                                            icon: IconName.Plus;
-                                            label: I18n.t("Add page");
-                                            size: IconButtonSize.xs;
-                                            clicked => { AppActions.add-page(); }
-                                        }
-                                    }
+                                        FlexboxLayout {
+                                            flex-direction: I18n.rtl ? row-reverse : row;
+                                            flex-wrap: no-wrap;
+                                            alignment: stretch;
+                                            height: Theme.control-md;
+                                            padding-left: Theme.space-3;
+                                            padding-right: Theme.space-2;
+                                            spacing: Theme.space-0-5;
+                                            cross-axis-alignment: center;
 
-                                    ScrollView {
-                                        vertical-stretch: 1;
-                                        horizontal-scrollbar-policy: always-off;
-
-                                        VerticalLayout {
-                                            padding-left: 4px;
-                                            padding-right: 4px;
-                                            padding-bottom: 4px;
-                                            spacing: 0px;
-                                            alignment: start;
-
-                                            for page in AppState.pages : PageRow {
-                                                item: page;
+                                            Text {
+                                                text: I18n.t("Pages");
+                                                color: Theme.color-surface;
+                                                font-size: Theme.text-2xs;
+                                                font-weight: 600;
                                                 horizontal-stretch: 1;
-                                                activated => {
-                                                    AppActions.switch-page(page.id);
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            IconButton {
+                                                icon: IconName.Plus;
+                                                label: I18n.t("Add page");
+                                                size: IconButtonSize.xs;
+                                                clicked => { AppActions.add-page(); }
+                                            }
+                                        }
+
+                                        ScrollView {
+                                            vertical-stretch: 1;
+                                            horizontal-scrollbar-policy: always-off;
+
+                                            VerticalLayout {
+                                                padding-left: Theme.space-1;
+                                                padding-right: Theme.space-1;
+                                                padding-bottom: Theme.space-1;
+                                                spacing: 0px;
+                                                alignment: start;
+
+                                                for page in AppState.pages : PageRow {
+                                                    item: page;
+                                                    horizontal-stretch: 1;
+                                                    activated => {
+                                                        AppActions.switch-page(page.id);
+                                                    }
+                                                    rename-requested => {
+                                                        root.page-rename-id = page.id;
+                                                        root.page-rename-value = page.name;
+                                                        root.page-rename-open = true;
+                                                    }
+                                                    delete-requested => { AppActions.delete-page(page.id); }
                                                 }
-                                                rename-requested => {
-                                                    root.page-rename-id = page.id;
-                                                    root.page-rename-value = page.name;
-                                                    root.page-rename-open = true;
-                                                }
-                                                delete-requested => { AppActions.delete-page(page.id); }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                vertical-stretch: 1;
-                                background: transparent;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    background: transparent;
 
-                                VerticalLayout {
-                                    spacing: 0;
+                                    VerticalLayout {
+                                        spacing: 0;
 
-                                    HorizontalLayout {
-                                        height: 29px;
-                                        padding-left: 12px;
-                                        padding-right: 12px;
-                                        padding-top: 8px;
-                                        padding-bottom: 8px;
-                                        cross-axis-alignment: center;
+                                        HorizontalLayout {
+                                            height: Theme.control-md;
+                                            padding-left: Theme.space-3;
+                                            padding-right: Theme.space-3;
+                                            cross-axis-alignment: center;
 
-                                        Text {
-                                            text: I18n.t("Layers");
-                                            color: Theme.color-surface;
-                                            font-size: Theme.text-2xs;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
+                                            Text {
+                                                text: I18n.t("Layers");
+                                                color: Theme.color-surface;
+                                                font-size: Theme.text-2xs;
+                                                font-weight: 600;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
                                         }
-                                    }
 
-                                    ScrollView {
-                                        vertical-stretch: 1;
-                                        horizontal-scrollbar-policy: always-off;
+                                        ScrollView {
+                                            vertical-stretch: 1;
+                                            horizontal-scrollbar-policy: always-off;
 
-                                        VerticalLayout {
-                                            spacing: 0px;
-                                            alignment: start;
+                                            VerticalLayout {
+                                                spacing: 0px;
+                                                alignment: start;
 
-                                            for layer in AppState.layers : Rectangle {
-                                                visible: !layer.is-page;
-                                                height: layer.is-page ? 0px : 24px;
-                                                background: transparent;
+                                                for layer in AppState.layers : Rectangle {
+                                                    visible: !layer.is-page;
+                                                    height: layer.is-page ? 0px : Theme.control-xs;
+                                                    background: transparent;
 
-                                                if !layer.is-page : LayerRow {
-                                                    item: layer;
-                                                    focused: root.tree-focused;
-                                                    horizontal-stretch: 1;
-                                                    activated => {
-                                                        root.tree-focused = true;
-                                                        AppActions.select-layer(layer.id);
+                                                    if !layer.is-page : LayerRow {
+                                                        item: layer;
+                                                        focused: root.tree-focused;
+                                                        horizontal-stretch: 1;
+                                                        activated => {
+                                                            root.tree-focused = true;
+                                                            AppActions.select-layer(layer.id);
+                                                        }
+                                                        toggle-expanded => { AppActions.toggle-layer-expanded(layer.id); }
+                                                        toggle-visible => { AppActions.toggle-layer-visible(layer.id); }
+                                                        toggle-locked => { AppActions.toggle-layer-locked(layer.id); }
                                                     }
-                                                    toggle-visible => { AppActions.toggle-layer-visible(layer.id); }
-                                                    toggle-locked => { AppActions.toggle-layer-locked(layer.id); }
                                                 }
                                             }
                                         }
@@ -1328,30 +1116,13 @@ export component EditorView inherits Rectangle {
                         }
                     }
 
-                    if root.left-tab == 1 : VerticalLayout {
-                        alignment: center;
-                        padding: 20px;
-                        spacing: 8px;
-                        horizontal-stretch: 1;
+                    if root.left-tab == 1 : PanelPane {
                         vertical-stretch: 1;
 
-                        Icon {
-                            name: IconName.Blocks;
-                            icon-size: 24px;
-                            colorize: Theme.color-muted;
-                        }
-                        Text {
-                            text: I18n.t("Assets");
-                            color: Theme.color-surface;
-                            font-size: Theme.text-xs;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: I18n.t("Components, styles, and images from this document will appear here.");
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
+                        PlaceholderPane {
+                            icon: IconName.Blocks;
+                            title: I18n.t("Assets");
+                            description: I18n.t("Components, styles, and images from this document will appear here.");
                         }
                     }
                 }
@@ -1374,7 +1145,7 @@ export component EditorView inherits Rectangle {
                     CanvasRuler {
                         horizontal: true;
                         width: 100%;
-                        height: 20px;
+                        height: Theme.space-5;
                         ticks: AppState.ruler-ticks-x;
                     }
 
@@ -1385,7 +1156,7 @@ export component EditorView inherits Rectangle {
 
                         CanvasRuler {
                             horizontal: false;
-                            width: 20px;
+                            width: Theme.space-5;
                             height: 100%;
                             ticks: AppState.ruler-ticks-y;
                         }
@@ -1394,6 +1165,7 @@ export component EditorView inherits Rectangle {
                             horizontal-stretch: 1;
                             vertical-stretch: 1;
                             ready: AppState.canvas-ready;
+                            space-pan: root.space-pan;
                             canvas-image: AppState.canvas-image;
                             kind: AppState.editor-kind;
                             document-name: AppState.editor-design-name;
@@ -1421,7 +1193,7 @@ export component EditorView inherits Rectangle {
                             canvas-double-clicked(x, y) => { AppActions.canvas-double-clicked(x, y); }
                             canvas-dragged(x, y) => { AppActions.canvas-dragged(x, y); }
                             canvas-released(x, y, button) => { AppActions.canvas-released(x, y, button); }
-                            canvas-scrolled(x, y, dx, dy) => { AppActions.canvas-scrolled(x, y, dx, dy); }
+                            canvas-scrolled(x, y, dx, dy, zoom, shift) => { AppActions.canvas-scrolled(x, y, dx, dy, zoom, shift); }
                             canvas-hovered(x, y, shift) => { AppActions.canvas-hovered(x, y, shift); }
                         }
                     }
@@ -1429,9 +1201,9 @@ export component EditorView inherits Rectangle {
 
                 Rectangle {
                     x: (parent.width - self.width) / 2;
-                    y: parent.height - self.height - 16px;
-                    width: min(toolbar-layout.preferred-width, parent.width - 48px);
-                    height: 40px;
+                    y: parent.height - self.height - Theme.space-4;
+                    width: min(toolbar-layout.preferred-width, parent.width - Theme.space-12);
+                    height: Theme.control-xl;
                     border-radius: Theme.radius-xl;
                     background: Theme.color-panel;
                     drop-shadow-color: Theme.bar-shadow-color;
@@ -1439,8 +1211,8 @@ export component EditorView inherits Rectangle {
                     drop-shadow-blur: Theme.bar-shadow-blur;
 
                     toolbar-layout := HorizontalLayout {
-                        padding: 4px;
-                        spacing: 2px;
+                        padding: Theme.space-1;
+                        spacing: Theme.space-0-5;
                         cross-axis-alignment: center;
 
                         ToolbarTool {
@@ -1518,16 +1290,14 @@ export component EditorView inherits Rectangle {
                     spacing: 0;
 
                     Rectangle {
-                        height: 36px;
+                        height: Theme.control-lg;
                         background: transparent;
 
                         HorizontalLayout {
-                            height: 36px;
-                            padding-left: 6px;
-                            padding-right: 6px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 4px;
+                            height: Theme.control-lg;
+                            padding-left: Theme.space-2;
+                            padding-right: Theme.space-2;
+                            spacing: Theme.space-1;
                             cross-axis-alignment: center;
 
                             Rectangle { horizontal-stretch: 1; }
@@ -1563,16 +1333,16 @@ export component EditorView inherits Rectangle {
                         ZoomDropdown {
                             zoom-label: AppState.editor-zoom-label;
                             menu-open <=> root.zoom-menu-open;
-                            zoom-in => { AppActions.zoom-in(); }
-                            zoom-out => { AppActions.zoom-out(); }
-                            fit-view => { AppActions.fit-view(); }
-                            zoom-preset(percent) => { AppActions.zoom-preset(percent); }
                         }
                     }
 
-                    if root.right-tab == 0 && !AppState.has-selection : ScrollView {
+                    if root.right-tab == 0 && !AppState.has-selection : PanelPane {
                         vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
+
+                        ScrollView {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
 
                         VerticalLayout {
                             spacing: 0px;
@@ -1580,7 +1350,7 @@ export component EditorView inherits Rectangle {
 
                             InspectorSection { title: I18n.t("Page");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
                                     SwatchField { value: "F5F5F5"; horizontal-stretch: 1; }
                                 }
                             }
@@ -1600,34 +1370,34 @@ export component EditorView inherits Rectangle {
                             }
                             InspectorSection { title: I18n.t("Statuses"); show-action: true; action-icon: IconName.ExternalLink; action-label: I18n.t("Open statuses");
                                 HorizontalLayout {
-                                    spacing: 12px;
+                                    spacing: Theme.space-3;
                                     cross-axis-alignment: center;
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         cross-axis-alignment: center;
-                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.color-success; }
+                                        Rectangle { width: Theme.space-1-5; height: Theme.space-1-5; border-radius: Theme.radius-full; background: Theme.color-success; }
                                         Text { text: I18n.t("Ready for dev"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
                                     }
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         cross-axis-alignment: center;
-                                        Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.color-muted; }
+                                        Rectangle { width: Theme.space-1-5; height: Theme.space-1-5; border-radius: Theme.radius-full; background: Theme.color-muted; }
                                         Text { text: I18n.t("Completed"); color: Theme.color-muted; font-size: Theme.text-xs; vertical-alignment: center; }
                                     }
                                 }
                             }
                             InspectorSection { title: I18n.t("Document");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     VerticalLayout {
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         Text { text: I18n.t("Compression"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                         PanelSelect { value: I18n.t("Fast"); horizontal-stretch: 1; }
                                     }
                                     VerticalLayout {
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         Text { text: I18n.t("Color profile"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                         PanelSelect { value: "sRGB"; horizontal-stretch: 1; }
                                     }
@@ -1637,25 +1407,30 @@ export component EditorView inherits Rectangle {
                             }
                         }
                     }
+                    }
 
-                    if root.right-tab == 0 && AppState.has-selection : ScrollView {
+                    if root.right-tab == 0 && AppState.has-selection : PanelPane {
                         vertical-stretch: 1;
-                        horizontal-scrollbar-policy: always-off;
+
+                        ScrollView {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
 
                         VerticalLayout {
                             spacing: 0px;
                             alignment: start;
 
                             Rectangle {
-                                height: 40px;
+                                height: Theme.control-xl;
 
                                 HorizontalLayout {
-                                    height: 40px;
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    padding-top: 8px;
-                                    padding-bottom: 8px;
-                                    spacing: 6px;
+                                    height: Theme.control-xl;
+                                    padding-left: Theme.space-3;
+                                    padding-right: Theme.space-3;
+                                    padding-top: Theme.space-2;
+                                    padding-bottom: Theme.space-2;
+                                    spacing: Theme.space-1-5;
                                     cross-axis-alignment: center;
 
                                     Icon {
@@ -1697,10 +1472,10 @@ export component EditorView inherits Rectangle {
 
                             InspectorSection { title: I18n.t("Position");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     HorizontalLayout {
-                                        spacing: 2px;
+                                        spacing: Theme.space-0-5;
                                         cross-axis-alignment: center;
 
                                         Rectangle { horizontal-stretch: 1; }
@@ -1714,7 +1489,7 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         TextField {
                                             horizontal-stretch: 1;
                                             panel-field: true;
@@ -1734,7 +1509,7 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         cross-axis-alignment: center;
                                         TextField {
                                             horizontal-stretch: 1;
@@ -1755,7 +1530,7 @@ export component EditorView inherits Rectangle {
 
                             InspectorSection { title: I18n.t("Layout");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     Text { text: I18n.t("Dimensions"); color: Theme.color-muted; font-size: Theme.text-2xs; }
 
@@ -1781,21 +1556,21 @@ export component EditorView inherits Rectangle {
 
                             InspectorSection { title: I18n.t("Appearance"); show-action: true; action-icon: IconName.Eye; action-label: AppState.selection-visible ? I18n.t("Hide layer") : I18n.t("Show layer"); actioned => { AppActions.toggle-selected-visible(); };
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         cross-axis-alignment: end;
 
                                         VerticalLayout {
                                             horizontal-stretch: 1;
-                                            spacing: 4px;
+                                            spacing: Theme.space-1;
                                             Text { text: I18n.t("Blend mode"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                             PanelSelect { value: I18n.t("Pass through"); horizontal-stretch: 1; }
                                         }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
-                                            spacing: 4px;
+                                            spacing: Theme.space-1;
                                             Text { text: I18n.t("Opacity"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                             TextField {
                                                 horizontal-stretch: 1;
@@ -1810,7 +1585,7 @@ export component EditorView inherits Rectangle {
 
                                     if AppState.selection-supports-radius : VerticalLayout {
                                         horizontal-stretch: 1;
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         Text { text: I18n.t("Radius"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                         TextField {
                                             horizontal-stretch: 1;
@@ -1822,7 +1597,7 @@ export component EditorView inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         horizontal-stretch: 1;
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         Text { text: I18n.t("Corner smoothing"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                         TextField {
                                             horizontal-stretch: 1;
@@ -1837,7 +1612,7 @@ export component EditorView inherits Rectangle {
 
                             if AppState.selection-has-text : InspectorSection { title: I18n.t("Typography");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     Text { text: I18n.t("Content"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                     TextField {
@@ -1851,7 +1626,7 @@ export component EditorView inherits Rectangle {
 
                                     Text { text: I18n.t("Font family"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         cross-axis-alignment: center;
                                         TextField {
                                             horizontal-stretch: 1;
@@ -1871,7 +1646,7 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         TextField {
                                             horizontal-stretch: 1;
                                             panel-field: true;
@@ -1895,7 +1670,7 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
                                         TextField {
                                             horizontal-stretch: 1;
                                             panel-field: true;
@@ -1959,7 +1734,7 @@ export component EditorView inherits Rectangle {
 
                             InspectorSection { title: I18n.t("Fill"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("Add fill");
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    spacing: Theme.space-1-5;
 
                                     SegmentedControl {
                                         horizontal-stretch: 1;
@@ -1979,12 +1754,12 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     if AppState.selection-fill-kind == FillKind.solid : HorizontalLayout {
-                                        spacing: 4px;
+                                        spacing: Theme.space-1;
                                         cross-axis-alignment: center;
 
                                         Rectangle {
-                                            width: 24px;
-                                            height: 24px;
+                                            width: Theme.control-xs;
+                                            height: Theme.control-xs;
                                             border-radius: Theme.radius-sm;
                                             background: AppState.selection-fill-swatch;
                                             border-width: 1px;
@@ -1999,8 +1774,8 @@ export component EditorView inherits Rectangle {
                                             accepted(text) => { AppActions.set-selected-fill(text); }
                                         }
                                         Rectangle {
-                                            width: 34px;
-                                            height: 24px;
+                                            width: Theme.space-8;
+                                            height: Theme.control-xs;
                                             border-radius: Theme.radius-sm;
                                             background: Theme.color-panel-field;
                                             Text {
@@ -2014,14 +1789,14 @@ export component EditorView inherits Rectangle {
                                     }
 
                                     if AppState.selection-fill-kind != FillKind.solid : VerticalLayout {
-                                        spacing: 6px;
+                                        spacing: Theme.space-1-5;
 
                                         HorizontalLayout {
-                                            spacing: 4px;
+                                            spacing: Theme.space-1;
                                             cross-axis-alignment: center;
                                             Rectangle {
-                                                width: 24px;
-                                                height: 24px;
+                                                width: Theme.control-xs;
+                                                height: Theme.control-xs;
                                                 border-radius: Theme.radius-sm;
                                                 background: AppState.selection-gradient-stop1-swatch;
                                                 border-width: 1px;
@@ -2049,11 +1824,11 @@ export component EditorView inherits Rectangle {
                                         }
 
                                         HorizontalLayout {
-                                            spacing: 4px;
+                                            spacing: Theme.space-1;
                                             cross-axis-alignment: center;
                                             Rectangle {
-                                                width: 24px;
-                                                height: 24px;
+                                                width: Theme.control-xs;
+                                                height: Theme.control-xs;
                                                 border-radius: Theme.radius-sm;
                                                 background: AppState.selection-gradient-stop2-swatch;
                                                 border-width: 1px;
@@ -2081,11 +1856,11 @@ export component EditorView inherits Rectangle {
                                         }
 
                                         if AppState.selection-gradient-stop3-enabled : HorizontalLayout {
-                                            spacing: 4px;
+                                            spacing: Theme.space-1;
                                             cross-axis-alignment: center;
                                             Rectangle {
-                                                width: 24px;
-                                                height: 24px;
+                                                width: Theme.control-xs;
+                                                height: Theme.control-xs;
                                                 border-radius: Theme.radius-sm;
                                                 background: AppState.selection-gradient-stop3-swatch;
                                                 border-width: 1px;
@@ -2123,7 +1898,7 @@ export component EditorView inherits Rectangle {
                                         }
 
                                         if AppState.selection-fill-kind == FillKind.linear : HorizontalLayout {
-                                            spacing: 6px;
+                                            spacing: Theme.space-1-5;
                                             cross-axis-alignment: center;
                                             Text { text: I18n.t("Angle"); color: Theme.color-muted; font-size: Theme.text-2xs; }
                                             TextField {
@@ -2137,9 +1912,9 @@ export component EditorView inherits Rectangle {
                                         }
 
                                         if AppState.selection-fill-kind == FillKind.radial : VerticalLayout {
-                                            spacing: 6px;
+                                            spacing: Theme.space-1-5;
                                             HorizontalLayout {
-                                                spacing: 6px;
+                                                spacing: Theme.space-1-5;
                                                 TextField {
                                                     horizontal-stretch: 1;
                                                     panel-field: true;
@@ -2184,12 +1959,12 @@ export component EditorView inherits Rectangle {
                                 action-label: AppState.selection-stroke-enabled ? I18n.t("Remove stroke") : I18n.t("Add stroke");
                                 actioned => { AppActions.set-selected-stroke-enabled(!AppState.selection-stroke-enabled); }
                                 if AppState.selection-stroke-enabled : HorizontalLayout {
-                                    spacing: 4px;
+                                    spacing: Theme.space-1;
                                     cross-axis-alignment: center;
 
                                     Rectangle {
-                                        width: 24px;
-                                        height: 24px;
+                                        width: Theme.control-xs;
+                                        height: Theme.control-xs;
                                         border-radius: Theme.radius-sm;
                                         background: AppState.selection-stroke-swatch;
                                         border-width: 1px;
@@ -2218,99 +1993,404 @@ export component EditorView inherits Rectangle {
                             }
                         }
                     }
+                    }
 
-                    if root.right-tab == 1 : VerticalLayout {
-                        alignment: center;
-                        padding: 20px;
-                        spacing: 8px;
-                        horizontal-stretch: 1;
+                    if root.right-tab == 1 : PanelPane {
                         vertical-stretch: 1;
 
-                        Icon {
-                            name: IconName.Play;
-                            icon-size: 22px;
-                            colorize: Theme.color-muted;
-                        }
-                        Text {
-                            text: I18n.t("Motion");
-                            color: Theme.color-surface;
-                            font-size: Theme.text-xs;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: I18n.t("Motion, animation, and presentation playback will be configured here.");
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
+                        PlaceholderPane {
+                            icon: IconName.Play;
+                            title: I18n.t("Motion");
+                            description: I18n.t("Motion, animation, and presentation playback will be configured here.");
                         }
                     }
-                    if root.right-tab == 2 : VerticalLayout {
-                        alignment: center;
-                        padding: 20px;
-                        spacing: 8px;
-                        horizontal-stretch: 1;
+                    if root.right-tab == 2 : PanelPane {
                         vertical-stretch: 1;
 
-                        Icon {
-                            name: IconName.FileText;
-                            icon-size: 22px;
-                            colorize: Theme.color-muted;
-                        }
-                        Text {
-                            text: I18n.t("Code");
-                            color: Theme.color-surface;
-                            font-size: Theme.text-xs;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: I18n.t("Document code and JSX export will appear here.");
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
+                        PlaceholderPane {
+                            icon: IconName.FileText;
+                            title: I18n.t("Code");
+                            description: I18n.t("Document code and JSX export will appear here.");
                         }
                     }
                     if root.right-tab == 3 : AiPanel {
                         vertical-stretch: 1;
                         closed => { root.right-tab = 0; }
                     }
-                    if root.right-tab == 4 : VerticalLayout {
-                        alignment: center;
-                        padding: 20px;
-                        spacing: 8px;
-                        horizontal-stretch: 1;
+                    if root.right-tab == 4 : PanelPane {
                         vertical-stretch: 1;
 
-                        Icon {
-                            name: IconName.CircleAlert;
-                            icon-size: 22px;
-                            colorize: Theme.color-muted;
+                        PlaceholderPane {
+                            icon: IconName.CircleAlert;
+                            title: I18n.t("Lint");
+                            description: I18n.t("Design checks for this page will appear here.");
                         }
-                        Text {
-                            text: I18n.t("Lint");
-                            color: Theme.color-surface;
-                            font-size: Theme.text-xs;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: I18n.t("Design checks for this page will appear here.");
-                            color: Theme.color-muted;
-                            font-size: Theme.text-2xs;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
+                    }
+
+                    if root.right-tab == 5 : PanelPane {
+                        vertical-stretch: 1;
+
+                        ScrollView {
+                            horizontal-stretch: 1;
+                            vertical-stretch: 1;
+                            horizontal-scrollbar-policy: always-off;
+
+                            VerticalLayout {
+                                spacing: 0px;
+                                alignment: start;
+
+                                InspectorSection { title: I18n.t("Colors");
+                                    VerticalLayout {
+                                        spacing: Theme.space-1;
+
+                                        if AppState.design-colors.length == 0 : Text {
+                                            text: I18n.t("No colors in this document");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                        }
+
+                                        for color in AppState.design-colors : Rectangle {
+                                            height: Theme.control-xs;
+                                            border-radius: Theme.radius-sm;
+                                            background: color-ta.has-hover ? Theme.color-hover : transparent;
+                                            accessible-role: AccessibleRole.button;
+                                            accessible-label: color.hex;
+                                            accessible-action-default => { AppActions.set-selected-fill(color.hex); }
+
+                                            HorizontalLayout {
+                                                padding-left: Theme.space-1;
+                                                padding-right: Theme.space-1;
+                                                spacing: Theme.space-1-5;
+                                                cross-axis-alignment: center;
+
+                                                Rectangle {
+                                                    width: 16px;
+                                                    height: 16px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: color.swatch;
+                                                    border-width: 1px;
+                                                    border-color: Theme.color-border;
+                                                }
+                                                Text {
+                                                    text: color.hex;
+                                                    color: Theme.color-surface;
+                                                    font-size: Theme.text-2xs;
+                                                    horizontal-stretch: 1;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: color.usage;
+                                                    color: Theme.color-muted;
+                                                    font-size: Theme.text-3xs;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            color-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { AppActions.set-selected-fill(color.hex); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                InspectorSection { title: I18n.t("Fonts");
+                                    VerticalLayout {
+                                        spacing: Theme.space-1;
+
+                                        if AppState.design-fonts.length == 0 : Text {
+                                            text: I18n.t("No text layers in this document");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                        }
+
+                                        for font-row in AppState.design-fonts : Rectangle {
+                                            height: Theme.control-sm;
+                                            border-radius: Theme.radius-sm;
+                                            background: font-ta.has-hover ? Theme.color-hover : transparent;
+                                            accessible-role: AccessibleRole.button;
+                                            accessible-label: font-row.family;
+                                            accessible-action-default => { AppActions.set-selected-text-family(font-row.family); }
+
+                                            HorizontalLayout {
+                                                padding-left: Theme.space-1;
+                                                padding-right: Theme.space-1;
+                                                spacing: Theme.space-1-5;
+                                                cross-axis-alignment: center;
+
+                                                Text {
+                                                    text: "Aa";
+                                                    font-family: font-row.family;
+                                                    color: Theme.color-surface;
+                                                    font-size: Theme.text-base;
+                                                    vertical-alignment: center;
+                                                }
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 0px;
+                                                    Text {
+                                                        text: font-row.family;
+                                                        color: Theme.color-surface;
+                                                        font-size: Theme.text-2xs;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: font-row.styles;
+                                                        color: Theme.color-muted;
+                                                        font-size: Theme.text-4xs;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: font-row.usage;
+                                                    color: Theme.color-muted;
+                                                    font-size: Theme.text-3xs;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            font-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { AppActions.set-selected-text-family(font-row.family); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                InspectorSection { title: I18n.t("Variables"); show-action: true; action-icon: IconName.Plus; action-label: I18n.t("New collection"); actioned => {
+                                    AppActions.create-variable-collection(AppState.variable-collection-name-edit);
+                                    AppState.variable-collection-name-edit = "";
+                                }
+                                    VerticalLayout {
+                                        spacing: Theme.space-1-5;
+
+                                        if AppState.variable-collections.length == 0 : Text {
+                                            text: I18n.t("No local variables");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                        }
+
+                                        for collection in AppState.variable-collections : Rectangle {
+                                            height: Theme.control-xs;
+                                            border-radius: Theme.radius-sm;
+                                            background: collection.active ? Theme.color-panel-selected-muted : (collection-ta.has-hover ? Theme.color-hover : transparent);
+                                            accessible-role: AccessibleRole.button;
+                                            accessible-label: collection.name;
+                                            accessible-action-default => { AppActions.select-variable-collection(collection.id); }
+
+                                            HorizontalLayout {
+                                                padding-left: Theme.space-1;
+                                                padding-right: Theme.space-1;
+                                                spacing: Theme.space-1;
+                                                cross-axis-alignment: center;
+                                                Text {
+                                                    text: collection.name;
+                                                    color: Theme.color-surface;
+                                                    font-size: Theme.text-2xs;
+                                                    font-weight: collection.active ? 600 : 400;
+                                                    horizontal-stretch: 1;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: collection.variable-count;
+                                                    color: Theme.color-muted;
+                                                    font-size: Theme.text-3xs;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            collection-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { AppActions.select-variable-collection(collection.id); }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: Theme.space-1;
+                                            cross-axis-alignment: center;
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                size: FieldSize.xs;
+                                                placeholder: I18n.t("Collection name");
+                                                text <=> AppState.variable-collection-name-edit;
+                                            }
+                                            IconButton {
+                                                icon: IconName.Plus;
+                                                label: I18n.t("New collection");
+                                                size: IconButtonSize.xs;
+                                                clicked => {
+                                                    AppActions.create-variable-collection(AppState.variable-collection-name-edit);
+                                                    AppState.variable-collection-name-edit = "";
+                                                }
+                                            }
+                                        }
+
+                                        for variable in AppState.variables : VerticalLayout {
+                                            spacing: Theme.space-1;
+
+                                            HorizontalLayout {
+                                                height: Theme.control-xs;
+                                                spacing: Theme.space-1;
+                                                cross-axis-alignment: center;
+
+                                                if variable.swatch-visible : Rectangle {
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: variable.swatch;
+                                                    border-width: 1px;
+                                                    border-color: Theme.color-border;
+                                                }
+                                                Text {
+                                                    text: variable.name;
+                                                    color: Theme.color-surface;
+                                                    font-size: Theme.text-2xs;
+                                                    font-weight: 500;
+                                                    horizontal-stretch: 1;
+                                                    vertical-alignment: center;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: variable.type-label;
+                                                    color: Theme.color-muted;
+                                                    font-size: Theme.text-3xs;
+                                                    vertical-alignment: center;
+                                                }
+                                                IconButton {
+                                                    icon: IconName.Pipette;
+                                                    label: I18n.t("Bind to selection");
+                                                    size: IconButtonSize.xs;
+                                                    clicked => { AppActions.apply-variable(variable.id); }
+                                                }
+                                                IconButton {
+                                                    icon: IconName.Trash2;
+                                                    label: I18n.t("Delete variable");
+                                                    size: IconButtonSize.xs;
+                                                    clicked => { AppActions.delete-variable(variable.id); }
+                                                }
+                                            }
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                size: FieldSize.xs;
+                                                panel-field: true;
+                                                clearable: false;
+                                                text: variable.value;
+                                                accepted(text) => { AppActions.set-variable-value(variable.id, text); }
+                                            }
+                                        }
+
+                                        HorizontalLayout {
+                                            spacing: Theme.space-1;
+                                            cross-axis-alignment: center;
+                                            TextField {
+                                                horizontal-stretch: 1;
+                                                size: FieldSize.xs;
+                                                placeholder: I18n.t("Variable name");
+                                                text <=> AppState.variable-name-edit;
+                                            }
+                                            AppButton {
+                                                label: I18n.t("Color");
+                                                tone: ButtonColor.neutral;
+                                                variant: ButtonVariant.outline;
+                                                size: ButtonSize.xs;
+                                                clicked => {
+                                                    AppActions.create-variable(AppState.variable-name-edit, 0);
+                                                    AppState.variable-name-edit = "";
+                                                }
+                                            }
+                                            AppButton {
+                                                label: I18n.t("Number");
+                                                tone: ButtonColor.neutral;
+                                                variant: ButtonVariant.outline;
+                                                size: ButtonSize.xs;
+                                                clicked => {
+                                                    AppActions.create-variable(AppState.variable-name-edit, 1);
+                                                    AppState.variable-name-edit = "";
+                                                }
+                                            }
+                                        }
+                                        AppButton {
+                                            horizontal-stretch: 1;
+                                            label: I18n.t("Add text variable");
+                                            tone: ButtonColor.neutral;
+                                            variant: ButtonVariant.outline;
+                                            size: ButtonSize.xs;
+                                            clicked => {
+                                                AppActions.create-variable(AppState.variable-name-edit, 2);
+                                                AppState.variable-name-edit = "";
+                                            }
+                                        }
+                                    }
+                                }
+
+                                InspectorSection { title: I18n.t("Components"); show-action: true; action-icon: IconName.Component; action-label: I18n.t("Create component"); actioned => { AppActions.create-component-from-selection(); }
+                                    VerticalLayout {
+                                        spacing: Theme.space-1;
+
+                                        if AppState.design-components.length == 0 : Text {
+                                            text: I18n.t("No components in this document");
+                                            color: Theme.color-muted;
+                                            font-size: Theme.text-2xs;
+                                        }
+
+                                        for component in AppState.design-components : Rectangle {
+                                            height: Theme.control-sm;
+                                            border-radius: Theme.radius-sm;
+                                            background: Theme.color-panel-field;
+
+                                            HorizontalLayout {
+                                                padding-left: Theme.space-1-5;
+                                                padding-right: Theme.space-1;
+                                                spacing: Theme.space-1;
+                                                cross-axis-alignment: center;
+                                                Icon {
+                                                    name: IconName.Component;
+                                                    icon-size: Theme.icon-xs;
+                                                    colorize: Theme.color-component;
+                                                    vertical-alignment: center;
+                                                }
+                                                VerticalLayout {
+                                                    horizontal-stretch: 1;
+                                                    spacing: 0px;
+                                                    Text {
+                                                        text: component.name;
+                                                        color: Theme.color-surface;
+                                                        font-size: Theme.text-2xs;
+                                                        overflow: elide;
+                                                    }
+                                                    Text {
+                                                        text: "\{component.kind-label} · \{component.instances}×";
+                                                        color: Theme.color-muted;
+                                                        font-size: Theme.text-4xs;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                                IconButton {
+                                                    icon: IconName.Plus;
+                                                    label: I18n.t("Insert component instance");
+                                                    size: IconButtonSize.xs;
+                                                    clicked => { AppActions.insert-component-instance(component.id); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        if root.header-menu-open : Rectangle {
+        if root.header-menu-open : header-menu-overlay := Rectangle {
+            property <bool> shown: false;
+            init => { header-menu-overlay.shown = true; }
             x: 0;
             y: 0;
             width: 100%;
             height: 100%;
             background: transparent;
+            opacity: header-menu-overlay.shown ? 1.0 : 0.0;
+            animate opacity { duration: Theme.motion-quick; }
 
             TouchArea {
                 mouse-cursor: default;
@@ -2334,44 +2414,81 @@ export component EditorView inherits Rectangle {
                 }
             }
         }
+
+        if root.zoom-menu-open : zoom-menu-overlay := Rectangle {
+            property <bool> shown: false;
+            init => { zoom-menu-overlay.shown = true; }
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            opacity: zoom-menu-overlay.shown ? 1.0 : 0.0;
+            animate opacity { duration: Theme.motion-quick; }
+
+            TouchArea {
+                mouse-cursor: default;
+                clicked => { root.zoom-menu-open = false; }
+            }
+
+            zoom-overlay-menu := ZoomMenu {
+                x: I18n.rtl
+                    ? root.width - root.right-width + Theme.space-2
+                    : root.width - self.width - Theme.space-2;
+                y: 78px;
+                selected(index) => {
+                    root.zoom-menu-open = false;
+                    if index == 0 { AppActions.zoom-in(); }
+                    if index == 1 { AppActions.zoom-out(); }
+                    if index == 2 { AppActions.fit-view(); }
+                    if index == 3 { AppActions.zoom-preset(50); }
+                    if index == 4 { AppActions.zoom-preset(100); }
+                    if index == 5 { AppActions.zoom-preset(200); }
+                }
+            }
+        }
     }
 
     left-splitter := Splitter {
-        x: root.left-width - 4px;
+        x: root.left-width - Theme.space-1;
         y: 0px;
-        width: 8px;
+        width: Theme.space-2;
         height: 100%;
         vertical: false;
         dragged(delta) => {
             let usable = max(1.0, root.width / 1px);
-            let next = root.left-fraction + delta / usable;
-            root.left-fraction = max(0.10, min(0.30, next));
+            let current = max(root.sidebar-min-fraction, min(root.sidebar-max-fraction, root.left-fraction));
+            let next = current + delta / usable;
+            root.left-fraction = max(root.sidebar-min-fraction, min(root.sidebar-max-fraction, next));
         }
     }
 
     right-splitter := Splitter {
-        x: root.width - root.right-width - 4px;
+        x: root.width - root.right-width - Theme.space-1;
         y: 0px;
-        width: 8px;
+        width: Theme.space-2;
         height: 100%;
         vertical: false;
         dragged(delta) => {
-            let min-px = root.width / 1px * 0.10;
-            let max-px = root.width / 1px * 0.30;
-            let next = root.right-width-px - delta;
+            let min-px = root.width / 1px * root.sidebar-min-fraction;
+            let max-px = root.width / 1px * root.sidebar-max-fraction;
+            let current = root.right-width / 1px;
+            let next = current - delta;
             root.right-width-px = max(min-px, min(max-px, next));
         }
     }
 
     pages-splitter := Splitter {
         x: 0px;
-        y: 74px + root.pages-area-height - 4px;
+        y: root.left-top-height + root.pages-area-height - Theme.space-1;
         width: root.left-width;
-        height: 8px;
+        height: Theme.space-2;
         vertical: true;
+        visible: root.left-tab == 0;
         dragged(delta) => {
-            let usable = max(1.0, (root.height - 74px) / 1px);
-            root.pages-ratio = max(0.10, min(0.60, root.pages-ratio + delta / usable));
+            let usable = max(1.0, (root.height - root.left-top-height) / 1px);
+            let current = max(root.pages-min-ratio, min(root.pages-max-ratio, root.pages-ratio));
+            root.pages-ratio = max(root.pages-min-ratio, min(root.pages-max-ratio, current + delta / usable));
         }
     }
 

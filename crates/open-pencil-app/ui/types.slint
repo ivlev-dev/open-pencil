@@ -111,6 +111,25 @@ export enum IconName {
 }
 
 
+export struct DesignColorItem {
+    hex: string,
+    swatch: color,
+    usage: string,
+}
+
+export struct DesignFontItem {
+    family: string,
+    usage: string,
+    styles: string,
+}
+
+export struct DesignComponentItem {
+    id: string,
+    name: string,
+    kind-label: string,
+    instances: string,
+}
+
 export struct AssetItem {
     id: string,
     name: string,
@@ -398,9 +417,21 @@ export struct InlineSelectionRect {
     h: float,
 }
 
+export struct ChatBlockItem {
+    kind: int,
+    text: string,
+    language: string,
+}
+
 export struct ChatMessageItem {
+    id: string,
     role: int,
     text: string,
+    streaming: bool,
+    reasoning-seconds: int,
+    tool-state: int,
+    tool-title: string,
+    blocks: [ChatBlockItem],
 }
 
 export struct QuestionOptionItem {
@@ -420,6 +451,7 @@ export struct ElicitationFieldItem {
     value: string,
     bool-value: bool,
     placeholder: string,
+    group: int,
 }
 
 export struct ElicitationOptionItem {

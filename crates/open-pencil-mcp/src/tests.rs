@@ -289,6 +289,30 @@ fn initialize_handshake_and_tools_listing() {
 }
 
 #[test]
+fn executor_routes_tool_calls_and_unknown_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let executor = Arc::new(move |name: &str, arguments: &Value| {
+        seen.lock()
+            .unwrap()
+            .push((name.to_owned(), arguments.clone()));
+        Ok(json!({"routed": name}))
+    });
+    let mut server =
+        McpServer::with_executor(McpConfig::new().with_root(root.path()), executor).unwrap();
+    initialize(&mut server);
+    let response = call_tool(&mut server, 1, "document_info", json!({}));
+    assert_eq!(text_of(&response), json!({"routed": "document_info"}));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "document_info");
+    assert_eq!(calls[0].1, json!({}));
+    let missing = call_tool(&mut server, 2, "missing_tool", json!({}));
+    assert_eq!(missing["error"]["code"], -32602);
+}
+
+#[test]
 fn tools_call_create_read_render_export_and_history() {
     let root = tempfile::tempdir().unwrap();
     let mut server = server_with_root(root.path());

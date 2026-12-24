@@ -40,10 +40,10 @@ export component AppTabBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 name: IconName.Home;
                 icon-size: Theme.icon-xs;
-                opacity: 0.5;
                 colorize: AppState.editor-open
                     ? (home-ta.has-hover ? Theme.color-surface : Theme.color-muted)
                     : Theme.color-surface;
+                opacity: 0.5;
             }
 
             home-ta := TouchArea {
@@ -52,7 +52,7 @@ export component AppTabBar inherits Rectangle {
             }
 
             Rectangle {
-                x: parent.width - 1px;
+                x: I18n.rtl ? 0px : parent.width - 1px;
                 y: 0;
                 width: 1px;
                 height: 100%;
@@ -61,21 +61,26 @@ export component AppTabBar inherits Rectangle {
         }
 
         if AppState.editor-open : Rectangle {
-            width: min(192px, max(96px, tab-title.preferred-width + 92px));
+            width: min(192px, max(96px, tab-title.preferred-width + 82px));
             height: 35px;
             background: Theme.color-panel;
+            animate background { duration: Theme.motion-colors; }
 
             Rectangle {
-                x: parent.width - 1px;
+                x: I18n.rtl ? 0px : parent.width - 1px;
                 y: 0;
                 width: 1px;
                 height: 100%;
                 background: Theme.color-border;
             }
 
-            HorizontalLayout {
+            FlexboxLayout {
+                flex-direction: I18n.rtl ? row-reverse : row;
+                flex-wrap: no-wrap;
+                alignment: stretch;
                 height: 35px;
-                padding-right: 12px;
+                padding-left: I18n.rtl ? 12px : 0px;
+                padding-right: I18n.rtl ? 0px : 12px;
                 spacing: 0;
                 cross-axis-alignment: center;
 
@@ -88,7 +93,10 @@ export component AppTabBar inherits Rectangle {
                     accessible-action-default => { }
                     animate background { duration: Theme.motion-colors; }
 
-                    HorizontalLayout {
+                    FlexboxLayout {
+                        flex-direction: I18n.rtl ? row-reverse : row;
+                        flex-wrap: no-wrap;
+                        alignment: stretch;
                         height: 100%;
                         padding-left: 12px;
                         padding-right: 12px;
@@ -97,7 +105,7 @@ export component AppTabBar inherits Rectangle {
 
                         Icon {
                             name: root.kind-icon;
-                            icon-size: 12px;
+                            icon-size: Theme.icon-xs;
                             colorize: root.kind-foreground;
                             opacity: 0.5;
                             vertical-alignment: center;
@@ -108,15 +116,18 @@ export component AppTabBar inherits Rectangle {
                             color: Theme.color-surface;
                             font-size: Theme.text-2xs;
                             horizontal-stretch: 1;
+                            horizontal-alignment: I18n.rtl ? right : left;
                             vertical-alignment: center;
                             overflow: elide;
                         }
 
-                        if AppState.editor-dirty : Rectangle {
+                        Rectangle {
                             width: 6px;
                             height: 6px;
                             border-radius: 3px;
                             background: Theme.color-accent;
+                            opacity: AppState.editor-dirty ? 1.0 : 0.0;
+                            animate opacity { duration: Theme.motion-quick; }
                         }
                     }
                 }
@@ -126,7 +137,6 @@ export component AppTabBar inherits Rectangle {
                     height: 16px;
                     border-radius: Theme.radius-sm;
                     background: close-ta.has-hover ? Theme.color-hover : transparent;
-                    opacity: 1.0;
                     accessible-role: AccessibleRole.button;
                     accessible-label: I18n.t("Close design");
                     accessible-action-default => { AppActions.close-editor(); }
@@ -136,7 +146,7 @@ export component AppTabBar inherits Rectangle {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         name: IconName.X;
-                        icon-size: 12px;
+                        icon-size: Theme.icon-xs;
                         colorize: close-ta.has-hover ? Theme.color-surface : Theme.color-muted;
                     }
 
@@ -155,14 +165,14 @@ export component AppTabBar inherits Rectangle {
 
             Rectangle {
                 x: 7px;
-                y: 6px;
+                y: (parent.height - self.height) / 2;
                 width: 24px;
                 height: 24px;
                 border-radius: Theme.radius-sm;
                 background: plus-ta.has-hover ? Theme.color-hover : transparent;
                 accessible-role: AccessibleRole.button;
                 accessible-label: I18n.t("New tab");
-                accessible-action-default => { AppActions.create-design(I18n.t("Untitled design"), DocKind.design); }
+                accessible-action-default => { AppActions.new-design-tab(); }
                 animate background { duration: Theme.motion-colors; }
 
                 Icon {
@@ -175,7 +185,7 @@ export component AppTabBar inherits Rectangle {
 
                 plus-ta := TouchArea {
                     mouse-cursor: pointer;
-                    clicked => { AppActions.create-design(I18n.t("Untitled design"), DocKind.design); }
+                    clicked => { AppActions.new-design-tab(); }
                 }
             }
         }

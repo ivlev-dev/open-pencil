@@ -25,7 +25,9 @@ pub struct IpcJob {
 
 /// Running IPC server bound to the UI request queue.
 pub struct IpcService {
+    jobs_tx: Sender<IpcJob>,
     jobs_rx: Mutex<Receiver<IpcJob>>,
+    timeout: Duration,
     server: Mutex<Option<IpcServer>>,
     address: SocketAddr,
     discovery_path: Option<PathBuf>,
@@ -35,12 +37,17 @@ impl IpcService {
     /// Binds the IPC server and starts its listener thread.
     pub fn start(config: IpcServerConfig, timeout: Duration) -> Result<Arc<Self>, IpcError> {
         let (jobs_tx, jobs_rx) = mpsc::channel::<IpcJob>();
-        let handler = IpcDispatcher { jobs_tx, timeout };
+        let handler = IpcDispatcher {
+            jobs_tx: jobs_tx.clone(),
+            timeout,
+        };
         let discovery_path = config.discovery_path.clone();
         let server = IpcServer::bind_with(config, handler)?;
         let address = server.address();
         Ok(Arc::new(Self {
+            jobs_tx,
             jobs_rx: Mutex::new(jobs_rx),
+            timeout,
             server: Mutex::new(Some(server)),
             address,
             discovery_path,
@@ -65,6 +72,32 @@ impl IpcService {
     #[must_use]
     pub fn discovery_path(&self) -> Option<&Path> {
         self.discovery_path.as_deref()
+    }
+
+    /// Queues a request for the UI thread and waits for its response.
+    #[must_use]
+    pub fn request(&self, request: IpcRequest) -> IpcResponse {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        if self
+            .jobs_tx
+            .send(IpcJob {
+                request,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return IpcResponse::Error {
+                code: INTERNAL_ERROR,
+                message: String::from("IPC server is shutting down"),
+            };
+        }
+        match reply_rx.recv_timeout(self.timeout) {
+            Ok(response) => response,
+            Err(_) => IpcResponse::Error {
+                code: INTERNAL_ERROR,
+                message: String::from("the app did not answer the IPC request"),
+            },
+        }
     }
 
     /// Pops the next pending job without blocking.

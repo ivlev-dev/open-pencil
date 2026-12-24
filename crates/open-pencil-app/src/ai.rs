@@ -6,10 +6,12 @@
 
 use std::sync::mpsc::{self, Receiver, SendError, Sender};
 use std::thread;
+use std::time::Instant;
 
 use open_pencil_acp::{
-    AcpClient, AcpConfig, AcpError, AcpEvent, AcpSession, AcpUpdate, ChunkContent, PromptOutcome,
-    QuestionId, QuestionResponse, ToolCallInfo,
+    AcpClient, AcpConfig, AcpError, AcpEvent, AcpSession, AcpUpdate, ChunkContent, McpHeader,
+    McpServerConfig, OPEN_PENCIL_MCP_SERVER, PromptOutcome, QuestionId, QuestionResponse,
+    ToolCallInfo,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -46,6 +48,61 @@ impl ChatRole {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToolState {
+    #[default]
+    Pending,
+    Running,
+    Completed,
+    Failed,
+}
+
+impl ToolState {
+    #[must_use]
+    pub const fn as_i32(self) -> i32 {
+        match self {
+            Self::Pending => 0,
+            Self::Running => 1,
+            Self::Completed => 2,
+            Self::Failed => 3,
+        }
+    }
+
+    fn from_acp(status: &str) -> Self {
+        match status {
+            "in_progress" | "in-progress" | "running" => Self::Running,
+            "completed" | "done" => Self::Completed,
+            "failed" | "error" | "cancelled" | "canceled" => Self::Failed,
+            _ => Self::Pending,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatBlockKind {
+    Text,
+    Code,
+    Heading,
+}
+
+impl ChatBlockKind {
+    #[must_use]
+    pub const fn as_i32(self) -> i32 {
+        match self {
+            Self::Text => 0,
+            Self::Code => 1,
+            Self::Heading => 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatBlock {
+    pub kind: ChatBlockKind,
+    pub text: String,
+    pub language: String,
+}
+
 /// One transcript message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatMessage {
@@ -55,12 +112,19 @@ pub struct ChatMessage {
     pub text: String,
     /// Tool call id for tool messages, so streaming updates replace the same entry.
     pub tool_call_id: Option<String>,
+    pub id: u64,
+    pub streaming: bool,
+    pub reasoning_seconds: Option<u32>,
+    pub tool_state: ToolState,
+    pub tool_title: Option<String>,
 }
 
 /// Chat transcript with streaming-chunk coalescing.
 #[derive(Debug, Default, Clone)]
 pub struct ChatTranscript {
     messages: Vec<ChatMessage>,
+    next_id: u64,
+    thought_started: Option<Instant>,
 }
 
 impl ChatTranscript {
@@ -103,15 +167,39 @@ impl ChatTranscript {
         self.push(ChatRole::Info, text.into());
     }
 
+    /// Stops streaming on the active entry and finalizes its reasoning duration.
+    pub fn finish_streaming(&mut self) {
+        self.finalize_active();
+    }
+
     /// Appends a message, merging consecutive streaming chunks of the same role.
     fn push(&mut self, role: ChatRole, text: String) {
-        if self.merge_chunk(role, &text) {
+        if self.merge_chunk(role, &text, false) {
             return;
         }
+        self.finalize_active();
+        self.append(role, text, None, false, ToolState::Pending, None);
+    }
+
+    fn append(
+        &mut self,
+        role: ChatRole,
+        text: String,
+        tool_call_id: Option<String>,
+        streaming: bool,
+        tool_state: ToolState,
+        tool_title: Option<String>,
+    ) {
+        self.next_id = self.next_id.saturating_add(1);
         self.messages.push(ChatMessage {
             role,
             text,
-            tool_call_id: None,
+            tool_call_id,
+            id: self.next_id,
+            streaming,
+            reasoning_seconds: None,
+            tool_state,
+            tool_title,
         });
         if self.messages.len() > 600 {
             let overflow = self.messages.len() - 600;
@@ -119,23 +207,71 @@ impl ChatTranscript {
         }
     }
 
-    fn merge_chunk(&mut self, role: ChatRole, text: &str) -> bool {
-        if let Some(last) = self.messages.last_mut()
+    fn merge_chunk(&mut self, role: ChatRole, text: &str, streaming: bool) -> bool {
+        let mut start_thought = false;
+        let merged = if let Some(last) = self.messages.last_mut()
             && last.role == role
             && last.tool_call_id.is_none()
             && matches!(role, ChatRole::User | ChatRole::Agent | ChatRole::Thought)
         {
             last.text.push_str(text);
-            return true;
+            if streaming {
+                last.streaming = true;
+            }
+            if role == ChatRole::Thought && self.thought_started.is_none() {
+                start_thought = true;
+            }
+            true
+        } else {
+            false
+        };
+        if start_thought {
+            self.thought_started = Some(Instant::now());
         }
-        false
+        merged
+    }
+
+    fn finalize_active(&mut self) {
+        let started = if let Some(last) = self.messages.last_mut() {
+            if last.streaming {
+                last.streaming = false;
+                if last.role == ChatRole::Thought {
+                    self.thought_started.take()
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(started) = started
+            && let Some(last) = self.messages.last_mut()
+        {
+            last.reasoning_seconds = Some(elapsed_seconds(started));
+        }
+        self.thought_started = None;
     }
 
     fn push_chunk(&mut self, role: ChatRole, text: &str) {
-        if self.merge_chunk(role, text) {
+        let streaming = matches!(role, ChatRole::Agent | ChatRole::Thought);
+        if self.merge_chunk(role, text, streaming) {
             return;
         }
-        self.push(role, text.to_owned());
+        self.finalize_active();
+        let is_thought = role == ChatRole::Thought;
+        self.append(
+            role,
+            text.to_owned(),
+            None,
+            streaming,
+            ToolState::Pending,
+            None,
+        );
+        if is_thought {
+            self.thought_started = Some(Instant::now());
+        }
     }
 
     /// Applies one normalized ACP session update to the transcript.
@@ -199,11 +335,7 @@ impl ChatTranscript {
                         cost_currency.as_deref().unwrap_or("")
                     ));
                 }
-                self.messages.push(ChatMessage {
-                    role: ChatRole::Info,
-                    text,
-                    tool_call_id: None,
-                });
+                self.push(ChatRole::Info, text);
             }
             AcpUpdate::CurrentModeUpdate { mode_id } => {
                 self.push(ChatRole::Info, format!("Mode: {mode_id}"));
@@ -236,20 +368,300 @@ impl ChatTranscript {
     }
 
     fn push_or_update_tool(&mut self, tool_call: &ToolCallInfo) {
-        let text = format_tool_call(tool_call);
+        let raw_status = tool_call.status.as_deref().unwrap_or("pending");
+        let state = ToolState::from_acp(raw_status);
+        let title = tool_call
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .or(tool_call
+                .name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty()))
+            .map(str::to_owned);
+        self.finalize_active();
         if let Some(existing) = self.messages.iter_mut().rev().find(|message| {
             message.role == ChatRole::Tool
                 && message.tool_call_id.as_deref() == Some(tool_call.tool_call_id.as_str())
         }) {
-            existing.text = text;
+            if let Some(title) = title {
+                existing.tool_title = Some(title);
+            }
+            existing.tool_state = state;
+            let display_title = existing
+                .tool_title
+                .as_deref()
+                .unwrap_or("Tool call")
+                .to_owned();
+            existing.text = format!("{display_title} — {raw_status}");
             return;
         }
-        self.messages.push(ChatMessage {
-            role: ChatRole::Tool,
+        let display_title = title.unwrap_or_else(|| "Tool call".to_owned());
+        let text = format!("{display_title} — {raw_status}");
+        self.append(
+            ChatRole::Tool,
             text,
-            tool_call_id: Some(tool_call.tool_call_id.clone()),
+            Some(tool_call.tool_call_id.clone()),
+            false,
+            state,
+            Some(display_title),
+        );
+    }
+}
+
+fn elapsed_seconds(started: Instant) -> u32 {
+    let seconds = started.elapsed().as_secs().max(1);
+    u32::try_from(seconds).unwrap_or(u32::MAX)
+}
+
+pub fn message_blocks(source: &str) -> Vec<ChatBlock> {
+    let mut blocks = Vec::new();
+    let mut prose: Vec<String> = Vec::new();
+    let mut code: Vec<String> = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    let mut language = String::new();
+
+    for raw_line in source.lines() {
+        if let Some((marker, length)) = fence {
+            if let Some((next_marker, next_length, _)) = parse_fence(raw_line)
+                && next_marker == marker
+                && next_length >= length
+            {
+                flush_code(&mut code, &mut language, &mut blocks);
+                fence = None;
+                continue;
+            }
+            code.push(raw_line.to_owned());
+            continue;
+        }
+        if let Some((marker, length, info)) = parse_fence(raw_line) {
+            flush_prose(&mut prose, &mut blocks);
+            fence = Some((marker, length));
+            language = info
+                .split_whitespace()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            code.clear();
+            continue;
+        }
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            flush_prose(&mut prose, &mut blocks);
+            continue;
+        }
+        if let Some(heading) = heading_text(trimmed) {
+            flush_prose(&mut prose, &mut blocks);
+            if !heading.is_empty() {
+                blocks.push(ChatBlock {
+                    kind: ChatBlockKind::Heading,
+                    text: heading,
+                    language: String::new(),
+                });
+            }
+            continue;
+        }
+        if is_horizontal_rule(trimmed) {
+            flush_prose(&mut prose, &mut blocks);
+            continue;
+        }
+        if is_table_separator(trimmed) {
+            continue;
+        }
+        let cleaned = clean_block_line(raw_line);
+        if !cleaned.trim().is_empty() {
+            prose.push(cleaned);
+        }
+    }
+    if fence.is_some() {
+        flush_code(&mut code, &mut language, &mut blocks);
+    }
+    flush_prose(&mut prose, &mut blocks);
+    blocks
+}
+
+fn parse_fence(line: &str) -> Option<(char, usize, &str)> {
+    let trimmed = line.trim_start();
+    let marker = trimmed.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let length = trimmed.chars().take_while(|c| *c == marker).count();
+    if length < 3 {
+        return None;
+    }
+    Some((marker, length, &trimmed[length..]))
+}
+
+fn flush_code(code: &mut Vec<String>, language: &mut String, blocks: &mut Vec<ChatBlock>) {
+    let start = code
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(code.len());
+    let end = code
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |index| index + 1);
+    if start < end {
+        blocks.push(ChatBlock {
+            kind: ChatBlockKind::Code,
+            text: code[start..end].join("\n"),
+            language: std::mem::take(language),
+        });
+    } else {
+        language.clear();
+    }
+    code.clear();
+}
+
+fn flush_prose(prose: &mut Vec<String>, blocks: &mut Vec<ChatBlock>) {
+    let text = prose.join("\n");
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        blocks.push(ChatBlock {
+            kind: ChatBlockKind::Text,
+            text: trimmed.to_owned(),
+            language: String::new(),
         });
     }
+    prose.clear();
+}
+
+fn heading_text(trimmed: &str) -> Option<String> {
+    let count = trimmed.chars().take_while(|c| *c == '#').count();
+    if count == 0 || count > 6 {
+        return None;
+    }
+    let rest = &trimmed[count..];
+    if rest.chars().next().is_some_and(|c| !c.is_whitespace()) {
+        return None;
+    }
+    let content = rest.trim().trim_end_matches('#').trim_end();
+    if content.is_empty() {
+        return Some(String::new());
+    }
+    Some(clean_inline(content))
+}
+
+fn is_horizontal_rule(trimmed: &str) -> bool {
+    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut chars = compact.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    compact.len() >= 3 && matches!(first, '-' | '*' | '_') && chars.all(|c| c == first)
+}
+
+fn is_table_separator(trimmed: &str) -> bool {
+    trimmed.contains('-')
+        && trimmed
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+fn clean_block_line(line: &str) -> String {
+    let indent_len = line.len() - line.trim_start().len();
+    let indent = &line[..indent_len];
+    let trimmed = line.trim_start();
+    let cleaned = if let Some(rest) = trimmed.strip_prefix('>') {
+        format!("{indent}│ {}", clean_inline(rest.trim_start()))
+    } else if let Some(rest) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+    {
+        format!("{indent}• {}", clean_inline(rest))
+    } else {
+        format!("{indent}{}", clean_inline(trimmed))
+    };
+    cleaned.trim_end().to_owned()
+}
+
+fn clean_inline(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let current = chars[index];
+        match current {
+            '\\' if index + 1 < chars.len() => {
+                index += 1;
+                out.push(chars[index]);
+                index += 1;
+            }
+            '`' | '*' => {
+                while index < chars.len() && chars[index] == current {
+                    index += 1;
+                }
+            }
+            '_' | '~' if chars.get(index + 1) == Some(&current) => {
+                while index < chars.len() && chars[index] == current {
+                    index += 1;
+                }
+            }
+            '!' if chars.get(index + 1) == Some(&'[') => {
+                if let Some((label, url, next)) = parse_link(&chars, index + 1) {
+                    if !label.is_empty() {
+                        out.push_str(&clean_inline(&label));
+                    } else if !url.is_empty() {
+                        out.push_str(&url);
+                    } else {
+                        out.push_str("[image]");
+                    }
+                    index = next;
+                } else {
+                    out.push(current);
+                    index += 1;
+                }
+            }
+            '[' => {
+                if let Some((label, url, next)) = parse_link(&chars, index) {
+                    let label = clean_inline(&label);
+                    if label.is_empty() {
+                        out.push_str(&url);
+                    } else if url.is_empty() || url == label {
+                        out.push_str(&label);
+                    } else {
+                        out.push_str(&label);
+                        out.push_str(" (");
+                        out.push_str(&url);
+                        out.push(')');
+                    }
+                    index = next;
+                } else {
+                    out.push(current);
+                    index += 1;
+                }
+            }
+            _ => {
+                out.push(current);
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+fn parse_link(chars: &[char], start: usize) -> Option<(String, String, usize)> {
+    if chars.get(start) != Some(&'[') {
+        return None;
+    }
+    let close = chars
+        .get(start + 1..)?
+        .iter()
+        .position(|c| *c == ']')?
+        .saturating_add(start + 1);
+    if chars.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let url_close = chars
+        .get(close + 2..)?
+        .iter()
+        .position(|c| *c == ')')?
+        .saturating_add(close + 2);
+    let label = chars[start + 1..close].iter().collect();
+    let url = chars[close + 2..url_close].iter().collect::<String>();
+    Some((label, url.trim().to_owned(), url_close + 1))
 }
 
 fn chunk_text(content: &ChunkContent) -> String {
@@ -276,16 +688,6 @@ fn chunk_text(content: &ChunkContent) -> String {
         }
         ChunkContent::Other { kind } => format!("[{kind}]"),
     }
-}
-
-fn format_tool_call(tool_call: &ToolCallInfo) -> String {
-    let name = tool_call
-        .title
-        .as_deref()
-        .or(tool_call.name.as_deref())
-        .unwrap_or("Tool call");
-    let status = tool_call.status.as_deref().unwrap_or("pending");
-    format!("{name} — {status}")
 }
 
 /// Commands sent from the UI controller to the AI worker.
@@ -416,6 +818,17 @@ async fn connect_task(
     config: AcpConfig,
     result_tx: UnboundedSender<Result<ConnectOutcome, String>>,
 ) {
+    let mcp_servers = match (&config.own_mcp_url, &config.own_mcp_token) {
+        (Some(url), Some(token)) => vec![McpServerConfig {
+            name: OPEN_PENCIL_MCP_SERVER.to_owned(),
+            url: url.clone(),
+            headers: vec![McpHeader {
+                name: "Authorization".to_owned(),
+                value: format!("Bearer {token}"),
+            }],
+        }],
+        _ => Vec::new(),
+    };
     let result = async {
         let (client, events) = AcpClient::connect(config)
             .await
@@ -425,7 +838,7 @@ async fn connect_task(
             drop_result(client.shutdown().await);
             return Err(message);
         }
-        let session = match client.new_session(Vec::new()).await {
+        let session = match client.new_session(mcp_servers).await {
             Ok(session) => session,
             Err(error) => {
                 let message = friendly_error(&error);
@@ -708,12 +1121,85 @@ mod tests {
         assert_eq!(messages[0].role, ChatRole::User);
         assert_eq!(messages[1].role, ChatRole::Thought);
         assert_eq!(messages[1].text, "Thinking…");
+        assert!(!messages[1].streaming);
+        assert!(
+            messages[1]
+                .reasoning_seconds
+                .is_some_and(|seconds| seconds >= 1)
+        );
         assert_eq!(messages[2].role, ChatRole::Agent);
         assert_eq!(messages[2].text, "Here you go");
+        assert!(!messages[2].streaming);
         assert_eq!(messages[3].role, ChatRole::Tool);
         assert_eq!(messages[3].text, "Read file — completed");
+        assert_eq!(messages[3].tool_state, ToolState::Completed);
+        assert_eq!(messages[3].tool_title.as_deref(), Some("Read file"));
         assert_eq!(messages[4].role, ChatRole::Info);
         assert!(messages[4].text.contains("Plan:"));
+    }
+
+    #[test]
+    fn transcript_tracks_streaming_state_and_preserves_tool_title() {
+        let mut transcript = ChatTranscript::new();
+        transcript.push_user("Hello");
+        transcript.apply_update(&AcpUpdate::AgentThoughtChunk {
+            message_id: None,
+            content: ChunkContent::Text {
+                text: "Plan".to_owned(),
+            },
+        });
+        assert!(transcript.messages()[1].streaming);
+        transcript.apply_update(&AcpUpdate::ToolCall {
+            tool_call: ToolCallInfo {
+                tool_call_id: "t1".to_owned(),
+                title: Some("Edit layer".to_owned()),
+                status: Some("in_progress".to_owned()),
+                ..ToolCallInfo::default()
+            },
+        });
+        assert!(!transcript.messages()[1].streaming);
+        assert_eq!(transcript.messages()[2].tool_state, ToolState::Running);
+        transcript.apply_update(&AcpUpdate::ToolCallUpdate {
+            tool_call: ToolCallInfo {
+                tool_call_id: "t1".to_owned(),
+                status: Some("failed".to_owned()),
+                ..ToolCallInfo::default()
+            },
+        });
+        let tool = &transcript.messages()[2];
+        assert_eq!(tool.tool_title.as_deref(), Some("Edit layer"));
+        assert_eq!(tool.tool_state, ToolState::Failed);
+        assert_eq!(tool.text, "Edit layer — failed");
+    }
+
+    #[test]
+    fn markdown_blocks_split_prose_headings_and_code() {
+        let blocks = message_blocks(
+            "# Title\n\nHello **bold** and `code` [link](https://example.test).\n\n- one\n- two\n\n```rust\nfn main() {\n    println!(\"hi\");\n}\n```\n\n> note",
+        );
+        assert_eq!(blocks.len(), 5);
+        assert_eq!(blocks[0].kind, ChatBlockKind::Heading);
+        assert_eq!(blocks[0].text, "Title");
+        assert_eq!(blocks[1].kind, ChatBlockKind::Text);
+        assert_eq!(
+            blocks[1].text,
+            "Hello bold and code link (https://example.test)."
+        );
+        assert_eq!(blocks[2].text, "• one\n• two");
+        assert_eq!(blocks[3].kind, ChatBlockKind::Code);
+        assert_eq!(blocks[3].language, "rust");
+        assert_eq!(blocks[3].text, "fn main() {\n    println!(\"hi\");\n}");
+        assert_eq!(blocks[4].text, "│ note");
+    }
+
+    #[test]
+    fn markdown_blocks_keep_unclosed_code_fence_while_streaming() {
+        let blocks = message_blocks("Intro\n```js\nconst a = 1;");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].text, "Intro");
+        assert_eq!(blocks[1].kind, ChatBlockKind::Code);
+        assert_eq!(blocks[1].language, "js");
+        assert_eq!(blocks[1].text, "const a = 1;");
     }
 
     #[test]

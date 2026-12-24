@@ -1,4 +1,5 @@
 import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
 import { Icon, IconName } from "icons.slint";
 import { AppButton, ButtonColor, ButtonSize, ButtonShape, ButtonVariant } from "components/app_button.slint";
 import { IconButton, IconButtonSize } from "components/icon_button.slint";
@@ -37,11 +38,13 @@ export component MaterialGalleryWindow inherits Window {
     in-out property <string> field-edited: "";
 
     VerticalLayout {
-        padding: 24px;
-        spacing: 14px;
+        padding: Theme.space-6;
+        spacing: Theme.space-3-5;
 
-        HorizontalLayout {
-            spacing: 8px;
+        FlexboxLayout {
+            flex-direction: I18n.rtl ? row-reverse : row;
+            flex-wrap: wrap;
+            spacing: Theme.space-2;
             cross-axis-alignment: center;
 
             AppButton {
@@ -61,7 +64,7 @@ export component MaterialGalleryWindow inherits Window {
         }
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.space-2;
             cross-axis-alignment: center;
 
             IconButton {
@@ -76,7 +79,7 @@ export component MaterialGalleryWindow inherits Window {
 
             Rectangle {
                 horizontal-stretch: 1;
-                height: 28px;
+                height: Theme.control-sm;
                 background: transparent;
                 Tooltip { Tip { text: "OpenPencil tooltip"; } }
             }
@@ -125,7 +128,7 @@ export component MaterialGalleryWindow inherits Window {
         }
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: Theme.space-3;
             cross-axis-alignment: center;
 
             Rectangle {
@@ -135,12 +138,15 @@ export component MaterialGalleryWindow inherits Window {
                 background: Theme.color-panel;
                 border-width: 1px;
                 border-color: root.card-selected ? Theme.color-accent : Theme.color-border;
+                animate border-color { duration: Theme.motion-colors; }
 
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 4px;
-                    Text { text: "Elevated card"; color: Theme.color-surface; font-size: 14px; font-weight: 600; }
-                    Text { text: "Secondary text"; color: Theme.color-muted; font-size: 12px; }
+                    padding: Theme.space-3;
+                    spacing: Theme.space-1;
+                    alignment: start;
+
+                    Text { text: "Elevated card"; color: Theme.color-surface; font-size: Theme.text-sm; font-weight: 600; }
+                    Text { text: "Secondary text"; color: Theme.color-muted; font-size: Theme.text-xs; }
                 }
             }
             ListItem {
@@ -155,7 +161,7 @@ export component MaterialGalleryWindow inherits Window {
         }
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: Theme.space-3;
 
             Menu {
                 menu-min-width: 190px;

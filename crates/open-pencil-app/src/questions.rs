@@ -72,6 +72,8 @@ pub struct ElicitationFieldView {
     pub bool_value: bool,
     /// Placeholder hint.
     pub placeholder: String,
+    /// Presentation group for the wizard (consecutive fields belonging to one question).
+    pub group: i32,
 }
 
 /// One option chip of a select or multi-select field.
@@ -110,6 +112,8 @@ pub struct QuestionView {
     pub error: String,
     /// Whether the primary accept action is available.
     pub can_accept: bool,
+    /// Number of presentation groups in an elicitation form.
+    pub groups: i32,
     /// Position of this question in the queue (1-based).
     pub position: usize,
     /// Number of pending questions including this one.
@@ -324,11 +328,29 @@ impl ElicitationDraft {
         Ok(content)
     }
 
-    fn view_fields(&self) -> (Vec<ElicitationFieldView>, Vec<ElicitationFieldOptionView>) {
+    fn view_fields(
+        &self,
+    ) -> (
+        Vec<ElicitationFieldView>,
+        Vec<ElicitationFieldOptionView>,
+        i32,
+    ) {
         let mut fields = Vec::with_capacity(self.fields.len());
         let mut field_options = Vec::new();
+        let mut group = 0i32;
+        let mut first = true;
         for draft in &self.fields {
             let field = &draft.field;
+            if first {
+                first = false;
+            } else if !field
+                .label
+                .trim_end()
+                .to_ascii_lowercase()
+                .ends_with("(other)")
+            {
+                group += 1;
+            }
             let (kind, placeholder) = field_kind_view(&field.kind, field.secret);
             let bool_value = draft.bool_value;
             let value = match &field.kind {
@@ -370,9 +392,14 @@ impl ElicitationDraft {
                 value,
                 bool_value,
                 placeholder,
+                group,
             });
         }
-        (fields, field_options)
+        (
+            fields,
+            field_options,
+            if self.fields.is_empty() { 0 } else { group + 1 },
+        )
     }
 }
 
@@ -506,6 +533,7 @@ impl QuestionQueue {
                     field_options: Vec::new(),
                     error,
                     can_accept: false,
+                    groups: 1,
                     position,
                     queued,
                 }
@@ -513,7 +541,7 @@ impl QuestionQueue {
             Question::Elicitation {
                 message, schema, ..
             } => {
-                let (fields, field_options) = item
+                let (fields, field_options, groups) = item
                     .draft
                     .as_ref()
                     .map(ElicitationDraft::view_fields)
@@ -545,6 +573,7 @@ impl QuestionQueue {
                     field_options,
                     error,
                     can_accept: true,
+                    groups,
                     position,
                     queued,
                 }
@@ -574,6 +603,7 @@ impl QuestionQueue {
                     field_options: Vec::new(),
                     error,
                     can_accept: true,
+                    groups: 1,
                     position,
                     queued,
                 }
@@ -601,6 +631,7 @@ impl QuestionQueue {
                     field_options: Vec::new(),
                     error,
                     can_accept: true,
+                    groups: 1,
                     position,
                     queued,
                 }

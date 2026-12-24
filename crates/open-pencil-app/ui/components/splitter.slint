@@ -30,18 +30,22 @@ export component Splitter inherits Rectangle {
         mouse-cursor: root.vertical ? row-resize : col-resize;
 
         changed pressed => {
-            root.last-x = ta.mouse-x;
-            root.last-y = ta.mouse-y;
+            if (self.pressed) {
+                root.last-x = self.absolute-position.x + self.mouse-x;
+                root.last-y = self.absolute-position.y + self.mouse-y;
+            }
         }
         moved => {
-            if (ta.pressed) {
-                if root.vertical {
-                    root.dragged((ta.mouse-y - root.last-y) / 1px);
+            if (self.pressed) {
+                let pointer-x = self.absolute-position.x + self.mouse-x;
+                let pointer-y = self.absolute-position.y + self.mouse-y;
+                if (root.vertical) {
+                    root.dragged((pointer-y - root.last-y) / 1px);
                 } else {
-                    root.dragged((ta.mouse-x - root.last-x) / 1px);
+                    root.dragged((pointer-x - root.last-x) / 1px);
                 }
-                root.last-x = ta.mouse-x;
-                root.last-y = ta.mouse-y;
+                root.last-x = pointer-x;
+                root.last-y = pointer-y;
             }
         }
     }

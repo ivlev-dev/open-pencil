@@ -38,7 +38,7 @@ mod tests {
     fn board_fixture() -> Vec<u8> {
         std::fs::read(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../packages/docs/public/__board-probe.jam"),
+                .join("../../tests/fixtures/__board-probe.jam"),
         )
         .expect("board fixture is readable")
     }

@@ -1,33 +1,27 @@
 # Rust + Slint desktop packaging (draft)
 
-Packaging templates and scripts for the Rust + Slint rewrite app
-(`crates/open-pencil-app`, binary `open-pencil-desktop`) and its headless CLI
-(`crates/open-pencil-cli`, binary `open-pencil`). The folder is a draft: it is not
-wired into `.github/workflows/build.yml`, has no signing or notarization, and does
-not publish installers yet. The current release pipeline keeps packaging the
-Vue/Tauri application.
+Packaging templates and scripts for the desktop app (`crates/open-pencil-app`, binary
+`open-pencil-desktop`) and its headless CLI (`crates/open-pencil-cli`, binary `open-pencil`).
+The folder is a draft with no signing, notarization, or release-pipeline integration yet.
 
-No `cargo-dist` or `cargo-packager` dependency or configuration exists in the
-workspace, so packaging uses checked-in scripts and metadata templates rather
-than a bundler configuration.
+No `cargo-dist` or `cargo-packager` dependency or configuration exists in the workspace, so
+packaging uses checked-in scripts and metadata templates.
 
 ## Build first
 
 Run from the repository root:
 
 ```sh
-bun run generate:icons --target desktop
 cargo build --release -p open-pencil-app --bin open-pencil-desktop
 cargo build --release -p open-pencil-cli --bin open-pencil
 ```
 
-`bun run generate:icons --target desktop` writes `desktop/icons/icon.png`,
-`icon.ico`, `icon.icns`, and the PNG sizes used below; the directory is ignored
-and generated, never committed. Linux builds also need the system libraries
-listed in `.github/workflows/rust-rewrite.yml` (`libfontconfig1-dev`,
-`libxkbcommon-dev`, Wayland/X11 and GL headers). The version comes from
-`crates/open-pencil-app/Cargo.toml`; pass `APP_VERSION=...` or `-Version` to
-override it.
+Prepare platform icons from `assets/brand` in `packaging/icons/`: `128x128.png`,
+`128x128@2x.png`, `icon.ico`, and `icon.icns` as needed. The directory is ignored by Git; pass
+`ICON_DIR=...` to `package.sh` to use another location. Linux builds need the system libraries
+listed in `.github/workflows/rust-rewrite.yml` (`libfontconfig1-dev`, `libxkbcommon-dev`,
+Wayland/X11 and GL headers). The version comes from `crates/open-pencil-app/Cargo.toml`; pass
+`APP_VERSION=...` or `-Version` to override it.
 
 ## Linux
 
@@ -93,4 +87,4 @@ package is not drafted yet.
 - `macos/Info.plist` — `.app` bundle metadata template.
 - `windows/package.ps1`, `windows/open-pencil.nsi` — portable zip and NSIS
   installer.
-- Icons come from `desktop/icons/` after `bun run generate:icons --target desktop`.
+- Icons come from `packaging/icons/` or `ICON_DIR`.

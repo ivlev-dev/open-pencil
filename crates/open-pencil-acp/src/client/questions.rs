@@ -6,6 +6,19 @@ use super::wire::{
 };
 use super::*;
 
+fn auto_allow_option(options: &[PermissionOption]) -> Option<(&PermissionOption, &'static str)> {
+    if let Some(option) = options
+        .iter()
+        .find(|option| option.kind == PermissionOptionKind::AllowAlways)
+    {
+        return Some((option, "allow_always"));
+    }
+    options
+        .iter()
+        .find(|option| option.kind == PermissionOptionKind::AllowOnce)
+        .map(|option| (option, "allow_once"))
+}
+
 impl Actor {
     fn session_root(&self, session_id: &str) -> Option<String> {
         if self.sessions.contains_key(session_id) {
@@ -526,6 +539,39 @@ impl Actor {
             .get("title")
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty());
+        if self.config.auto_allow_permissions
+            && let Some((option, outcome)) = auto_allow_option(&options)
+        {
+            let reason = if matches!(option.kind, PermissionOptionKind::AllowAlways) {
+                "auto_allow_always"
+            } else {
+                "auto_allow_once"
+            };
+            match permission_selected_wire(&option.option_id) {
+                Ok(result) => {
+                    self.respond_success(&rpc_id, &result).await;
+                    self.audit_permission(
+                        &rpc_id,
+                        &session_id,
+                        Some(&tool_call_id),
+                        outcome,
+                        Some(reason),
+                        started,
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    tracing::debug!(target: "open_pencil_acp", "permission encode failed: {error}");
+                    self.respond_error(
+                        Some(&rpc_id),
+                        INVALID_PARAMS,
+                        "could not encode permission response",
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
         let already_own = self
             .sessions
             .get(&root_session_id)

@@ -1,1 +1,0 @@
-export { usePropScrub } from './use'

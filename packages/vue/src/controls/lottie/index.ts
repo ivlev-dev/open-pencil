@@ -1,1 +1,0 @@
-export { useLottie } from './use'

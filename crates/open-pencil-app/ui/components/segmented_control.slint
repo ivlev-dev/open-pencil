@@ -17,30 +17,39 @@ export component SegmentedControl inherits Rectangle {
     callback selected(index: int);
 
     property <bool> touch: root.size == SegmentedSize.touch;
-    property <length> item-height: root.touch ? 40px : 20px;
-    property <length> item-pad-x: root.touch ? 8px : root.size == SegmentedSize.sm ? 6px : 8px;
+    property <length> item-height: root.touch ? Theme.control-xl : 20px;
+    property <length> item-pad-x:
+        root.touch ? Theme.space-2
+        : root.size == SegmentedSize.sm ? Theme.space-1-5
+        : Theme.space-2;
     property <length> text-size: root.touch ? Theme.text-xs : Theme.text-2xs;
+    property <length> corner: Theme.radius-full;
 
     width: row.preferred-width;
-    height: root.touch ? 44px : 24px;
+    height: root.touch ? Theme.control-xl + Theme.space-1 : Theme.control-xs;
     background: Theme.color-panel-field;
-    border-radius: Theme.radius-sm;
+    border-radius: root.corner;
     opacity: root.enabled ? 1.0 : 0.5;
     animate background { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-colors; }
 
     row := HorizontalLayout {
-        padding: 2px;
-        spacing: 2px;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        padding: Theme.space-0-5;
+        spacing: Theme.space-0-5;
         cross-axis-alignment: center;
 
         for option[index] in root.options : Rectangle {
             horizontal-stretch: 1;
             height: root.item-height;
-            min-width: root.touch ? 40px : 0px;
-            border-radius: Theme.radius-sm;
-            background: index == root.current || (root.enabled && option-ta.has-hover)
-                ? Theme.color-hover
-                : transparent;
+            min-width: root.touch ? Theme.control-xl : 0px;
+            border-radius: root.corner;
+            background: index == root.current
+                ? Theme.color-secondary-container
+                : (root.enabled && option-ta.has-hover ? Theme.color-hover : transparent);
             accessible-role: AccessibleRole.tab;
             accessible-label: option.label;
             accessible-enabled: root.enabled;
@@ -53,27 +62,68 @@ export component SegmentedControl inherits Rectangle {
             animate background { duration: Theme.motion-colors; }
 
             HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
                 alignment: center;
                 cross-axis-alignment: center;
                 padding-left: root.item-pad-x;
                 padding-right: root.item-pad-x;
-                spacing: 4px;
+                spacing: Theme.space-1;
 
                 if option.has-icon : Icon {
                     name: option.icon;
                     icon-size: Theme.icon-sm;
-                    colorize: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    colorize: index == root.current
+                        ? Theme.color-on-secondary-container
+                        : (root.enabled && option-ta.has-hover ? Theme.color-surface : Theme.color-muted);
                     vertical-alignment: center;
                 }
 
                 if !root.icon-only : Text {
                     text: option.label;
                     font-size: root.text-size;
-                    font-weight: 400;
-                    color: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    font-weight: index == root.current ? 600 : 400;
+                    color: index == root.current
+                        ? Theme.color-on-secondary-container
+                        : (root.enabled && option-ta.has-hover ? Theme.color-surface : Theme.color-muted);
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     overflow: elide;
+                    animate color { duration: Theme.motion-colors; }
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                border-radius: root.corner;
+                border-width: 1px;
+                border-color: Theme.color-panel-focus;
+                background: transparent;
+                opacity: option-focus.has-focus ? 1.0 : 0.0;
+                animate opacity { duration: Theme.motion-fast; }
+            }
+
+            option-focus := FocusScope {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                enabled: root.enabled;
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        if (root.enabled) {
+                            root.current = index;
+                            root.selected(index);
+                        }
+                        return accept;
+                    }
+                    return reject;
                 }
             }
 

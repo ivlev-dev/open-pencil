@@ -13,12 +13,10 @@ export component CommandPalette inherits Rectangle {
 
     property <bool> shown: false;
     init => { root.shown = true; }
-    property <length> card-width: min(640px, root.width - 48px);
-    property <length> list-height:
-        AppState.command-palette-commands.length == 0 ? 56px
-        : min(360px, max(56px, AppState.command-palette-commands.length * 34px + 10px));
-    property <length> card-height: root.list-height + 49px;
-    property <length> card-top: max(48px, min(root.height * 0.12, root.height - root.card-height - 24px));
+    property <length> card-width: min(640px, root.width * 0.94);
+    property <length> card-height: min(root.height * 0.7, 512px);
+    property <length> list-height: max(0px, root.card-height - 57px);
+    property <length> card-top: (root.height - root.card-height) / 2;
 
     TouchArea {
         x: 0;
@@ -86,7 +84,7 @@ export component CommandPalette inherits Rectangle {
             opacity: root.shown ? 1.0 : 0.0;
             transform-scale-x: root.shown ? 100% : 98%;
             transform-scale-y: root.shown ? 100% : 98%;
-            transform-origin: { x: self.width / 2, y: 0px };
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
             animate opacity { duration: Theme.motion-quick; }
             animate transform-scale-x { duration: Theme.motion-quick; }
             animate transform-scale-y { duration: Theme.motion-quick; }
@@ -107,14 +105,19 @@ export component CommandPalette inherits Rectangle {
                 spacing: 0;
 
                 Rectangle {
-                    height: 48px;
+                    height: 56px;
                     background: transparent;
 
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                    FlexboxLayout {
+                        flex-direction: I18n.rtl ? row-reverse : row;
+                        flex-wrap: no-wrap;
+                        alignment: stretch;
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 8px;
+                        cross-axis-alignment: center;
 
                         search-field := TextField {
                             horizontal-stretch: 1;
@@ -123,12 +126,36 @@ export component CommandPalette inherits Rectangle {
                             placeholder: I18n.t("Type a command or search…");
                             has-leading-icon: true;
                             leading-icon: IconName.Search;
-                            clearable: true;
+                            clearable: false;
                             autofocus: true;
                             text <=> AppState.command-palette-query;
                             edited(text) => { AppActions.command-palette-query-changed(text); }
                             accepted(text) => {
                                 AppActions.command-palette-run(AppState.command-palette-selected);
+                            }
+                        }
+
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: Theme.radius-md;
+                            background: close-ta.has-hover ? Theme.color-hover : transparent;
+                            accessible-role: AccessibleRole.button;
+                            accessible-label: I18n.t("Close");
+                            accessible-action-default => { AppActions.command-palette-close(); }
+                            animate background { duration: Theme.motion-colors; }
+
+                            Icon {
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                                name: IconName.X;
+                                icon-size: Theme.icon-lg;
+                                colorize: close-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                            }
+
+                            close-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { AppActions.command-palette-close(); }
                             }
                         }
                     }
@@ -141,31 +168,39 @@ export component CommandPalette inherits Rectangle {
                 }
 
                 if AppState.command-palette-commands.length == 0 : Rectangle {
-                    height: root.list-height;
+                    vertical-stretch: 1;
                     background: transparent;
 
-                    Text {
-                        x: 16px;
-                        y: 16px;
-                        width: parent.width - 32px;
-                        text: I18n.t("No commands found.");
-                        color: Theme.color-muted;
-                        font-size: Theme.text-xs;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 32px;
+                        padding-bottom: 32px;
+                        spacing: 0;
+                        alignment: start;
+
+                        Text {
+                            text: I18n.t("No commands found.");
+                            color: Theme.color-muted;
+                            font-size: Theme.text-xs;
+                            horizontal-alignment: center;
+                            horizontal-stretch: 1;
+                            vertical-alignment: top;
+                            wrap: word-wrap;
+                        }
                     }
                 }
 
                 if AppState.command-palette-commands.length > 0 : ScrollView {
-                    height: root.list-height;
+                    vertical-stretch: 1;
                     vertical-scrollbar-policy: as-needed;
                     horizontal-scrollbar-policy: always-off;
 
                     VerticalLayout {
-                        padding-left: 4px;
-                        padding-right: 4px;
+                        padding-left: 8px;
+                        padding-right: 8px;
                         padding-top: 4px;
-                        padding-bottom: 4px;
+                        padding-bottom: 8px;
                         spacing: 0;
                         alignment: start;
 
@@ -187,12 +222,12 @@ export component CommandPalette inherits Rectangle {
                             }
 
                             Rectangle {
-                                height: 30px;
-                                border-radius: Theme.radius-sm;
+                                height: 32px;
+                                border-radius: Theme.radius-md;
                                 background: index == AppState.command-palette-selected
                                     ? Theme.color-hover
                                     : (row-ta.has-hover && command.enabled ? Theme.color-hover : transparent);
-                                opacity: command.enabled ? 1.0 : 0.5;
+                                opacity: command.enabled ? 1.0 : 0.55;
                                 accessible-role: AccessibleRole.button;
                                 accessible-label: command.label;
                                 accessible-enabled: command.enabled;
@@ -202,32 +237,44 @@ export component CommandPalette inherits Rectangle {
                                     }
                                 }
                                 animate background { duration: Theme.motion-colors; }
+                                animate opacity { duration: Theme.motion-colors; }
 
                                 FlexboxLayout {
                                     flex-direction: I18n.rtl ? row-reverse : row;
                                     flex-wrap: no-wrap;
+                                    alignment: stretch;
                                     x: 0;
                                     y: 0;
                                     width: 100%;
                                     height: 100%;
-                                    padding-left: 8px;
-                                    padding-right: 8px;
+                                    padding-left: 4px;
+                                    padding-right: 4px;
                                     spacing: 8px;
                                     cross-axis-alignment: center;
 
-                                    Icon {
-                                        name: command.icon;
-                                        icon-size: Theme.icon-sm;
-                                        colorize: command.destructive ? Theme.color-error : Theme.color-muted;
-                                        vertical-alignment: center;
+                                    Rectangle {
+                                        width: 24px;
+                                        height: 24px;
+                                        background: transparent;
+
+                                        Icon {
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            name: command.icon;
+                                            icon-size: Theme.icon-md;
+                                            colorize: command.destructive ? Theme.color-error : Theme.color-muted;
+                                        }
                                     }
 
                                     Text {
                                         text: command.label;
-                                        color: command.destructive ? Theme.color-error : Theme.color-surface;
+                                        color: !command.enabled ? Theme.color-muted
+                                            : command.destructive ? Theme.color-error
+                                            : Theme.color-surface;
                                         font-size: Theme.text-xs;
                                         font-weight: 400;
                                         horizontal-stretch: 1;
+                                        horizontal-alignment: I18n.rtl ? right : left;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }

@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, ThemePreference } from "theme.slint";
+import { Theme, ThemePreference, ThemeSeed } from "theme.slint";
 import { Icon, IconName } from "icons.slint";
 import { AppActions, AppState } from "state.slint";
 import { I18n } from "i18n.slint";
@@ -12,6 +12,54 @@ import { Dialog, DialogSize } from "components/dialog.slint";
 import { Menu } from "components/menu.slint";
 import { SegmentedControl, SegmentedSize } from "components/segmented_control.slint";
 import { DesignCard } from "components/design_card.slint";
+
+component SeedSwatch inherits Rectangle {
+    in property <ThemeSeed> seed;
+    in property <string> label;
+    callback clicked();
+
+    property <bool> selected: Theme.seed == root.seed;
+    property <color> swatch:
+        root.seed == ThemeSeed.blue ? #0061A4
+        : root.seed == ThemeSeed.green ? #386A20
+        : root.seed == ThemeSeed.amber ? #7A5900
+        : root.seed == ThemeSeed.rose ? #A8385D
+        : root.seed == ThemeSeed.teal ? #006A6A
+        : #6750A4;
+
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius-full;
+    background: ta.has-hover ? Theme.color-hover : transparent;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    animate background { duration: Theme.motion-colors; }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: Theme.radius-full;
+        background: root.swatch;
+        border-width: root.selected ? 2px : 0px;
+        border-color: Theme.color-inverse-on-surface;
+    }
+
+    if root.selected : Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        name: IconName.Check;
+        icon-size: Theme.icon-xs;
+        colorize: root.seed == ThemeSeed.amber || root.seed == ThemeSeed.green ? Theme.color-black : Theme.color-white;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
 
 component KindFilterSelect inherits Rectangle {
     in property <DesignFilter> value: DesignFilter.all;
@@ -40,9 +88,12 @@ component KindFilterSelect inherits Rectangle {
     accessible-value: root.label;
     accessible-action-default => { root.open = !root.open; }
 
-    HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 4px;
+    FlexboxLayout {
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: stretch;
+        padding-left: I18n.rtl ? 4px : 6px;
+        padding-right: I18n.rtl ? 6px : 4px;
         spacing: 4px;
         cross-axis-alignment: center;
 
@@ -51,6 +102,7 @@ component KindFilterSelect inherits Rectangle {
             color: Theme.color-surface;
             font-size: Theme.text-2xs;
             horizontal-stretch: 1;
+            horizontal-alignment: I18n.rtl ? right : left;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -68,7 +120,7 @@ component KindFilterSelect inherits Rectangle {
     }
 
     if root.open : Rectangle {
-        x: 0px;
+        x: I18n.rtl ? root.width - kind-menu.width : 0px;
         y: 28px;
         width: kind-menu.width;
         height: kind-menu.height;
@@ -107,9 +159,9 @@ export component HomeView inherits Rectangle {
         !AppState.recent-selected && AppState.selected-project-id != "";
     property <bool> has-designs: AppState.designs.length > 0;
     property <int> grid-columns:
-        max(1, floor((root.width - 328px + 20px) / 220px));
+        max(1, floor((root.width - 304px + 20px) / 220px));
     property <length> card-width:
-        (root.width - 328px - 20px * max(0, root.grid-columns - 1)) / root.grid-columns;
+        (root.width - 304px - 20px * max(0, root.grid-columns - 1)) / root.grid-columns;
 
     function open-create-kind(kind: DocKind) {
         root.dialog-id = "";
@@ -217,10 +269,13 @@ export component HomeView inherits Rectangle {
                             padding: 8px;
                             spacing: 2px;
 
-                            HorizontalLayout {
+                            FlexboxLayout {
+                                flex-direction: I18n.rtl ? row-reverse : row;
+                                flex-wrap: no-wrap;
+                                alignment: stretch;
                                 height: 28px;
-                                padding-left: 8px;
-                                padding-right: 2px;
+                                padding-left: I18n.rtl ? 2px : 8px;
+                                padding-right: I18n.rtl ? 8px : 2px;
                                 spacing: 2px;
                                 cross-axis-alignment: center;
 
@@ -230,6 +285,7 @@ export component HomeView inherits Rectangle {
                                     font-size: Theme.text-2xs;
                                     font-weight: 600;
                                     horizontal-stretch: 1;
+                                    horizontal-alignment: I18n.rtl ? right : left;
                                     vertical-alignment: center;
                                 }
 
@@ -259,6 +315,7 @@ export component HomeView inherits Rectangle {
                                         color: Theme.color-surface;
                                         font-size: Theme.text-xs;
                                         font-weight: 500;
+                                        horizontal-alignment: I18n.rtl ? right : left;
                                     }
                                     Text {
                                         text: AppState.has-projects
@@ -266,6 +323,7 @@ export component HomeView inherits Rectangle {
                                             : I18n.t("Create a project to organize your files.");
                                         color: Theme.color-muted;
                                         font-size: Theme.text-2xs;
+                                        horizontal-alignment: I18n.rtl ? right : left;
                                         wrap: word-wrap;
                                     }
                                 }
@@ -297,7 +355,10 @@ export component HomeView inherits Rectangle {
                     background: Theme.color-border;
                 }
 
-                HorizontalLayout {
+                FlexboxLayout {
+                    flex-direction: I18n.rtl ? row-reverse : row;
+                    flex-wrap: no-wrap;
+                    alignment: stretch;
                     padding: 8px;
                     spacing: 2px;
                     cross-axis-alignment: center;
@@ -335,7 +396,7 @@ export component HomeView inherits Rectangle {
             }
 
             Rectangle {
-                x: parent.width - 1px;
+                x: I18n.rtl ? 0px : parent.width - 1px;
                 y: 0;
                 width: 1px;
                 height: 100%;
@@ -361,7 +422,10 @@ export component HomeView inherits Rectangle {
                     spacing: 0px;
                     alignment: start;
 
-                    HorizontalLayout {
+                    FlexboxLayout {
+                        flex-direction: I18n.rtl ? row-reverse : row;
+                        flex-wrap: no-wrap;
+                        alignment: stretch;
                         height: 32px;
                         spacing: 12px;
                         cross-axis-alignment: center;
@@ -369,7 +433,7 @@ export component HomeView inherits Rectangle {
                         TextField {
                             horizontal-stretch: 1;
                             size: FieldSize.md;
-                                            placeholder: I18n.t("Search recent and storage files...");
+                            placeholder: I18n.t("Search recent and storage files...");
                             has-leading-icon: true;
                             leading-icon: IconName.Search;
                             clearable: true;
@@ -438,7 +502,10 @@ export component HomeView inherits Rectangle {
 
                     Rectangle { height: 24px; background: transparent; }
 
-                    HorizontalLayout {
+                    FlexboxLayout {
+                        flex-direction: I18n.rtl ? row-reverse : row;
+                        flex-wrap: no-wrap;
+                        alignment: stretch;
                         padding-bottom: 12px;
                         spacing: 12px;
                         cross-axis-alignment: start;
@@ -467,17 +534,21 @@ export component HomeView inherits Rectangle {
                                 text: AppState.section-subtitle;
                                 color: Theme.color-muted;
                                 font-size: Theme.text-xs;
+                                horizontal-alignment: I18n.rtl ? right : left;
                                 overflow: elide;
                             }
                             if AppState.search-active : Text {
                                 text: I18n.t("Search results across your library");
                                 color: Theme.color-muted;
                                 font-size: Theme.text-xs;
+                                horizontal-alignment: I18n.rtl ? right : left;
                                 overflow: elide;
                             }
                         }
 
-                        if root.has-designs : HorizontalLayout {
+                        if root.has-designs : FlexboxLayout {
+                            flex-direction: I18n.rtl ? row-reverse : row;
+                            flex-wrap: no-wrap;
                             spacing: 4px;
                             cross-axis-alignment: center;
 
@@ -573,6 +644,7 @@ export component HomeView inherits Rectangle {
                     }
 
                     if AppState.library-error == "" && !AppState.loading && root.has-designs && root.view-mode == 0 : FlexboxLayout {
+                        flex-direction: I18n.rtl ? row-reverse : row;
                         flex-wrap: wrap;
                         alignment: start;
                         cross-axis-alignment: start;
@@ -858,6 +930,7 @@ export component HomeView inherits Rectangle {
                 color: Theme.color-surface;
                 font-size: Theme.text-xs;
                 font-weight: 600;
+                horizontal-alignment: I18n.rtl ? right : left;
             }
 
             ScrollView {
@@ -877,6 +950,26 @@ export component HomeView inherits Rectangle {
                         clicked => { AppActions.locale-changed(locale-item.id); }
                     }
                 }
+            }
+
+            Text {
+                text: I18n.t("Accent color");
+                color: Theme.color-surface;
+                font-size: Theme.text-xs;
+                font-weight: 600;
+                horizontal-alignment: I18n.rtl ? right : left;
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-1;
+                alignment: start;
+
+                SeedSwatch { seed: ThemeSeed.violet; label: "Violet"; clicked => { AppActions.theme-seed-changed(ThemeSeed.violet); } }
+                SeedSwatch { seed: ThemeSeed.blue; label: "Blue"; clicked => { AppActions.theme-seed-changed(ThemeSeed.blue); } }
+                SeedSwatch { seed: ThemeSeed.green; label: "Green"; clicked => { AppActions.theme-seed-changed(ThemeSeed.green); } }
+                SeedSwatch { seed: ThemeSeed.amber; label: "Amber"; clicked => { AppActions.theme-seed-changed(ThemeSeed.amber); } }
+                SeedSwatch { seed: ThemeSeed.rose; label: "Rose"; clicked => { AppActions.theme-seed-changed(ThemeSeed.rose); } }
+                SeedSwatch { seed: ThemeSeed.teal; label: "Teal"; clicked => { AppActions.theme-seed-changed(ThemeSeed.teal); } }
             }
         }
     }

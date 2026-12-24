@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { I18n } from "../i18n.slint";
 import { Icon, IconName } from "../icons.slint";
 import { MenuItem } from "../types.slint";
 
@@ -11,11 +12,12 @@ export component Menu inherits Rectangle {
     property <bool> any-check: root.check-gutter;
     property <bool> shown: false;
     init => { root.shown = true; }
+    property <length> corner: Theme.radius-lg;
 
     width: max(root.menu-min-width, items-layout.preferred-width);
     height: items-layout.preferred-height;
-    border-radius: Theme.radius-xl;
-    background: Theme.color-panel;
+    border-radius: root.corner;
+    background: Theme.color-panel-elevated;
     border-width: 1px;
     border-color: Theme.color-border;
     drop-shadow-color: Theme.floating-shadow-color;
@@ -25,12 +27,13 @@ export component Menu inherits Rectangle {
     transform-scale-x: root.shown ? 100% : 95%;
     transform-scale-y: root.shown ? 100% : 95%;
     transform-origin: { x: self.width / 2, y: 0px };
-    animate opacity { duration: Theme.motion-quick; }
-    animate transform-scale-x { duration: Theme.motion-quick; }
-    animate transform-scale-y { duration: Theme.motion-quick; }
+    animate opacity { duration: Theme.motion-quick; easing: ease-out; }
+    animate transform-scale-x { duration: Theme.motion-quick; easing: ease-out; }
+    animate transform-scale-y { duration: Theme.motion-quick; easing: ease-out; }
+
 
     items-layout := VerticalLayout {
-        padding: 4px;
+        padding: Theme.space-1;
         spacing: 0px;
 
         for item[index] in root.items : Rectangle {
@@ -38,9 +41,9 @@ export component Menu inherits Rectangle {
                 height: 9px;
                 background: transparent;
                 Rectangle {
-                    x: 4px;
-                    y: 4px;
-                    width: parent.width - 8px;
+                    x: Theme.space-1;
+                    y: Theme.space-1;
+                    width: parent.width - Theme.space-2;
                     height: 1px;
                     background: Theme.color-border;
                 }
@@ -51,30 +54,40 @@ export component Menu inherits Rectangle {
             accessible-label: item.label;
             accessible-enabled: item.enabled;
             accessible-action-default => { if item.enabled { root.selected(index); } }
-            border-radius: Theme.radius-sm;
-            background: item-ta.has-hover && item.enabled ? Theme.color-hover : transparent;
+            border-radius: Theme.radius-md;
+            background: item.selected ? Theme.color-secondary-container
+                : (item-ta.has-hover && item.enabled ? Theme.color-hover : transparent);
             animate background { duration: Theme.motion-colors; }
 
             if root.any-check && item.selected : Icon {
-                x: 8px;
+                x: I18n.rtl ? parent.width - Theme.space-2 - self.width : Theme.space-2;
                 y: (parent.height - self.height) / 2;
                 name: IconName.Check;
                 icon-size: Theme.icon-xs;
                 colorize: Theme.color-primary;
             }
 
-            item-layout := HorizontalLayout {
-                padding-left: root.any-check ? 28px : 8px;
-                padding-right: 8px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
+            item-layout := FlexboxLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                flex-direction: I18n.rtl ? row-reverse : row;
+                flex-wrap: no-wrap;
+                alignment: stretch;
+                padding-left: root.any-check && !I18n.rtl ? 28px : Theme.space-2;
+                padding-right: root.any-check && I18n.rtl ? 28px : Theme.space-2;
+                padding-top: Theme.space-1-5;
+                padding-bottom: Theme.space-1-5;
+                spacing: Theme.space-2;
                 cross-axis-alignment: center;
 
                 if item.has-icon : Icon {
                     name: item.icon;
                     icon-size: Theme.icon-xs;
-                    colorize: item.destructive ? Theme.color-error : Theme.color-muted;
+                    colorize: !item.enabled && item.destructive ? Theme.color-error.with-alpha(0.5)
+                        : !item.enabled ? Theme.color-muted.with-alpha(0.5)
+                        : item.destructive ? Theme.color-error
+                        : Theme.color-muted;
                     vertical-alignment: center;
                 }
 
@@ -86,8 +99,10 @@ export component Menu inherits Rectangle {
                         : item.destructive ? Theme.color-error
                         : Theme.color-surface;
                     horizontal-stretch: 1;
+                    horizontal-alignment: I18n.rtl ? right : left;
                     vertical-alignment: center;
                     overflow: elide;
+                    animate color { duration: Theme.motion-colors; }
                 }
 
                 if item.shortcut != "" : Text {

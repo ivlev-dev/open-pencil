@@ -19,26 +19,31 @@ export component ListItem inherits Rectangle {
     in property <bool> secondary-destructive: true;
     in property <bool> enabled: true;
     in property <bool> compact: false;
-    in property <length> item-height: 28px;
+    in property <length> item-height: Theme.control-sm;
     in property <int> indent: 0;
     callback clicked();
     callback trailing-clicked();
     callback secondary-trailing-clicked();
 
-    property <length> base-height: root.compact ? 24px : root.item-height;
-    property <length> glyph-size: root.compact ? 12px : Theme.icon-sm;
-    property <length> row-gap: root.compact ? 6px : 8px;
-    property <bool> show-actions: root.active || row-ta.has-hover;
+    property <length> base-height: root.compact ? Theme.control-xs : root.item-height;
+    property <length> glyph-size: root.compact ? Theme.icon-xs : Theme.icon-sm;
+    property <length> row-gap: root.compact ? Theme.space-1-5 : Theme.space-2;
+    property <bool> trailing-hover: false;
+    property <bool> secondary-hover: false;
+    property <bool> hovered:
+        root.enabled && (row-ta.has-hover || root.trailing-hover || root.secondary-hover);
+    property <bool> show-actions: root.active || root.hovered;
 
     height: root.base-height;
     accessible-role: AccessibleRole.button;
     accessible-label: root.title;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    background: root.active || (root.enabled && row-ta.has-hover) ? Theme.color-hover : transparent;
-    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.color-secondary-container : (root.hovered ? Theme.color-hover : transparent);
+    border-radius: Theme.radius-full;
     opacity: root.enabled ? 1.0 : 0.5;
     animate background { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-fast; }
 
     row-ta := TouchArea {
         x: 0;
@@ -51,18 +56,22 @@ export component ListItem inherits Rectangle {
     }
 
     FlexboxLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
         flex-direction: I18n.rtl ? row-reverse : row;
         flex-wrap: no-wrap;
         alignment: stretch;
-        padding-left: 8px + root.indent * 16px;
-        padding-right: 8px;
+        padding-left: Theme.space-2 + root.indent * 16px;
+        padding-right: Theme.space-2;
         spacing: root.row-gap;
         cross-axis-alignment: center;
 
         if root.has-icon : Icon {
             name: root.icon;
             icon-size: root.glyph-size;
-            colorize: root.active || row-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+            colorize: root.active ? Theme.color-on-secondary-container : (root.hovered ? Theme.color-surface : Theme.color-muted);
             opacity: root.compact && !root.active ? 0.7 : 1.0;
             vertical-alignment: center;
         }
@@ -70,8 +79,8 @@ export component ListItem inherits Rectangle {
         Text {
             text: root.title;
             font-size: root.compact ? Theme.text-2xs : Theme.text-xs;
-            font-weight: 400;
-            color: root.active || row-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? Theme.color-on-secondary-container : (root.hovered ? Theme.color-surface : Theme.color-muted);
             horizontal-stretch: 1;
             horizontal-alignment: I18n.rtl ? right : left;
             vertical-alignment: center;
@@ -86,14 +95,22 @@ export component ListItem inherits Rectangle {
             vertical-alignment: center;
         }
 
-        if root.has-trailing && root.show-actions : Rectangle {
+        if root.has-trailing : Rectangle {
             width: 24px;
             height: 24px;
             border-radius: Theme.radius-sm;
             background: trailing-ta.has-hover ? Theme.color-panel-field : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
+            accessible-enabled: root.show-actions;
             accessible-label: root.trailing-label;
-            accessible-action-default => { root.trailing-clicked(); }
+            accessible-action-default => {
+                if root.show-actions {
+                    root.trailing-clicked();
+                }
+            }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-reveal; }
 
             Icon {
                 x: (parent.width - self.width) / 2;
@@ -103,20 +120,34 @@ export component ListItem inherits Rectangle {
                 colorize: Theme.color-muted;
             }
             trailing-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.trailing-clicked(); }
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    if root.show-actions {
+                        root.trailing-clicked();
+                    }
+                }
+                changed has-hover => { root.trailing-hover = self.has-hover; }
                 Tooltip { Tip { text: root.trailing-label; } }
             }
         }
 
-        if root.has-secondary-trailing && root.show-actions : Rectangle {
+        if root.has-secondary-trailing : Rectangle {
             width: 24px;
             height: 24px;
             border-radius: Theme.radius-sm;
             background: secondary-trailing-ta.has-hover ? Theme.color-panel-field : transparent;
+            opacity: root.show-actions ? 1.0 : 0.0;
             accessible-role: AccessibleRole.button;
+            accessible-enabled: root.show-actions;
             accessible-label: root.secondary-trailing-label;
-            accessible-action-default => { root.secondary-trailing-clicked(); }
+            accessible-action-default => {
+                if root.show-actions {
+                    root.secondary-trailing-clicked();
+                }
+            }
+            animate background { duration: Theme.motion-colors; }
+            animate opacity { duration: Theme.motion-reveal; }
 
             Icon {
                 x: (parent.width - self.width) / 2;
@@ -126,10 +157,47 @@ export component ListItem inherits Rectangle {
                 colorize: root.secondary-destructive ? Theme.color-error : Theme.color-muted;
             }
             secondary-trailing-ta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.secondary-trailing-clicked(); }
+                enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
+                clicked => {
+                    if root.show-actions {
+                        root.secondary-trailing-clicked();
+                    }
+                }
+                changed has-hover => { root.secondary-hover = self.has-hover; }
                 Tooltip { Tip { text: root.secondary-trailing-label; } }
             }
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.color-panel-focus;
+        background: transparent;
+        opacity: item-focus.has-focus ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
+    }
+
+    item-focus := FocusScope {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == Key.Space || event.text == Key.Return) {
+                if (root.enabled) {
+                    root.clicked();
+                }
+                return accept;
+            }
+            return reject;
         }
     }
 }

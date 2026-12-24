@@ -1,5 +1,7 @@
 //! UI-side editor session helpers: layer tree projection, tool mapping, and node kind metadata.
 
+use std::collections::HashSet;
+
 use open_pencil_editor::{Editor, Tool};
 use open_pencil_graph::{Document, NodeId, NodeKind};
 use open_pencil_store::{DesignId, DesignKind, ProjectId};
@@ -79,6 +81,10 @@ pub struct ActiveEditor {
     pub is_new: bool,
     /// Load/parse error to surface while still keeping an empty editor usable.
     pub load_error: Option<String>,
+    /// Nodes whose children are collapsed in the layers tree.
+    collapsed: HashSet<NodeId>,
+    /// Bumped when the layers tree expand/collapse state changes.
+    pub tree_version: u64,
 }
 
 impl ActiveEditor {
@@ -102,7 +108,25 @@ impl ActiveEditor {
             editor,
             is_new,
             load_error: None,
+            collapsed: HashSet::new(),
+            tree_version: 0,
         })
+    }
+
+    pub fn toggle_layer_expanded(&mut self, id: NodeId) {
+        if self.editor.document().is_page(id)
+            || self
+                .editor
+                .document()
+                .get(id)
+                .is_none_or(|node| node.children.is_empty())
+        {
+            return;
+        }
+        if !self.collapsed.insert(id) {
+            self.collapsed.remove(&id);
+        }
+        self.tree_version = self.tree_version.wrapping_add(1);
     }
 
     /// Whether the session has unsaved edits or was never saved.
@@ -164,7 +188,7 @@ impl ActiveEditor {
             slot: false,
         });
         for child in &page_node.children {
-            collect_layer(document, *child, 0, selection, &mut visit);
+            collect_layer(document, *child, 0, selection, &self.collapsed, &mut visit);
         }
     }
 
@@ -198,11 +222,13 @@ fn collect_layer(
     id: NodeId,
     depth: usize,
     selection: &[NodeId],
+    collapsed: &HashSet<NodeId>,
     visit: &mut impl FnMut(LayerRow<'_>),
 ) {
     let Some(node) = document.get(id) else {
         return;
     };
+    let expanded = !collapsed.contains(&id);
     visit(LayerRow {
         id,
         name: node.name.as_str(),
@@ -213,15 +239,17 @@ fn collect_layer(
         locked: node.locked,
         page: false,
         has_children: !node.children.is_empty(),
-        expanded: true,
+        expanded,
         component: matches!(
             node.kind,
             NodeKind::Component | NodeKind::ComponentSet | NodeKind::Instance
         ),
         slot: false,
     });
-    for child in &node.children {
-        collect_layer(document, *child, depth + 1, selection, visit);
+    if expanded {
+        for child in &node.children {
+            collect_layer(document, *child, depth + 1, selection, collapsed, visit);
+        }
     }
 }
 
@@ -390,6 +418,8 @@ mod tests {
             editor,
             is_new: false,
             load_error: None,
+            collapsed: HashSet::new(),
+            tree_version: 0,
         };
         let layers = session.layers();
         assert_eq!(layers.len(), 3);

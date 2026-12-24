@@ -12,7 +12,11 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - 'clippy.toml'
-      - 'desktop/deny.toml'
+      - 'deny.toml'
+      - 'packages/fig/crate/**'
+      - 'packages/html-engine/crate/**'
+      - 'packages/scene-graph/crate/**'
+      - 'packages/kiwi/**'
       - '.github/workflows/rust-rewrite.yml'
   workflow_dispatch:
 
@@ -61,7 +65,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Lint Rust rewrite crates
-        run: cargo clippy --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude open-pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen --all-targets -- -D warnings
 
   tests:
     name: Tests
@@ -92,7 +96,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Test Rust rewrite crates
-        run: cargo test --workspace --exclude open_pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen
+        run: cargo test --workspace --exclude open-pencil --exclude open-pencil-html-engine --exclude open-pencil-scene-graph --exclude open-pencil-fig-model-gen
 
   bench:
     name: Benchmarks
@@ -145,4 +149,4 @@ jobs:
           tool: cargo-deny@0.20.2
 
       - name: Check licenses, advisories, and crate sources
-        run: cargo deny --manifest-path desktop/Cargo.toml --config desktop/deny.toml --workspace check
+        run: cargo deny --manifest-path Cargo.toml --config deny.toml --workspace check

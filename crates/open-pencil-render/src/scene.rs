@@ -435,4 +435,111 @@ impl FrameScene {
     pub fn len(&self) -> usize {
         self.ops.len()
     }
+
+    /// Returns whether the GPU vertical slice can draw this scene without missing features.
+    ///
+    /// Scenes with arbitrary paths, masks, effects, non-normal blending, dashed strokes, rotated
+    /// clips, inline text objects, or mesh/shader paints must use the CPU renderer.
+    #[must_use]
+    pub fn requires_cpu(&self) -> bool {
+        self.ops.iter().any(draw_op_requires_cpu)
+    }
+}
+
+fn draw_op_requires_cpu(op: &DrawOp) -> bool {
+    match op {
+        DrawOp::Shape(draw) => {
+            !draw.effects.is_empty()
+                || !draw.clip_polygons.is_empty()
+                || !matches!(draw.blend_mode, BlendMode::Normal | BlendMode::PassThrough)
+                || matches!(
+                    draw.shape,
+                    Shape::Polygon { .. } | Shape::Star { .. } | Shape::Path { .. }
+                )
+                || matches!(draw.shape, Shape::Line { .. } if matches!(&draw.paint, PaintSpec::Image { .. }))
+                || draw
+                    .stroke
+                    .as_ref()
+                    .is_some_and(|stroke| !stroke.dash.is_empty())
+                || matches!(
+                    &draw.paint,
+                    PaintSpec::MeshGradient { .. } | PaintSpec::Shader { .. }
+                )
+        }
+        DrawOp::Text(draw) => {
+            !draw.clip_polygons.is_empty()
+                || !matches!(draw.blend_mode, BlendMode::Normal | BlendMode::PassThrough)
+                || !draw.inline_objects.is_empty()
+                || matches!(
+                    &draw.paint,
+                    PaintSpec::Image { .. }
+                        | PaintSpec::MeshGradient { .. }
+                        | PaintSpec::Shader { .. }
+                )
+                || draw.runs.iter().any(|run| {
+                    run.glyphs.iter().any(|glyph| {
+                        glyph.rotation_degrees.abs() > f32::EPSILON
+                            || run.synthetic_skew_degrees.is_some()
+                    })
+                })
+        }
+        DrawOp::Group(group) => {
+            !group.clip_polygons.is_empty()
+                || group.opacity < 1.0
+                || !matches!(group.blend_mode, BlendMode::Normal | BlendMode::PassThrough)
+                || group.children.iter().any(draw_op_requires_cpu)
+        }
+        DrawOp::Mask(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shape_draw(shape: Shape) -> DrawOp {
+        DrawOp::Shape(ShapeDraw {
+            node: None,
+            transform: Affine2D::IDENTITY,
+            clip: None,
+            clip_polygons: Vec::new(),
+            opacity: 1.0,
+            layer_opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            shape,
+            paint: PaintSpec::Solid(Color::new(1.0, 0.0, 0.0, 1.0)),
+            stroke: None,
+            effects: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn primitive_scene_stays_on_gpu_and_advanced_features_fall_back_to_cpu() {
+        let viewport = Viewport::from_origin(100.0, 100.0, 1.0);
+        let mut scene = FrameScene::new(viewport, Color::TRANSPARENT);
+        scene.ops.push(shape_draw(Shape::RoundedRect {
+            width: 20.0,
+            height: 20.0,
+            radii: CornerRadii::default(),
+        }));
+        assert!(!scene.requires_cpu());
+
+        scene.ops.push(shape_draw(Shape::Polygon {
+            width: 20.0,
+            height: 20.0,
+            sides: 5,
+        }));
+        assert!(scene.requires_cpu());
+
+        let mut group_scene = FrameScene::new(viewport, Color::TRANSPARENT);
+        group_scene.ops.push(DrawOp::Group(GroupDraw {
+            node: None,
+            opacity: 0.5,
+            blend_mode: BlendMode::Normal,
+            clip: None,
+            clip_polygons: Vec::new(),
+            children: Vec::new(),
+        }));
+        assert!(group_scene.requires_cpu());
+    }
 }

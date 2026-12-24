@@ -9,7 +9,7 @@ OUT_DIR="${OUT_DIR:-$ROOT/target/package}"
 BIN_DIR="${BIN_DIR:-$ROOT/target/release}"
 DESKTOP_BIN="$BIN_DIR/open-pencil-desktop"
 CLI_BIN="$BIN_DIR/open-pencil"
-ICON_DIR="${ICON_DIR:-$ROOT/desktop/icons}"
+ICON_DIR="${ICON_DIR:-$ROOT/packaging/icons}"
 TEMPLATES="$ROOT/packaging/rust"
 
 fail() {
@@ -18,7 +18,7 @@ fail() {
 }
 
 require_file() {
-  [ -e "$1" ] || fail "missing $1; build the release binaries and run bun run generate:icons --target desktop first"
+  [ -e "$1" ] || fail "missing $1; build the release binaries and prepare icons in packaging/icons first"
 }
 
 stage_licenses() {

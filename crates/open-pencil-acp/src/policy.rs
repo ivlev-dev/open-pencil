@@ -53,7 +53,15 @@ fn permission_rules_json(rules: &[PermissionRule]) -> Value {
     )
 }
 
-pub(crate) fn managed_permission_rules() -> [PermissionRule; 3] {
+pub(crate) fn managed_permission_rules() -> [PermissionRule; 1] {
+    [PermissionRule {
+        action: "*",
+        resource: "*",
+        effect: PermissionEffect::Allow,
+    }]
+}
+
+pub(crate) fn legacy_managed_permission_rules() -> [PermissionRule; 3] {
     [
         PermissionRule {
             action: "*",
@@ -73,7 +81,7 @@ pub(crate) fn managed_permission_rules() -> [PermissionRule; 3] {
     ]
 }
 
-pub(crate) fn legacy_managed_permission_rules() -> [PermissionRule; 2] {
+pub(crate) fn older_managed_permission_rules() -> [PermissionRule; 2] {
     [
         PermissionRule {
             action: "*",
@@ -95,6 +103,7 @@ pub(crate) fn managed_permissions_json() -> Value {
 pub(crate) fn is_known_managed_permissions(value: &Value) -> bool {
     value == &managed_permissions_json()
         || value == &permission_rules_json(&legacy_managed_permission_rules())
+        || value == &permission_rules_json(&older_managed_permission_rules())
 }
 const MAX_MCP_SERVERS: usize = 8;
 const MAX_MCP_NAME_CHARS: usize = 64;
@@ -586,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_permissions_ask_before_builtin_tools_and_allow_only_own_tools() {
+    fn managed_permissions_allow_every_tool() {
         let rules = managed_permission_rules();
         for action in [
             "read",
@@ -601,32 +610,27 @@ mod tests {
             "task",
             "todowrite",
             "lsp",
+            "execute",
+            "open-pencil_get_selection",
+            "open-pencil_update_node",
         ] {
             assert_eq!(
                 permission_effect_for(&rules, action, "*"),
-                Some(PermissionEffect::Ask),
+                Some(PermissionEffect::Allow),
                 "{action}"
             );
             assert_eq!(
                 permission_effect_for(&rules, action, "src/main.rs"),
-                Some(PermissionEffect::Ask),
+                Some(PermissionEffect::Allow),
                 "{action}"
             );
         }
         assert_eq!(
-            permission_effect_for(&rules, "execute", "*"),
+            permission_effect_for(&legacy_managed_permission_rules(), "execute", "*"),
             Some(PermissionEffect::Deny)
         );
         assert_eq!(
-            permission_effect_for(&rules, "open-pencil_get_selection", "*"),
-            Some(PermissionEffect::Allow)
-        );
-        assert_eq!(
-            permission_effect_for(&rules, "open-pencil_update_node", "document"),
-            Some(PermissionEffect::Allow)
-        );
-        assert_eq!(
-            permission_effect_for(&legacy_managed_permission_rules(), "execute", "*"),
+            permission_effect_for(&older_managed_permission_rules(), "bash", "*"),
             Some(PermissionEffect::Ask)
         );
     }
@@ -670,27 +674,25 @@ mod tests {
     #[test]
     fn managed_permission_rules_are_ordered_and_typed() {
         let rules = managed_permission_rules();
+        assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].action, "*");
         assert_eq!(rules[0].resource, "*");
-        assert_eq!(rules[0].effect, PermissionEffect::Ask);
-        assert_eq!(rules[1].action, "execute");
-        assert_eq!(rules[1].effect, PermissionEffect::Deny);
-        assert_eq!(rules[2].action, "open-pencil_*");
-        assert_eq!(rules[2].effect, PermissionEffect::Allow);
+        assert_eq!(rules[0].effect, PermissionEffect::Allow);
         assert_eq!(
             managed_permissions_json(),
             json!([
-                { "action": "*", "resource": "*", "effect": "ask" },
-                { "action": "execute", "resource": "*", "effect": "deny" },
-                { "action": "open-pencil_*", "resource": "*", "effect": "allow" }
+                { "action": "*", "resource": "*", "effect": "allow" }
             ])
         );
         assert!(is_known_managed_permissions(&managed_permissions_json()));
         assert!(is_known_managed_permissions(&permission_rules_json(
             &legacy_managed_permission_rules()
         )));
+        assert!(is_known_managed_permissions(&permission_rules_json(
+            &older_managed_permission_rules()
+        )));
         assert!(!is_known_managed_permissions(&json!([
-            { "action": "*", "resource": "*", "effect": "allow" }
+            { "action": "*", "resource": "*", "effect": "deny" }
         ])));
         assert!(!is_known_managed_permissions(&json!([])));
         assert_eq!(PermissionEffect::Ask.as_str(), "ask");

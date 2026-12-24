@@ -3,13 +3,8 @@ import { I18n } from "i18n.slint";
 import { Menu } from "components/menu.slint";
 import { MenuItem, IconName } from "types.slint";
 
-export component ZoomDropdown inherits Rectangle {
-    in property <string> zoom-label: "100%";
-    in-out property <bool> menu-open: false;
-    callback zoom-in();
-    callback zoom-out();
-    callback fit-view();
-    callback zoom-preset(percent: int);
+export component ZoomMenu inherits Rectangle {
+    callback selected(index: int);
 
     property <bool> show-pixel-grid: false;
     property <bool> snap-pixel-grid: true;
@@ -23,17 +18,28 @@ export component ZoomDropdown inherits Rectangle {
         { label: I18n.t("Zoom in"), icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "Ctrl =", has-check: false, has-icon: false, separator-before: false },
         { label: I18n.t("Zoom out"), icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "Ctrl -", has-check: false, has-icon: false, separator-before: false },
         { label: I18n.t("Zoom to fit"), icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "Shift 1", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("50%"), icon: IconName.Search, destructive: false, enabled: true, selected: root.zoom-label == "50%", shortcut: "", has-check: false, has-icon: false, separator-before: true },
-        { label: "100%", icon: IconName.Search, destructive: false, enabled: true, selected: root.zoom-label == "100%", shortcut: "", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("200%"), icon: IconName.Search, destructive: false, enabled: true, selected: root.zoom-label == "200%", shortcut: "", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Pixel grid"), icon: IconName.LayoutGrid, destructive: false, enabled: true, selected: root.show-pixel-grid, shortcut: "Ctrl '", has-check: false, has-icon: false, separator-before: true },
-        { label: I18n.t("Snap to pixel grid"), icon: IconName.LayoutGrid, destructive: false, enabled: true, selected: root.snap-pixel-grid, shortcut: "Ctrl Shift '", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Rulers"), icon: IconName.LayoutGrid, destructive: false, enabled: true, selected: root.show-rulers, shortcut: "Shift R", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Minimap"), icon: IconName.LayoutGrid, destructive: false, enabled: true, selected: root.show-minimap, shortcut: "", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Multiplayer cursors"), icon: IconName.Users, destructive: false, enabled: true, selected: root.show-remote-cursors, shortcut: "", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Design issues"), icon: IconName.CircleAlert, destructive: false, enabled: true, selected: root.show-design-issues, shortcut: "", has-check: false, has-icon: false, separator-before: false },
-        { label: I18n.t("Comments"), icon: IconName.MessageSquare, destructive: false, enabled: true, selected: root.show-comments, shortcut: "", has-check: false, has-icon: false, separator-before: false },
+        { label: I18n.t("50%"), icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: false, separator-before: true },
+        { label: "100%", icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: false, separator-before: false },
+        { label: I18n.t("200%"), icon: IconName.Search, destructive: false, enabled: true, selected: false, shortcut: "", has-check: false, has-icon: false, separator-before: false },
     ];
+
+    width: max(208px, zoom-menu.width);
+    height: zoom-menu.height;
+    background: transparent;
+
+    zoom-menu := Menu {
+        menu-min-width: 208px;
+        check-gutter: false;
+        items: root.items;
+        selected(index) => {
+            root.selected(index);
+        }
+    }
+}
+
+export component ZoomDropdown inherits Rectangle {
+    in property <string> zoom-label: "100%";
+    in-out property <bool> menu-open: false;
 
     width: trigger-layout.preferred-width;
     height: 24px;
@@ -61,35 +67,5 @@ export component ZoomDropdown inherits Rectangle {
     trigger-ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.menu-open = !root.menu-open; }
-    }
-
-    if root.menu-open : Rectangle {
-        x: root.width - 208px;
-        y: 28px;
-        width: 208px;
-        height: zoom-menu.height;
-        background: transparent;
-
-        zoom-menu := Menu {
-            menu-min-width: 208px;
-            check-gutter: true;
-            items: root.items;
-            selected(index) => {
-                if index == 0 { root.zoom-in(); }
-                if index == 1 { root.zoom-out(); }
-                if index == 2 { root.fit-view(); }
-                if index == 3 { root.zoom-preset(50); }
-                if index == 4 { root.zoom-preset(100); }
-                if index == 5 { root.zoom-preset(200); }
-                if index == 6 { root.show-pixel-grid = !root.show-pixel-grid; }
-                if index == 7 { root.snap-pixel-grid = !root.snap-pixel-grid; }
-                if index == 8 { root.show-rulers = !root.show-rulers; }
-                if index == 9 { root.show-minimap = !root.show-minimap; }
-                if index == 10 { root.show-remote-cursors = !root.show-remote-cursors; }
-                if index == 11 { root.show-design-issues = !root.show-design-issues; }
-                if index == 12 { root.show-comments = !root.show-comments; }
-                root.menu-open = false;
-            }
-        }
     }
 }

@@ -20,7 +20,9 @@ use open_pencil_protocol::{
     SERVER_NOT_INITIALIZED, ToolAnnotations, ToolContent, ToolDefinition, ToolsCapability,
     negotiate_protocol_version, parse_message, read_ndjson_line, write_ndjson_text,
 };
-use open_pencil_tools::{FileAccess, TOOL_ACCESS_DENIED, ToolAccess, ToolContext, ToolRegistry};
+use open_pencil_tools::{
+    FileAccess, TOOL_ACCESS_DENIED, ToolAccess, ToolContext, ToolError, ToolRegistry,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -138,6 +140,9 @@ impl Drop for ActiveRequest {
 /// Callback receiving each serialized server notification.
 pub type NotificationCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Host-supplied tool executor that runs tools outside the server's own context.
+pub type ToolExecutor = Arc<dyn Fn(&str, &Value) -> Result<Value, ToolError> + Send + Sync>;
+
 type NotificationHandler = NotificationCallback;
 
 #[derive(Clone, Default)]
@@ -184,6 +189,7 @@ pub struct McpServer {
     config: McpConfig,
     registry: ToolRegistry,
     context: ToolContext,
+    executor: Option<ToolExecutor>,
     tools_result_json: Option<Result<String, String>>,
     initialized: bool,
     client_protocol_version: Option<String>,
@@ -212,6 +218,7 @@ impl McpServer {
             config,
             registry,
             context,
+            executor: None,
             tools_result_json,
             initialized: false,
             client_protocol_version: None,
@@ -230,6 +237,7 @@ impl McpServer {
             config,
             registry,
             context,
+            executor: None,
             tools_result_json,
             initialized: false,
             client_protocol_version: None,
@@ -237,6 +245,27 @@ impl McpServer {
             notifications: NotificationBus::default(),
             session_consents: BTreeSet::new(),
         }
+    }
+
+    /// Creates a server whose tool calls are delegated to a host executor.
+    pub fn with_executor(config: McpConfig, executor: ToolExecutor) -> Result<Self, McpError> {
+        let policy = open_pencil_tools::PathPolicy::restricted(&config.root)
+            .map_err(|error| McpError::Config(format!("invalid workspace root: {error}")))?;
+        let context = ToolContext::new(DocumentKind::Design).with_path_policy(policy);
+        let registry = ToolRegistry::builtin();
+        let tools_result_json = Some(build_tools_result_json(&registry, &config.disabled_tools));
+        Ok(Self {
+            config,
+            registry,
+            context,
+            executor: Some(executor),
+            tools_result_json,
+            initialized: false,
+            client_protocol_version: None,
+            cancellations: CancellationHandle::new(),
+            notifications: NotificationBus::default(),
+            session_consents: BTreeSet::new(),
+        })
     }
 
     /// Returns the server configuration.
@@ -573,6 +602,16 @@ impl McpServer {
         }
     }
 
+    fn execute_tool(&mut self, name: &str, arguments: Value) -> Result<Value, ToolError> {
+        if let Some(executor) = &self.executor {
+            if self.registry.get(name).is_none() {
+                return Err(ToolError::UnknownTool(name.to_owned()));
+            }
+            return executor(name, &arguments);
+        }
+        self.registry.execute(&mut self.context, name, arguments)
+    }
+
     fn handle_tools_call(
         &mut self,
         id: &RequestId,
@@ -630,7 +669,7 @@ impl McpServer {
                 self.config.progress_interval,
             )
         });
-        let execution = self.registry.execute(&mut self.context, &name, arguments);
+        let execution = self.execute_tool(&name, arguments);
         if let Some(ticker) = ticker.take() {
             ticker.finish();
         }
@@ -779,10 +818,7 @@ impl McpServer {
     }
 
     fn resource_from_tool(&mut self, id: &RequestId, uri: &str, tool: &str) -> String {
-        match self
-            .registry
-            .execute(&mut self.context, tool, Value::Object(Map::new()))
-        {
+        match self.execute_tool(tool, Value::Object(Map::new())) {
             Ok(value) => resource_result(id, uri, &value),
             Err(error) => serialize_response(&JsonRpcResponse::error(
                 id.clone(),

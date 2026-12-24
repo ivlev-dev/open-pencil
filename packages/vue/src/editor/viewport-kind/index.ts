@@ -1,1 +1,0 @@
-export { useViewportKind } from './use'

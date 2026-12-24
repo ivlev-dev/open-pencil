@@ -1,6 +1,8 @@
 use open_pencil_graph::DitherPattern;
 use tiny_skia as sk;
 
+use crate::simd;
+
 const BAYER_2X2: [[u8; 2]; 2] = [[0, 2], [3, 1]];
 const BAYER_4X4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
@@ -147,6 +149,7 @@ fn box_blur_rgba(data: &mut [u8], width: usize, height: usize, radius: usize, cl
     let half = window / 2;
     let mut horizontal = vec![0_u8; data.len()];
     let span = isize::try_from(radius).unwrap_or(0);
+    let mut row_sums = vec![[0_u32; 4]; width];
     for y in 0..height {
         let row = y * width * 4;
         let mut sums = [0_u32; 4];
@@ -158,56 +161,60 @@ fn box_blur_rgba(data: &mut [u8], width: usize, height: usize, radius: usize, cl
                 }
             }
         }
-        for x in 0..width {
-            let index = row + x * 4;
-            for channel in 0..4 {
-                horizontal[index + channel] = mean_to_u8(sums[channel], window, half);
-            }
+        for (x, slot) in row_sums.iter_mut().enumerate() {
+            *slot = sums;
             let position = isize::try_from(x).unwrap_or(0);
-            let remove = position - span;
-            let add = position + span + 1;
-            if let Some(column) = sample_coord(remove, width, clamp_edges) {
+            if let Some(column) = sample_coord(position - span, width, clamp_edges) {
                 let index = row + column * 4;
                 for channel in 0..4 {
                     sums[channel] -= u32::from(data[index + channel]);
                 }
             }
-            if let Some(column) = sample_coord(add, width, clamp_edges) {
+            if let Some(column) = sample_coord(position + span + 1, width, clamp_edges) {
                 let index = row + column * 4;
                 for channel in 0..4 {
                     sums[channel] += u32::from(data[index + channel]);
                 }
             }
         }
+        simd::box_blur_means(
+            &row_sums,
+            &mut horizontal[row..row + width * 4],
+            window,
+            half,
+        );
     }
-    for x in 0..width {
-        let mut sums = [0_u32; 4];
-        for offset in -span..=span {
-            if let Some(y) = sample_coord(offset, height, clamp_edges) {
-                let index = (y * width + x) * 4;
+    let mut column_sums = vec![[0_u32; 4]; width];
+    for offset in -span..=span {
+        if let Some(y) = sample_coord(offset, height, clamp_edges) {
+            let row = y * width * 4;
+            for (x, column) in column_sums.iter_mut().enumerate() {
+                let index = row + x * 4;
                 for channel in 0..4 {
-                    sums[channel] += u32::from(horizontal[index + channel]);
+                    column[channel] += u32::from(horizontal[index + channel]);
                 }
             }
         }
-        for y in 0..height {
-            let index = (y * width + x) * 4;
-            for channel in 0..4 {
-                data[index + channel] = mean_to_u8(sums[channel], window, half);
-            }
-            let position = isize::try_from(y).unwrap_or(0);
-            let remove = position - span;
-            let add = position + span + 1;
-            if let Some(row) = sample_coord(remove, height, clamp_edges) {
-                let index = (row * width + x) * 4;
+    }
+    for y in 0..height {
+        let row = y * width * 4;
+        simd::box_blur_means(&column_sums, &mut data[row..row + width * 4], window, half);
+        let position = isize::try_from(y).unwrap_or(0);
+        if let Some(source) = sample_coord(position - span, height, clamp_edges) {
+            let row = source * width * 4;
+            for (x, column) in column_sums.iter_mut().enumerate() {
+                let index = row + x * 4;
                 for channel in 0..4 {
-                    sums[channel] -= u32::from(horizontal[index + channel]);
+                    column[channel] -= u32::from(horizontal[index + channel]);
                 }
             }
-            if let Some(row) = sample_coord(add, height, clamp_edges) {
-                let index = (row * width + x) * 4;
+        }
+        if let Some(source) = sample_coord(position + span + 1, height, clamp_edges) {
+            let row = source * width * 4;
+            for (x, column) in column_sums.iter_mut().enumerate() {
+                let index = row + x * 4;
                 for channel in 0..4 {
-                    sums[channel] += u32::from(horizontal[index + channel]);
+                    column[channel] += u32::from(horizontal[index + channel]);
                 }
             }
         }
@@ -230,8 +237,4 @@ fn sample_coord(index: isize, len: usize, clamp_edges: bool) -> Option<usize> {
     } else {
         usize::try_from(index).ok()
     }
-}
-
-fn mean_to_u8(sum: u32, window: u32, half: u32) -> u8 {
-    u8::try_from((sum + half) / window).unwrap_or(255)
 }

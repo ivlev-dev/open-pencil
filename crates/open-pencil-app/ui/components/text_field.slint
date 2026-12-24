@@ -42,11 +42,11 @@ export component TextField inherits Rectangle {
         : root.multiline ? 80px
         : root.height-by-size;
     property <length> horizontal-pad:
-        root.panel-field ? 6px
-        : root.size == FieldSize.xs ? 8px
-        : root.size == FieldSize.sm ? 10px
-        : root.size == FieldSize.md ? 12px
-        : 14px;
+        root.panel-field ? Theme.space-1-5
+        : root.size == FieldSize.xs ? Theme.space-2
+        : root.size == FieldSize.sm ? Theme.space-2-5
+        : root.size == FieldSize.md ? Theme.space-3
+        : Theme.space-3-5;
     property <length> font-size:
         root.panel-field ? Theme.text-2xs
         : root.size == FieldSize.xs ? Theme.text-2xs
@@ -56,22 +56,15 @@ export component TextField inherits Rectangle {
         root.panel-field ? Theme.icon-xs
         : root.size == FieldSize.md || root.size == FieldSize.lg ? Theme.icon-md
         : Theme.icon-sm;
-    property <length> leading-inset:
-        root.panel-field ? 5px
-        : root.size == FieldSize.md || root.size == FieldSize.lg ? 12px : 8px;
     property <length> leading-gap:
-        root.panel-field ? 4px
-        : root.size == FieldSize.md || root.size == FieldSize.lg ? 12px : 8px;
+        root.panel-field ? Theme.space-1
+        : root.size == FieldSize.xs ? Theme.space-1-5
+        : root.size == FieldSize.sm ? Theme.space-1
+        : root.size == FieldSize.md ? Theme.space-3
+        : Theme.space-2-5;
     property <bool> show-clear:
         root.clearable && !root.panel-field && !root.text.is-empty && root.enabled;
-    property <length> text-start:
-        root.has-leading-icon ? root.leading-inset + root.glyph-size + root.leading-gap
-        : root.prefix != "" ? 21px
-        : root.horizontal-pad;
-    property <length> text-end:
-        root.show-clear ? 24px + (root.suffix != "" ? 16px : 0px)
-        : root.suffix != "" ? 18px
-        : root.horizontal-pad;
+    property <length> corner: root.panel-field ? Theme.radius-sm : Theme.radius-md;
 
     height: root.resolved-height;
     min-width: 100px;
@@ -84,7 +77,7 @@ export component TextField inherits Rectangle {
         root.text = value;
         root.edited(value);
     }
-    border-radius: root.panel-field ? Theme.radius-sm : Theme.radius-md;
+    border-radius: root.corner;
     background: root.panel-field
         ? (input.has-focus || (root.enabled && hover-area.has-hover) ? Theme.color-panel-field-hover : Theme.color-panel-field)
         : Theme.color-input;
@@ -100,10 +93,24 @@ export component TextField inherits Rectangle {
     opacity: root.enabled ? 1.0 : 0.6;
     animate background { duration: Theme.motion-colors; }
     animate border-color { duration: Theme.motion-colors; }
+    animate opacity { duration: Theme.motion-colors; }
     init => { if root.autofocus { input.focus(); } }
 
     public function focus-input() {
         input.focus();
+    }
+
+    Rectangle {
+        x: -1px;
+        y: -1px;
+        width: root.width + 2px;
+        height: root.height + 2px;
+        border-radius: root.corner + 1px;
+        border-width: 1px;
+        border-color: Theme.color-accent.with-alpha(0.25);
+        background: transparent;
+        opacity: input.has-focus ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
     }
 
     hover-area := TouchArea {
@@ -116,111 +123,132 @@ export component TextField inherits Rectangle {
         clicked => { input.focus(); }
     }
 
-    if root.has-leading-icon : Icon {
-        x: root.leading-inset;
-        y: root.multiline ? 8px : (root.height - self.height) / 2;
-        name: root.leading-icon;
-        icon-size: root.glyph-size;
-        colorize: root.error ? Theme.color-error : Theme.color-muted;
-    }
-
-    if root.prefix != "" : Text {
-        x: 5px;
+    FlexboxLayout {
+        x: 0px;
         y: 0px;
-        width: 12px;
-        height: root.height;
-        text: root.prefix;
-        font-size: root.font-size;
-        color: Theme.color-muted;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
+        width: 100%;
+        height: 100%;
+        flex-direction: I18n.rtl ? row-reverse : row;
+        flex-wrap: no-wrap;
+        alignment: stretch;
+        cross-axis-alignment: center;
+        padding-left: root.horizontal-pad;
+        padding-right: root.show-clear ? Theme.space-1 : root.horizontal-pad;
+        padding-top: root.multiline ? Theme.space-2 : 0px;
+        padding-bottom: root.multiline ? Theme.space-2 : 0px;
+        spacing: 0px;
 
-    Rectangle {
-        x: root.text-start;
-        y: root.multiline ? 8px : 0px;
-        width: max(1px, root.width - root.text-start - root.text-end);
-        height: root.multiline ? max(20px, root.height - 16px) : root.height;
-        background: transparent;
+        if root.has-leading-icon : Icon {
+            name: root.leading-icon;
+            icon-size: root.glyph-size;
+            colorize: root.error ? Theme.color-error : Theme.color-muted;
+            vertical-alignment: center;
+            cross-axis-self-alignment: root.multiline ? start : center;
+        }
+        if root.has-leading-icon : Rectangle {
+            width: root.leading-gap;
+            background: transparent;
+        }
 
-        input := TextInput {
-            accessible-role: AccessibleRole.none;
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            text <=> root.text;
-            enabled: root.enabled;
-            single-line: !root.multiline;
-            wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
-            input-type: root.input-type;
-            color: Theme.color-surface;
+        if root.prefix != "" : Text {
+            text: root.prefix;
             font-size: root.font-size;
-            vertical-alignment: root.multiline ? top : center;
-            selection-background-color: Theme.color-accent.with-alpha(0.3);
-            selection-foreground-color: Theme.color-surface;
-            edited => { root.edited(self.text); }
-            accepted => { root.accepted(self.text); }
-            changed has-focus => {
-                if (self.has-focus) {
-                    UiFocus.text-input-focus-count += 1;
-                } else if (UiFocus.text-input-focus-count > 0) {
-                    UiFocus.text-input-focus-count -= 1;
+            color: Theme.color-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.prefix != "" : Rectangle {
+            width: Theme.space-1;
+            background: transparent;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            height: root.multiline ? root.height - 16px : root.height;
+            background: transparent;
+
+            input := TextInput {
+                accessible-role: AccessibleRole.none;
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                text <=> root.text;
+                enabled: root.enabled;
+                single-line: !root.multiline;
+                wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
+                input-type: root.input-type;
+                color: Theme.color-surface;
+                font-size: root.font-size;
+                horizontal-alignment: I18n.rtl ? right : left;
+                vertical-alignment: root.multiline ? top : center;
+                selection-background-color: Theme.color-accent.with-alpha(0.3);
+                selection-foreground-color: Theme.color-surface;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+                changed has-focus => {
+                    if (self.has-focus) {
+                        UiFocus.text-input-focus-count += 1;
+                    } else if (UiFocus.text-input-focus-count > 0) {
+                        UiFocus.text-input-focus-count -= 1;
+                    }
                 }
             }
-        }
 
-        if root.text.is-empty : Text {
-            x: 0;
-            y: 0;
-            width: 100%;
-            height: 100%;
-            text: root.placeholder;
-            color: Theme.color-muted;
-            font-size: root.font-size;
-            horizontal-alignment: start;
-            vertical-alignment: root.multiline ? top : center;
-            wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
-            overflow: root.multiline ? TextOverflow.clip : TextOverflow.elide;
-        }
-    }
-
-    if root.suffix != "" : Text {
-        x: root.show-clear ? root.width - 24px - 16px : root.width - 18px;
-        y: 0px;
-        width: 16px;
-        height: root.height;
-        text: root.suffix;
-        font-size: root.font-size;
-        color: Theme.color-muted;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-
-    if root.show-clear : Rectangle {
-        x: root.width - 24px;
-        y: (root.height - 20px) / 2;
-        width: 20px;
-        height: 20px;
-        border-radius: Theme.radius-sm;
-        background: clear-ta.has-hover ? Theme.color-hover : transparent;
-        animate background { duration: Theme.motion-colors; }
-
-        Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            name: IconName.X;
-            icon-size: 12px;
-            colorize: clear-ta.has-hover ? Theme.color-surface : Theme.color-muted;
-        }
-        clear-ta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                root.text = "";
-                root.edited("");
-                input.focus();
+            if root.text.is-empty : Text {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 100%;
+                text: root.placeholder;
+                color: Theme.color-muted;
+                font-size: root.font-size;
+                horizontal-alignment: I18n.rtl ? right : left;
+                vertical-alignment: root.multiline ? top : center;
+                wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
+                overflow: root.multiline ? TextOverflow.clip : TextOverflow.elide;
             }
-            Tooltip { Tip { text: I18n.t("Clear"); } }
+        }
+
+        if root.suffix != "" : Rectangle {
+            width: Theme.space-1;
+            background: transparent;
+        }
+        if root.suffix != "" : Text {
+            text: root.suffix;
+            font-size: root.font-size;
+            color: Theme.color-muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.show-clear : Rectangle {
+            width: root.suffix != "" ? Theme.space-0-5 : Theme.space-1;
+            background: transparent;
+        }
+        if root.show-clear : Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: Theme.radius-sm;
+            background: clear-ta.has-hover ? Theme.color-hover : transparent;
+            animate background { duration: Theme.motion-colors; }
+
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                name: IconName.X;
+                icon-size: Theme.icon-xs;
+                colorize: clear-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+            }
+            clear-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                    input.focus();
+                }
+                Tooltip { Tip { text: I18n.t("Clear"); } }
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ import { I18n } from "i18n.slint";
 
 export component CanvasView inherits Rectangle {
     in property <bool> ready: false;
+    in property <bool> space-pan: false;
     in property <image> canvas-image;
     in property <DocKind> kind: DocKind.design;
     in property <string> document-name: "";
@@ -30,7 +31,7 @@ export component CanvasView inherits Rectangle {
     callback canvas-double-clicked(x: float, y: float);
     callback canvas-dragged(x: float, y: float);
     callback canvas-released(x: float, y: float, button: int);
-    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float);
+    callback canvas-scrolled(x: float, y: float, delta-x: float, delta-y: float, zoom: bool, shift: bool);
     callback canvas-hovered(x: float, y: float, shift: bool);
 
     changed width => { root.resized(root.width / 1px, root.height / 1px); }
@@ -41,6 +42,7 @@ export component CanvasView inherits Rectangle {
     vertical-stretch: 1;
     max-width: 100000px;
     max-height: 100000px;
+    clip: true;
 
     Image {
         x: 0;
@@ -48,12 +50,15 @@ export component CanvasView inherits Rectangle {
         width: 100%;
         height: 100%;
         source: root.canvas-image;
-        visible: root.ready;
         image-fit: fill;
+        opacity: root.ready ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-normal; }
     }
 
-    if !root.ready : Rectangle {
+    Rectangle {
         background: transparent;
+        opacity: root.ready ? 0.0 : 1.0;
+        animate opacity { duration: Theme.motion-normal; }
 
         VerticalLayout {
             alignment: center;
@@ -64,7 +69,7 @@ export component CanvasView inherits Rectangle {
             Rectangle {
                 width: 40px;
                 height: 40px;
-                border-radius: 20px;
+                border-radius: Theme.radius-full;
                 background: Theme.color-panel-field;
 
                 Icon {
@@ -78,7 +83,7 @@ export component CanvasView inherits Rectangle {
                 }
             }
 
-            Rectangle { height: 12px; background: transparent; }
+            Rectangle { height: Theme.space-3; background: transparent; }
 
             Text {
                 text: I18n.t("Canvas");
@@ -88,7 +93,7 @@ export component CanvasView inherits Rectangle {
                 horizontal-alignment: center;
             }
 
-            Rectangle { height: 2px; background: transparent; }
+            Rectangle { height: Theme.space-0-5; background: transparent; }
 
             Text {
                 text: I18n.t("Rendering the document…");
@@ -99,13 +104,15 @@ export component CanvasView inherits Rectangle {
         }
     }
 
-    if root.selection-active : Rectangle {
+    Rectangle {
         x: root.selection-x * 1px;
         y: root.selection-y * 1px;
         width: max(1px, root.selection-w * 1px);
         height: max(1px, root.selection-h * 1px);
         background: transparent;
         transform-rotation: root.selection-rotation;
+        opacity: root.selection-active && root.ready ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-quick; }
 
         Rectangle {
             x: 0;
@@ -225,7 +232,7 @@ export component CanvasView inherits Rectangle {
         }
     }
 
-    if root.marquee-active : Rectangle {
+    Rectangle {
         x: root.marquee-x * 1px;
         y: root.marquee-y * 1px;
         width: max(1px, root.marquee-w * 1px);
@@ -233,6 +240,8 @@ export component CanvasView inherits Rectangle {
         background: Theme.color-accent.with-alpha(0.12);
         border-width: 1px;
         border-color: Theme.color-accent;
+        opacity: root.marquee-active && root.ready ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-fast; }
     }
 
     touch := TouchArea {
@@ -240,7 +249,9 @@ export component CanvasView inherits Rectangle {
         y: 0;
         width: 100%;
         height: 100%;
-        mouse-cursor: root.cursor-mode == 1 ? crosshair
+        mouse-cursor: root.space-pan
+            ? (touch.pressed ? grabbing : grab)
+            : root.cursor-mode == 1 ? crosshair
             : root.cursor-mode == 2 ? grab
             : root.cursor-mode == 3 ? grabbing
             : root.cursor-mode == 4 ? nwse-resize
@@ -250,7 +261,7 @@ export component CanvasView inherits Rectangle {
             : default;
 
         pointer-event(ev) => {
-            if ev.kind == PointerEventKind.move {
+            if ev.kind == PointerEventKind.move && !touch.pressed {
                 root.canvas-hovered(
                     touch.mouse-x / 1px,
                     touch.mouse-y / 1px,
@@ -291,6 +302,8 @@ export component CanvasView inherits Rectangle {
                 touch.mouse-y / 1px,
                 ev.delta-x / 1px,
                 ev.delta-y / 1px,
+                ev.modifiers.control || ev.modifiers.meta,
+                ev.modifiers.shift,
             );
             return accept;
         }
@@ -305,6 +318,10 @@ export component CanvasView inherits Rectangle {
         transform-rotation: AppState.inline-edit-rotation;
         border-width: 1px;
         border-color: Theme.color-accent.with-alpha(0.65);
+        property <bool> shown: false;
+        init => { self.shown = true; }
+        opacity: self.shown ? 1.0 : 0.0;
+        animate opacity { duration: Theme.motion-quick; }
 
         for rect in AppState.inline-edit-selection-rects : Rectangle {
             x: rect.x * 1px;
@@ -336,22 +353,27 @@ export component CanvasView inherits Rectangle {
             wrap: TextWrap.word-wrap;
             single-line: false;
             property <int> edit-revision: AppState.inline-edit-revision;
+            property <bool> syncing: false;
 
             init => {
+                self.syncing = true;
                 self.text = AppState.inline-edit-text;
                 self.set-selection-offsets(
                     AppState.inline-edit-anchor,
                     AppState.inline-edit-focus,
                 );
+                self.syncing = false;
                 self.focus();
             }
 
             changed edit-revision => {
+                self.syncing = true;
                 self.text = AppState.inline-edit-text;
                 self.set-selection-offsets(
                     AppState.inline-edit-anchor,
                     AppState.inline-edit-focus,
                 );
+                self.syncing = false;
             }
 
             edited => {
@@ -363,17 +385,21 @@ export component CanvasView inherits Rectangle {
             }
 
             changed cursor-position-byte-offset => {
-                AppActions.inline-edit-selection-changed(
-                    self.anchor-position-byte-offset,
-                    self.cursor-position-byte-offset,
-                );
+                if !self.syncing {
+                    AppActions.inline-edit-selection-changed(
+                        self.anchor-position-byte-offset,
+                        self.cursor-position-byte-offset,
+                    );
+                }
             }
 
             changed anchor-position-byte-offset => {
-                AppActions.inline-edit-selection-changed(
-                    self.anchor-position-byte-offset,
-                    self.cursor-position-byte-offset,
-                );
+                if !self.syncing {
+                    AppActions.inline-edit-selection-changed(
+                        self.anchor-position-byte-offset,
+                        self.cursor-position-byte-offset,
+                    );
+                }
             }
 
             key-pressed(event) => {

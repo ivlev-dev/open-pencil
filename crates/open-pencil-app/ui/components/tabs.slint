@@ -11,17 +11,20 @@ export component PropertiesTabs inherits Rectangle {
     background: transparent;
 
     HorizontalLayout {
-        height: 40px;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
         alignment: start;
         cross-axis-alignment: center;
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 2px;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-0-5;
 
         for tab[index] in root.tabs : Rectangle {
             width: tab-layout.preferred-width;
-            height: 22px;
-            border-radius: Theme.radius-sm;
+            height: tab-layout.preferred-height;
+            border-radius: Theme.radius-full;
             background: transparent;
             accessible-role: AccessibleRole.tab;
             accessible-label: tab.label;
@@ -33,18 +36,19 @@ export component PropertiesTabs inherits Rectangle {
             tab-layout := HorizontalLayout {
                 alignment: center;
                 cross-axis-alignment: center;
-                padding-left: 6px;
-                padding-right: 6px;
-                padding-top: 4px;
-                padding-bottom: 4px;
-                spacing: 4px;
+                padding-left: Theme.space-1-5;
+                padding-right: Theme.space-1-5;
+                padding-top: Theme.space-1;
+                padding-bottom: Theme.space-1;
+                spacing: Theme.space-1;
 
                 if tab.has-icon : Icon {
                     name: tab.icon;
                     icon-size: Theme.icon-xs;
                     colorize: tab.severity == 1 ? Theme.color-error
                         : tab.severity == 2 ? Theme.color-warning
-                        : index == root.current || tab-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                        : index == root.current ? Theme.color-primary
+                        : tab-ta.has-hover ? Theme.color-surface : Theme.color-muted;
                     vertical-alignment: center;
                 }
 
@@ -52,19 +56,53 @@ export component PropertiesTabs inherits Rectangle {
                     text: tab.label;
                     font-size: Theme.text-2xs;
                     font-weight: index == root.current ? 600 : 400;
-                    color: index == root.current || tab-ta.has-hover ? Theme.color-surface : Theme.color-muted;
+                    color: index == root.current ? Theme.color-primary : (tab-ta.has-hover ? Theme.color-surface : Theme.color-muted);
                     vertical-alignment: center;
                     animate color { duration: Theme.motion-colors; }
                 }
             }
 
-            if index == root.current : Rectangle {
-                x: 6px;
-                y: 38px;
+            Rectangle {
+                x: Theme.space-1-5;
+                y: parent.height + 7px;
                 width: parent.width - 12px;
                 height: 2px;
                 border-radius: Theme.radius-full;
                 background: Theme.color-accent;
+                opacity: index == root.current ? 1.0 : 0.0;
+                transform-scale-x: index == root.current ? 100% : 60%;
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                animate opacity { duration: Theme.motion-fast; }
+                animate transform-scale-x { duration: Theme.motion-fast; }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.color-panel-focus;
+                background: transparent;
+                opacity: tab-focus.has-focus ? 1.0 : 0.0;
+                animate opacity { duration: Theme.motion-fast; }
+            }
+
+            tab-focus := FocusScope {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.current = index;
+                        root.selected(index);
+                        return accept;
+                    }
+                    return reject;
+                }
             }
 
             tab-ta := TouchArea {
@@ -93,20 +131,26 @@ export component AppTabs inherits Rectangle {
     in-out property <int> current: 0;
     callback selected(index: int);
 
-    height: 40px;
+    height: 44px;
     background: transparent;
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        spacing: 4px;
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        padding-left: Theme.space-2;
+        padding-right: Theme.space-2;
+        padding-top: Theme.space-2;
+        padding-bottom: Theme.space-2;
+        spacing: Theme.space-1;
         cross-axis-alignment: center;
 
         for tab[index] in root.tabs : Rectangle {
             width: tab-layout.preferred-width;
-            height: 28px;
-            border-radius: Theme.radius-sm;
-            background: index == root.current || tab-ta.has-hover ? Theme.color-hover : transparent;
+            height: max(Theme.control-sm, tab-layout.preferred-height);
+            border-radius: Theme.radius-full;
+            background: index == root.current ? Theme.color-secondary-container : (tab-ta.has-hover ? Theme.color-hover : transparent);
             accessible-role: AccessibleRole.tab;
             accessible-label: tab.label;
             accessible-action-default => {
@@ -118,24 +162,54 @@ export component AppTabs inherits Rectangle {
             tab-layout := HorizontalLayout {
                 alignment: center;
                 cross-axis-alignment: center;
-                padding-left: 8px;
-                padding-right: 8px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
+                padding-left: Theme.space-2;
+                padding-right: Theme.space-2;
+                padding-top: Theme.space-1-5;
+                padding-bottom: Theme.space-1-5;
+                spacing: Theme.space-2;
 
                 if tab.has-icon : Icon {
                     name: tab.icon;
                     icon-size: Theme.icon-sm;
-                    colorize: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    colorize: index == root.current ? Theme.color-on-secondary-container : (tab-ta.has-hover ? Theme.color-surface : Theme.color-muted);
                     vertical-alignment: center;
                 }
                 Text {
                     text: tab.label;
                     font-size: Theme.text-xs;
-                    font-weight: 400;
-                    color: index == root.current ? Theme.color-surface : Theme.color-muted;
+                    font-weight: index == root.current ? 600 : 400;
+                    color: index == root.current ? Theme.color-on-secondary-container : (tab-ta.has-hover ? Theme.color-surface : Theme.color-muted);
                     vertical-alignment: center;
+                    animate color { duration: Theme.motion-colors; }
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                border-radius: Theme.radius-sm;
+                border-width: 1px;
+                border-color: Theme.color-panel-focus;
+                background: transparent;
+                opacity: tab-focus.has-focus ? 1.0 : 0.0;
+                animate opacity { duration: Theme.motion-fast; }
+            }
+
+            tab-focus := FocusScope {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                focus-on-click: false;
+                key-pressed(event) => {
+                    if (event.text == Key.Space || event.text == Key.Return) {
+                        root.current = index;
+                        root.selected(index);
+                        return accept;
+                    }
+                    return reject;
                 }
             }
 

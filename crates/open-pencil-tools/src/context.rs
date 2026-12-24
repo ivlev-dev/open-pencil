@@ -524,6 +524,14 @@ impl ToolContext {
         self.editor.current_page().ok()
     }
 
+    /// Consumes the context and returns its document, current page, and selection.
+    #[must_use]
+    pub fn into_parts(self) -> (Document, Option<NodeId>, Vec<NodeId>) {
+        let page = self.editor.current_page().ok();
+        let selection = self.editor.selection().to_vec();
+        (self.editor.into_document(), page, selection)
+    }
+
     /// Whether snapshot undo is available.
     #[must_use]
     pub const fn can_undo(&self) -> bool {
